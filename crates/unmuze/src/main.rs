@@ -10,6 +10,7 @@ mod bridge;
 mod icons;
 mod keys;
 mod navigation;
+mod palette;
 #[cfg(any(test, feature = "snap"))]
 mod scenes;
 mod screens;
@@ -18,6 +19,7 @@ mod self_test;
 mod tests;
 mod theme;
 mod thumbs;
+mod title;
 mod type_scale;
 mod view;
 mod widgets;
@@ -57,11 +59,15 @@ fn app() -> App<State> {
         min_size: Some(LEAST),
         setup: Some(|state, wake| state.bridge = Some(bridge(wake))),
         poll: Some(State::poll),
+        // Letters it does not have, such as Greek and Cyrillic, come from the system.
+        fonts: &[include_bytes!("../assets/fonts/GoogleSansFlex.ttf")],
+        families: ("Google Sans Flex", "ui-monospace"),
         #[cfg(feature = "snap")]
         scenes: &scenes::ALL,
         ..AppSpec::new("Unmuze", SIZE, State::new, view::view)
     })
     .app_id("Unmuze")
+    .titlebar(title::titlebar())
     .on_key_capture(view::key)
     .on_quit(|state, _| state.send(unmuze_link::protocol::Msg::Quit))
     .compositor(GlassCompositor::new(|state: &State| &state.glass))

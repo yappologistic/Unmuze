@@ -246,13 +246,17 @@ pub fn library_view(records: Vec<Saved>, filter: Filter, missing: Set<str>, now_
     order.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }
     let groups: Vec<Group> = []
     let shown: u32 = 0
+    let video: u32 = 0
+    let passed: u32 = 0
     for entry in order {
         let record = records[entry.1].clone()
         if filter.platform is .Some(p) && p != record.platform { continue }
-        if filter.mode is .Some(m) && m != record.mode { continue }
         if filter.playlist is .Some(listed) && listed != (record.playlist_title is .Some(_)) { continue }
         let at = if time_of(record) is .Some(ms) { Option<Local>.Some(local(ms, utc_offset)) } else { Option<Local>.None }
         if !in_range(at, filter.dates, today) || !matches_query(record, words) { continue }
+        passed += 1
+        if record.mode == .Video { video += 1 }
+        if filter.mode is .Some(m) && m != record.mode { continue }
         shown += 1
         let title = group_title(record, at, today, filter.grouping)
         let row = row_of(record, at, today, missing)
@@ -268,6 +272,8 @@ pub fn library_view(records: Vec<Saved>, filter: Filter, missing: Set<str>, now_
         missing: (records.count { r => missing.contains(r.path) }).to_u32(),
         from_playlists: (records.count { r => r.playlist_title is .Some(_) }).to_u32(),
         shown,
+        audio: passed - video,
+        video,
         platforms: used_platforms(records),
         groups,
     }

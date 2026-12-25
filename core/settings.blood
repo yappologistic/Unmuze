@@ -5,8 +5,8 @@ namespace unmuze_core
 @derive(std.Eq, std.Show, Copy)
 pub struct Damaged {}
 
-/// The blue of the icon, light enough for a button.
-priv const ACCENT: str = "#1f4bff"
+/// The accent of a new installation.
+priv const ACCENT: str = "#2f7fc8"
 
 /// The settings of a new installation.
 pub fn default_settings(download_dir: str) -> Settings {
@@ -39,7 +39,7 @@ priv fn default_appearance() -> Appearance {
         density: "comfortable",
         scale: 100,
         start_page: "download",
-        backdrop: "picture",
+        backdrop: "plain",
         navigation: "side",
         labels: true,
     }
@@ -120,7 +120,7 @@ pub fn normal_settings(move s: Settings, download_dir: str) -> Settings {
             density: one_of(look.density, ["comfortable", "compact"]),
             scale: std.num.clamp(look.scale, 80, 150),
             start_page: one_of(look.start_page, ["download", "queue", "library"]),
-            backdrop: one_of(look.backdrop, ["picture", "accent", "plain"]),
+            backdrop: one_of(look.backdrop, ["plain", "picture", "accent"]),
             navigation: one_of(look.navigation, ["side", "bottom"]),
             labels: look.labels,
         },

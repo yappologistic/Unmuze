@@ -1,14 +1,14 @@
 //! A question before something is lost (<https://m3.material.io/components/dialogs>).
 
 use rune::{El, Transition, Vec2};
-use rusty_glass::material3::{Elevation, shape, state};
+use rusty_glass::material3::{Elevation, state};
 
-use super::{Button, Kind, words};
+use super::{Button, Kind, floating, words};
 use crate::app::{Ask, State};
-use crate::theme::Look;
+use crate::theme::{Look, corner};
 use crate::type_scale;
 
-/// Where a dialog in the middle of the window grows from, in shares of its own size. Its height
+/// Where a dialog in the middle of the page grows from, in shares of its own size. Its height
 /// is only known later, and about this.
 fn source(look: &Look, wide: f32, from: Option<[f32; 4]>) -> Vec2 {
     const HIGH: f32 = 200.0;
@@ -17,15 +17,15 @@ fn source(look: &Look, wide: f32, from: Option<[f32; 4]>) -> Vec2 {
     };
     let along = |middle: f32, window: f32, panel: f32| 0.5 + (middle - window * 0.5) / panel;
     Vec2::new(
-        along(x + width * 0.5, look.width, wide),
+        along(x + width * 0.5, look.width + 2.0 * look.aside(), wide),
         along(y + height * 0.5, look.height, HIGH),
     )
 }
 
-/// The dialog over the whole window.
+/// The dialog. What is behind it lies in a shadow, all over the window.
 pub(crate) fn ask(look: &Look, ask: &Ask, from: Option<[f32; 4]>) -> El {
     let scheme = &look.scheme;
-    let surface = scheme.surface_container_high;
+    let surface = look.raised();
     let answers = rune::row()
         .w_full()
         .mt(8.0)
@@ -46,35 +46,30 @@ pub(crate) fn ask(look: &Look, ask: &Ask, from: Option<[f32; 4]>) -> El {
                 .el(),
         );
     let wide = (look.width - 48.0).clamp(200.0, 400.0);
-    let mut panel = rune::col()
+    let panel = rune::col()
         .key("ask")
         .w(wide)
         .padding(24.0)
         .gap(16.0)
-        .radius(shape::EXTRA_LARGE)
+        .radius(corner::SHEET)
         .fill(surface)
         .role("alertdialog")
         .label(ask.title.clone())
         .description(ask.body.clone())
         .modal(true, |state: &mut State| state.answer(false))
         .transition(Transition::scale_anchor(0.8, source(look, wide, from)))
-        .child(words(
-            &*ask.title,
-            type_scale::HEADLINE_SMALL,
-            scheme.on_surface,
-        ))
+        .child(words(&*ask.title, type_scale::TITLE, scheme.on_surface))
         .child(words(
             &*ask.body,
             type_scale::BODY_MEDIUM,
             scheme.on_surface_variant,
         ))
         .child(answers);
-    for shadow in Elevation::Level3.shadows(scheme.shadow) {
-        panel = panel.box_shadow(shadow);
-    }
+    let panel = floating(panel, look, Elevation::Level3);
     rune::row()
         .key("ask/scrim")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .pl(2.0 * look.aside())
         .center()
         .fill(scheme.scrim.alpha(state::SCRIM))
         .transition(Transition::opacity())
@@ -90,7 +85,7 @@ mod tests {
     fn a_dialog_grows_out_of_what_was_pressed() {
         let look = look(&appearance(), "light", &Around::default());
         let middle = [
-            look.width * 0.5 - 10.0,
+            look.width * 0.5 + look.aside() - 10.0,
             look.height * 0.5 - 10.0,
             20.0,
             20.0,

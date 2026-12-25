@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{ColorScheme, FileDialogOptions, Tx, WakeKey};
+use rune::{ColorScheme, FileDialogOptions, Live, Tx, WakeKey};
 use rusty_glass::Stage;
 use unmuze_link::State as Core;
 use unmuze_link::protocol::{
@@ -15,7 +15,9 @@ use unmuze_link::protocol::{
 use crate::activity::Activity;
 use crate::backdrop::Cover;
 use crate::bridge::{Bridge, Incoming};
-use crate::screens::{Pages, settings};
+use crate::palette::Palette;
+use crate::screens::Pages;
+use crate::screens::settings::{self, Section};
 use crate::theme::{self, Around, Look};
 
 /// Seconds a message stays. One that asks for something stays longer.
@@ -102,18 +104,17 @@ pub(crate) struct State {
     pub(crate) glass: Stage,
     pub(crate) activity: Activity,
     /// When its last word goes, on the window's clock.
-    activity_until: f64,
+    pub(crate) activity_until: f64,
     pub(crate) cover: Cover,
     /// A link is dragged over the window.
     pub(crate) dropping: bool,
     /// The place whose name is shown beside it, where the places have only signs.
     pub(crate) pointed: Option<Page>,
-    /// The next page comes from above or from the left, not from below or from the right.
-    pub(crate) back: bool,
     /// `None` until the window is there, and in its first moment nobody can have pressed anything.
     pub(crate) bridge: Option<Bridge>,
     /// The key of the menu that is open. There is never more than one.
     pub(crate) menu: Option<String>,
+    pub(crate) palette: Option<Palette>,
     pub(crate) ask: Option<Ask>,
     /// The key of what the question comes from, and grows out of.
     pub(crate) ask_from: String,
@@ -132,6 +133,8 @@ pub(crate) struct State {
     /// The first settings have come, and the window has gone to its first page. It does not go
     /// there again when the core is started again.
     arrived: bool,
+    /// 1 while something of the page has scrolled under its head, for the line there.
+    pub(crate) edge: Live<f32>,
     /// Points that the page's own bar takes at the foot. Messages stand above it.
     pub(crate) foot: Cell<f32>,
     look: RefCell<Rc<Look>>,
@@ -151,9 +154,9 @@ impl State {
             cover: Cover::default(),
             dropping: false,
             pointed: None,
-            back: false,
             bridge: None,
             menu: None,
+            palette: None,
             ask: None,
             ask_from: String::new(),
             dead: None,
@@ -164,6 +167,7 @@ impl State {
             notice_until: 0.0,
             old_scale: None,
             arrived: false,
+            edge: Live::new(0.0),
             foot: Cell::new(0.0),
             look: RefCell::new(Rc::new(look)),
         }
@@ -216,11 +220,10 @@ impl State {
             // Files may have been moved since it was last open.
             self.send(Msg::RefreshLibrary);
         }
-        let place = |page| Page::ALL.iter().position(|one| *one == page);
-        self.back = place(page) < place(self.page);
         if page != self.page {
             self.settle_scale();
-            self.settings.opened();
+            // It begins at its top.
+            self.edge.set(0.0);
         }
         self.page = page;
     }
@@ -340,7 +343,7 @@ impl State {
             NoticeAction::ShowQueue => self.go(Page::Queue),
             NoticeAction::ShowTools => {
                 self.go(Page::Settings);
-                self.settings.show_tools(tx);
+                self.settings.open(Section::Tools, tx);
             }
         }
     }
@@ -348,6 +351,7 @@ impl State {
     /// Asks before something is lost. `from` is the key of the button.
     pub(crate) fn ask(&mut self, from: impl Into<String>, ask: Ask) {
         self.menu = None;
+        self.palette = None;
         self.ask_from = from.into();
         self.ask = Some(ask);
     }
@@ -363,6 +367,7 @@ impl State {
     /// The core stopped. Nothing else is asked for now, and nothing would answer it.
     pub(crate) fn died(&mut self, dead: Dead) {
         self.menu = None;
+        self.palette = None;
         self.ask = None;
         self.dead = Some(dead);
     }

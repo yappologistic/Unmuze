@@ -1,18 +1,16 @@
 //! What of the library is shown, and how.
 
-use rune::{El, Transition};
-use rusty_glass::material3::{shape, state};
-use unmuze_link::protocol::{Choice, DateRange, Filter, Grouping, Library, Mode, Msg, Platform};
+use rune::{Align, El, ScrollSpec, Side};
+use rusty_glass::material3::{Elevation, state};
+use unmuze_link::protocol::{DateRange, Filter, Grouping, Library, Mode, Msg, Platform};
 
-use super::super::download::WIDEST;
 use super::super::more::{Action, more, see_through};
+use super::super::table::WIDEST;
 use crate::app::{Ask, State};
 use crate::icons;
-use crate::theme::Look;
+use crate::theme::{Look, corner};
 use crate::type_scale;
-use crate::widgets::{
-    Button, IconButton, Kind, RING, Segments, Select, TextField, line, top_width,
-};
+use crate::widgets::{Button, IconButton, Kind, RING, Segments, TextField, floating, layer, line};
 
 /// The key of the search field.
 pub(crate) const SEARCH: &str = "search";
@@ -45,233 +43,15 @@ pub(crate) fn ask_to_clear(state: &mut State) {
     state.ask("library/more", question);
 }
 
-/// From this width on, the filters have their symbols.
-const SIGNS: f32 = 760.0;
-
-/// The height of the bar.
-pub(super) const HIGH: f32 = 56.0;
-
-/// The search, how the records are laid out, and what is done with all of them. It stays while
-/// they scroll below it.
-pub(super) fn find(state: &State, look: &Look) -> El {
-    let scheme = &look.scheme;
-    let fill = scheme.surface_container_high;
-    let clear = (!state.pages.search.text().is_empty()).then(|| {
-        IconButton::new(look, "clear-search", &icons::CLOSE, "Clear the search")
-            .ground(fill)
-            .on_press(|state: &mut State| {
-                state.pages.search.put("");
-                filter(state, |_| {});
-            })
-            .el()
-    });
-    let field = TextField::new(look, SEARCH, &state.pages.search.edit, "Search the library")
-        .placeholder("Title, creator or playlist")
-        .icon(&icons::SEARCH)
-        .fill(fill)
-        .height(HIGH)
-        .trailing(clear)
-        .el(
-            |state: &mut State| &mut state.pages.search.edit,
-            |state: &mut State, _| {
-                if state.pages.search.typed().is_some() {
-                    filter(state, |_| {});
-                }
-            },
-            |_: &mut State, _| {},
-        )
-        .grow(1.0)
-        .radius(HIGH * 0.5);
-    let view = |key: &'static str, icon, label: &'static str, tiles: bool| {
-        IconButton::new(look, key, icon, label)
-            .ground(see_through(scheme.on_surface_variant))
-            .checked(state.pages.tiles == tiles)
-            .on_press(move |state: &mut State| state.pages.tiles = tiles)
-            .el()
-    };
-    let whole = vec![
-        Action::new(
-            &icons::REFRESH,
-            "Look for the files again",
-            |state: &mut State| state.send(Msg::RefreshLibrary),
-        ),
-        Action::new(&icons::DELETE, "Clear the library", ask_to_clear).danger(),
-    ];
-    rune::row()
-        .key("library-bar")
-        .w_full()
-        .max_w(top_width(state, look, WIDEST))
-        .h(HIGH)
-        .gap(12.0)
-        .items_center()
-        .child(field)
-        .child(
-            rune::row()
-                .gap(4.0)
-                .items_center()
-                .child(view("as-list", &icons::FORMAT_LIST_BULLETED, "List", false))
-                .child(view("as-tiles", &icons::GRID_VIEW, "Tiles", true))
-                .child(more(state, look, "library/more", "the library", 0, whole)),
-        )
-}
-
-fn choice(value: &str, label: &str) -> Choice {
-    Choice {
-        value: value.to_owned(),
-        label: label.to_owned(),
-        detail: String::new(),
-    }
-}
-
-const DATES: [(DateRange, &str, &str); 4] = [
-    (DateRange::All, "all", "Any time"),
-    (DateRange::Today, "today", "Today"),
-    (DateRange::Week, "week", "Past week"),
-    (DateRange::Month, "month", "Past month"),
-];
-
-const GROUPS: [(Grouping, &str, &str); 4] = [
-    (Grouping::None, "none", "No groups"),
-    (Grouping::Date, "date", "By date"),
-    (Grouping::Platform, "platform", "By source"),
-    (Grouping::Playlist, "playlist", "By playlist"),
-];
-
-const SAVES: [(Option<bool>, &str, &str); 3] = [
-    (None, "all", "All saves"),
-    (Some(true), "playlists", "Playlists"),
-    (Some(false), "singles", "Singles"),
-];
-
-const PLATFORMS: [(Platform, &str); 7] = [
-    (Platform::YouTube, "youTube"),
-    (Platform::SoundCloud, "soundCloud"),
-    (Platform::TikTok, "tikTok"),
-    (Platform::Instagram, "instagram"),
-    (Platform::Twitter, "twitter"),
-    (Platform::Pinterest, "pinterest"),
-    (Platform::Spotify, "spotify"),
-];
-
-/// A table of values as a menu wants it, and the value of the one that holds.
-fn table<T: Copy + PartialEq>(rows: &[(T, &str, &str)], now: T) -> (Vec<Choice>, String) {
-    let choices = rows
-        .iter()
-        .map(|(_, value, label)| choice(value, label))
-        .collect();
-    let now = rows
-        .iter()
-        .find(|(one, ..)| *one == now)
-        .map_or_default(|(_, value, _)| (*value).to_owned());
-    (choices, now)
-}
-
-pub(super) fn filters(state: &State, look: &Look, library: &Library) -> El {
-    let now = &library.filter;
-    let saves = library.from_playlists > 0 || now.playlist.is_some();
-    let wide = look.room(WIDEST) >= SIGNS;
-    // Without the choice of saves, all are in one line in the narrowest window too.
-    let signs = wide && !saves;
-    let menu = if signs { 148.0 } else { 130.0 };
-    let mut bar = rune::row()
-        .w_full()
-        .flex_wrap()
-        .gaps(8.0, 8.0)
-        .items_center();
-
-    let kind = match now.mode {
-        None => 0,
-        Some(Mode::Audio) => 1,
-        Some(Mode::Video) => 2,
-    };
-    let kinds = Segments::new(look, "kind", "Audio or video", kind).item("All");
-    let kinds = if signs {
-        kinds
-            .icon_item(&icons::MUSIC_NOTE, "Audio")
-            .icon_item(&icons::MOVIE, "Video")
-    } else {
-        kinds.item("Audio").item("Video")
-    };
-    bar = bar.child(kinds.on_choose(|state: &mut State, index, _| {
-        filter(state, |filter| {
-            filter.mode = match index {
-                1 => Some(Mode::Audio),
-                2 => Some(Mode::Video),
-                _ => None,
-            };
-        });
-    }));
-
-    let platform = PLATFORMS
-        .iter()
-        .find(|(platform, _)| Some(*platform) == now.platform)
-        .map_or_default(|(_, value)| *value);
-    if library.platforms.len() > 1 || now.platform.is_some() {
-        let mut platforms = vec![choice("", "Any source")];
-        platforms.extend(library.platforms.iter().cloned());
-        bar = bar.child(
-            Select::new(state, look, "platform", "Platform", &platforms, platform)
-                .width(menu)
-                .on_choose(|state: &mut State, value, _| {
-                    let platform = PLATFORMS
-                        .iter()
-                        .find(|(_, name)| *name == value)
-                        .map(|(platform, _)| *platform);
-                    filter(state, |filter| filter.platform = platform);
-                }),
-        );
-    }
-
-    if saves {
-        let (saves, save) = table(&SAVES, now.playlist);
-        bar = bar.child(
-            Select::new(state, look, "saves", "Playlists or singles", &saves, &save)
-                .width(116.0)
-                .on_choose(|state: &mut State, value, _| {
-                    if let Some((playlist, ..)) = SAVES.iter().find(|(_, name, _)| *name == value) {
-                        filter(state, |filter| filter.playlist = *playlist);
-                    }
-                }),
-        );
-    }
-
-    let (dates, date) = table(&DATES, now.dates);
-    bar = bar.child(
-        Select::new(state, look, "dates", "Saved", &dates, &date)
-            .width(menu)
-            .on_choose(|state: &mut State, value, _| {
-                if let Some((dates, ..)) = DATES.iter().find(|(_, name, _)| *name == value) {
-                    filter(state, |filter| filter.dates = *dates);
-                }
-            }),
-    );
-
-    let (groups, group) = table(&GROUPS, now.grouping);
-    bar = bar.child(
-        Select::new(state, look, "grouping", "Groups", &groups, &group)
-            .width(menu)
-            .on_choose(|state: &mut State, value, _| {
-                if let Some((grouping, ..)) = GROUPS.iter().find(|(_, name, _)| *name == value) {
-                    filter(state, |filter| filter.grouping = *grouping);
-                }
-            }),
-    );
-    let active = active(look, library);
-    let mut below = None;
-    if active.is_none() {
-        // Beside the menu that begins a second line there is room again.
-        if wide || saves {
-            bar = bar.child(counts(look, library));
-        } else {
-            below = gone(look, library);
+/// How many there are, for the head of the page.
+pub(super) fn count(library: &Library) -> String {
+    match library.total {
+        _ if library.shown != library.total => {
+            format!("{} of {} downloads", library.shown, library.total)
         }
+        1 => "1 download".into(),
+        total => format!("{total} downloads"),
     }
-    rune::col()
-        .w_full()
-        .gap(12.0)
-        .child(bar)
-        .children(active)
-        .children(below)
 }
 
 /// How many files are no longer where they were saved, shown or not.
@@ -285,138 +65,384 @@ fn gone(look: &Look, library: &Library) -> Option<El> {
     Some(
         rune::row()
             .key("gone")
-            .px(4.0)
+            .mr(12.0)
             .gap(6.0)
             .items_center()
-            .child(rune::icon(&icons::ERROR_FILLED, 16.0).color(ink))
-            .child(line(said, type_scale::BODY_MEDIUM, ink)),
+            .child(rune::icon(&icons::ERROR, 16.0).color(ink))
+            .child(line(said, type_scale::SECOND, ink)),
     )
 }
 
-/// Both numbers at the end of a line, or in one of their own.
-fn counts(look: &Look, library: &Library) -> El {
-    rune::row()
-        .key("counts")
-        .grow(1.0)
-        .gap(8.0)
-        .items_center()
-        .justify_end()
-        .children(gone(look, library))
-        .child(count(look, library))
-}
+/// Below this width there is room for the controls alone.
+const NARROW: f32 = 560.0;
+/// From this width on, what is filtered stands beside the search.
+const BESIDE: f32 = 760.0;
 
-fn count(look: &Look, library: &Library) -> El {
-    let count = match library.total {
-        _ if library.shown != library.total => {
-            format!("{} of {} downloads", library.shown, library.total)
-        }
-        1 => "1 download".into(),
-        total => format!("{total} downloads"),
+/// How the records are laid out, and what is done with all of them.
+pub(super) fn whole(state: &State, look: &Look, library: &Library) -> El {
+    let ground = see_through(look.scheme.on_surface_variant);
+    let view = |key: &'static str, icon, label: &'static str, tiles: bool| {
+        IconButton::new(look, key, icon, label)
+            .ground(ground)
+            .checked(state.pages.tiles == tiles)
+            .on_press(move |state: &mut State| state.pages.tiles = tiles)
+            .el()
     };
-    let quiet = look.scheme.on_surface_variant;
-    line(count, type_scale::BODY_MEDIUM, quiet)
-        .role("status")
-        .px(4.0)
+    let whole = vec![
+        Action::new(
+            &icons::REFRESH,
+            "Look for the files again",
+            |state: &mut State| state.send(Msg::RefreshLibrary),
+        ),
+        Action::new(&icons::DELETE, "Clear the library", ask_to_clear).danger(),
+    ];
+    rune::row()
+        .gap(4.0)
+        .items_center()
+        .children(if look.room(WIDEST) < NARROW {
+            None
+        } else {
+            gone(look, library)
+        })
+        .child(view("as-list", &icons::FORMAT_LIST_BULLETED, "List", false))
+        .child(view("as-tiles", &icons::GRID_VIEW, "Tiles", true))
+        .child(more(state, look, "library/more", "the library", 0, whole))
 }
 
-/// What is left out, one chip for each reason, to take them away one by one or all at once.
-fn active(look: &Look, library: &Library) -> Option<El> {
+/// The kind, the search, and what else is asked for.
+pub(super) fn find(state: &State, look: &Look, library: &Library) -> El {
+    let clear = (!state.pages.search.text().is_empty()).then(|| {
+        IconButton::new(look, "clear-search", &icons::CLOSE, "Clear the search")
+            .ground(see_through(look.scheme.on_surface_variant))
+            .on_press(|state: &mut State| {
+                state.pages.search.put("");
+                filter(state, |_| {});
+            })
+            .el()
+    });
+    let field = TextField::new(look, SEARCH, &state.pages.search.edit, "Search the library")
+        .placeholder("Search")
+        .icon(&icons::SEARCH)
+        .height(look.control())
+        .trailing(clear)
+        .el(
+            |state: &mut State| &mut state.pages.search.edit,
+            |state: &mut State, _| {
+                if state.pages.search.typed().is_some() {
+                    filter(state, |_| {});
+                }
+            },
+            |_: &mut State, _| {},
+        )
+        .grow(1.0);
+    let beside = look.room(WIDEST) >= BESIDE;
+    rune::row()
+        .key("library-bar")
+        .w_full()
+        .min_w(0.0)
+        .gap(12.0)
+        .items_center()
+        .child(kinds(look, library))
+        .child(field)
+        .children(beside.then(|| chips(look, library)).flatten())
+        .child(menu(state, look, library))
+}
+
+/// All, audio or video, and how many of each the other filters leave.
+fn kinds(look: &Look, library: &Library) -> El {
+    let kind = match library.filter.mode {
+        None => 0,
+        Some(Mode::Audio) => 1,
+        Some(Mode::Video) => 2,
+    };
+    let counted = look.room(WIDEST) >= NARROW;
+    let named = |name: &str, count: u32| {
+        if counted {
+            format!("{name} {count}")
+        } else {
+            name.to_owned()
+        }
+    };
+    let (audio, video) = (library.audio, library.video);
+    Segments::new(look, "kind", "Audio or video", kind)
+        .item(named("All", audio + video))
+        .item(named("Audio", audio))
+        .item(named("Video", video))
+        .on_choose(|state: &mut State, index, _| {
+            filter(state, |filter| {
+                filter.mode = match index {
+                    1 => Some(Mode::Audio),
+                    2 => Some(Mode::Video),
+                    _ => None,
+                };
+            });
+        })
+}
+
+/// The dates to choose from. The first asks for nothing, and so it is in the other tables.
+const DATES: [(DateRange, &str); 4] = [
+    (DateRange::All, "Any time"),
+    (DateRange::Today, "Today"),
+    (DateRange::Week, "Past week"),
+    (DateRange::Month, "Past month"),
+];
+
+const GROUPS: [(Grouping, &str); 4] = [
+    (Grouping::None, "Nothing"),
+    (Grouping::Date, "Date"),
+    (Grouping::Platform, "Source"),
+    (Grouping::Playlist, "Playlist"),
+];
+
+const SAVES: [(Option<bool>, &str); 3] = [
+    (None, "All"),
+    (Some(true), "Playlists"),
+    (Some(false), "Singles"),
+];
+
+/// The platforms, with the names that the core has for them.
+const PLATFORMS: [(Platform, &str); 7] = [
+    (Platform::YouTube, "youTube"),
+    (Platform::SoundCloud, "soundCloud"),
+    (Platform::TikTok, "tikTok"),
+    (Platform::Instagram, "instagram"),
+    (Platform::Twitter, "twitter"),
+    (Platform::Pinterest, "pinterest"),
+    (Platform::Spotify, "spotify"),
+];
+
+/// What a platform is called, for those that have records.
+fn platform_label(library: &Library, platform: Platform) -> &str {
+    let value = PLATFORMS.iter().find(|(one, _)| *one == platform);
+    library
+        .platforms
+        .iter()
+        .find(|choice| value.is_some_and(|(_, value)| choice.value == *value))
+        .map_or("One source", |choice| &choice.label)
+}
+
+const MENU: &str = "filter";
+
+/// The button for what is rarely asked for, and its panel while that is open.
+fn menu(state: &State, look: &Look, library: &Library) -> El {
+    let open = state.menu.as_deref() == Some(MENU);
+    let toggle = |state: &mut State| state.toggle_menu(MENU);
+    let button = if look.room(WIDEST) < NARROW {
+        IconButton::new(look, MENU, &icons::TUNE, "Filter")
+            .kind(Kind::Outlined)
+            .expanded(open)
+            .on_press(toggle)
+            .el()
+    } else {
+        Button::new(look, MENU, "Filter")
+            .kind(Kind::Outlined)
+            .ground(see_through(look.scheme.on_surface))
+            .icon(&icons::TUNE)
+            .on_press(toggle)
+            .el()
+            .expanded(open)
+    };
+    rune::row()
+        .child(button)
+        .children(open.then(|| panel(look, library)))
+}
+
+fn panel(look: &Look, library: &Library) -> El {
+    let now = &library.filter;
+    let surface = look.raised();
+    let mut parts = Vec::new();
+    if library.platforms.len() > 1 || now.platform.is_some() {
+        let some = PLATFORMS
+            .iter()
+            .filter(|(platform, value)| {
+                now.platform == Some(*platform)
+                    || library
+                        .platforms
+                        .iter()
+                        .any(|choice| choice.value == *value)
+            })
+            .map(|(platform, _)| (Some(*platform), platform_label(library, *platform)));
+        let all = std::iter::once((None, "Any")).chain(some).collect();
+        let first = parts.is_empty();
+        parts.push(choices(
+            (look, first),
+            ["platform", "Source"],
+            all,
+            now.platform,
+            |filter, platform| filter.platform = platform,
+        ));
+    }
+    if library.from_playlists > 0 || now.playlist.is_some() {
+        let first = parts.is_empty();
+        parts.push(choices(
+            (look, first),
+            ["saves", "Kind"],
+            SAVES.to_vec(),
+            now.playlist,
+            |filter, playlist| filter.playlist = playlist,
+        ));
+    }
+    let first = parts.is_empty();
+    parts.push(choices(
+        (look, first),
+        ["dates", "When"],
+        DATES.to_vec(),
+        now.dates,
+        |filter, dates| filter.dates = dates,
+    ));
+    parts.push(choices(
+        (look, false),
+        ["grouping", "Group by"],
+        GROUPS.to_vec(),
+        now.grouping,
+        |filter, grouping| filter.grouping = grouping,
+    ));
+    let panel = rune::col()
+        .key("filter/panel")
+        .anchored(MENU, Side::Bottom, Align::End, 4.0)
+        .w((look.width - 32.0).min(376.0))
+        .max_h((look.height - 144.0).max(160.0))
+        .radius(corner::MENU)
+        .fill(surface)
+        .raise()
+        .role("dialog")
+        .label("Filter")
+        .modal(true, |state: &mut State| state.menu = None)
+        .child(
+            rune::col()
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .padding(16.0)
+                .gap(16.0)
+                .scroll(ScrollSpec::default())
+                .children(parts),
+        );
+    floating(panel, look, Elevation::Level2)
+}
+
+/// One of a few, all of them in sight. The panel stays open, because what is asked for can be more
+/// than one thing. The keyboard begins in the `first`.
+fn choices<T: Copy + PartialEq + 'static>(
+    (look, first): (&Look, bool),
+    [key, title]: [&'static str; 2],
+    all: Vec<(T, &str)>,
+    now: T,
+    set: fn(&mut Filter, T),
+) -> El {
+    let scheme = &look.scheme;
+    let surface = look.raised();
+    let all = all.into_iter().enumerate().map(|(index, (value, label))| {
+        let on = value == now;
+        let (fill, ink) = if on {
+            (layer(surface, scheme.on_surface, 0.10), scheme.on_surface)
+        } else {
+            (surface, scheme.on_surface)
+        };
+        let outline = if on { fill } else { scheme.outline_variant };
+        let chip = rune::row()
+            .key(format!("{key}/{index}"))
+            .h(28.0)
+            .px(12.0)
+            .items_center()
+            .radius(corner::CONTROL)
+            .border(1.0, outline)
+            .fill(fill)
+            .hover_fill(state::layer(fill, ink, state::HOVER))
+            .press_fill(state::layer(fill, ink, state::PRESSED))
+            .focus_ring(RING[0], RING[1], scheme.primary)
+            .role("radio")
+            .label(label)
+            .checked(on)
+            .focus_selected(on)
+            .focusable(true)
+            .press_on_return()
+            .on_press(move |state: &mut State| filter(state, |filter| set(filter, value)))
+            .child(line(label, type_scale::SECOND, ink));
+        if on && first { chip.autofocus() } else { chip }
+    });
+    rune::col()
+        .w_full()
+        .gap(8.0)
+        .child(line(title, type_scale::SECOND, scheme.on_surface_variant))
+        .child(
+            rune::row()
+                .key(key)
+                .w_full()
+                .flex_wrap()
+                .gaps(8.0, 8.0)
+                .role("radiogroup")
+                .label(title)
+                .focus_group()
+                .children(all),
+        )
+}
+
+/// The filters of the menu that hold, one chip for each. A press takes it away.
+fn chips(look: &Look, library: &Library) -> Option<El> {
     let now = &library.filter;
     let mut chips = Vec::new();
-    let query = now.query.trim();
-    if !query.is_empty() {
-        chips.push(chip(look, "query", query, |state: &mut State| {
-            state.pages.search.put("");
-            filter(state, |_| {});
-        }));
-    }
-    if let Some(mode) = now.mode {
-        let label = if mode == Mode::Audio {
-            "Audio"
-        } else {
-            "Video"
-        };
-        chips.push(chip(look, "mode", label, |state: &mut State| {
-            filter(state, |filter| filter.mode = None);
-        }));
-    }
     if let Some(platform) = now.platform {
-        let value = PLATFORMS.iter().find(|(one, _)| *one == platform);
-        let label = library
-            .platforms
-            .iter()
-            .find(|choice| value.is_some_and(|(_, value)| choice.value == *value))
-            .map_or("One platform", |choice| &choice.label);
-        chips.push(chip(look, "platform", label, |state: &mut State| {
-            filter(state, |filter| filter.platform = None);
+        let label = platform_label(library, platform);
+        chips.push(chip(look, "platform", label, |filter| {
+            filter.platform = None;
         }));
     }
-    if let Some((_, _, label)) = SAVES
-        .iter()
-        .find(|(playlist, ..)| playlist.is_some() && *playlist == now.playlist)
-    {
-        chips.push(chip(look, "saves", label, |state: &mut State| {
-            filter(state, |filter| filter.playlist = None);
+    let [_, saves @ ..] = &SAVES;
+    if let Some((_, label)) = saves.iter().find(|(one, _)| *one == now.playlist) {
+        chips.push(chip(look, "saves", label, |filter| filter.playlist = None));
+    }
+    let [_, dates @ ..] = &DATES;
+    if let Some((_, label)) = dates.iter().find(|(one, _)| *one == now.dates) {
+        chips.push(chip(look, "dates", label, |filter| {
+            filter.dates = DateRange::All;
         }));
     }
-    if let Some((_, _, label)) = DATES
-        .iter()
-        .find(|(dates, ..)| *dates == now.dates && now.dates != DateRange::All)
-    {
-        chips.push(chip(look, "dates", label, |state: &mut State| {
-            filter(state, |filter| filter.dates = DateRange::All);
-        }));
-    }
-    if chips.is_empty() {
-        return None;
-    }
-    // Where nothing matches, the page itself offers to start over.
-    let all = (library.shown > 0).then(|| {
-        Button::new(look, "reset", "Reset all")
-            .icon(&icons::FILTER_LIST_OFF)
+    let all = (chips.len() > 1).then(|| {
+        Button::new(look, "reset-all", "Reset all")
             .kind(Kind::Text)
-            .ground(see_through(look.scheme.primary))
+            .ground(see_through(look.scheme.on_surface))
             .on_press(reset)
             .el()
     });
-    Some(
+    (!chips.is_empty()).then(|| {
         rune::row()
             .key("active")
-            .w_full()
-            .flex_wrap()
-            .gaps(8.0, 8.0)
+            .gap(8.0)
             .items_center()
             .role("group")
             .label("Active filters")
-            .transition(Transition::opacity().combined(Transition::offset(0.0, -6.0)))
             .children(chips)
             .children(all)
-            .child(counts(look, library)),
-    )
+    })
 }
 
-/// One filter that holds. A press takes it away.
-fn chip(look: &Look, key: &str, label: &str, press: impl Fn(&mut State) + 'static) -> El {
-    let scheme = &look.scheme;
-    let (fill, ink) = look.selected();
+/// The same over the records, where the row of controls has no room for them.
+pub(super) fn chips_below(look: &Look, library: &Library) -> Option<El> {
+    let below = look.room(WIDEST) < BESIDE;
+    let chips = below.then(|| chips(look, library)).flatten();
+    chips.map(|chips| chips.pb(12.0).flex_wrap())
+}
+
+fn chip(look: &Look, key: &str, label: &str, clear: fn(&mut Filter)) -> El {
+    let (fill, ink) = look.marked();
     rune::row()
         .key(format!("active/{key}"))
-        .h(32.0)
-        .max_w(280.0)
-        .pl(14.0)
-        .pr(8.0)
-        .gap(6.0)
+        .h(28.0)
+        .pl(10.0)
+        .pr(6.0)
+        .gap(4.0)
         .items_center()
-        .radius(shape::SMALL)
+        .radius(corner::CONTROL)
         .fill(fill)
         .hover_fill(state::layer(fill, ink, state::HOVER))
         .press_fill(state::layer(fill, ink, state::PRESSED))
-        .focus_ring(RING[0], RING[1], scheme.primary)
+        .focus_ring(RING[0], RING[1], look.scheme.primary)
         .role("button")
         .label(format!("Remove the filter {label}"))
         .focusable(true)
         .press_on_return()
-        .on_press(press)
-        .child(line(label, type_scale::LABEL_LARGE, ink).min_w(0.0))
-        .child(rune::icon(&icons::CLOSE, 18.0).color(ink))
+        .on_press(move |state: &mut State| filter(state, clear))
+        .child(line(label, type_scale::SECOND, ink))
+        .child(rune::icon(&icons::CLOSE, 16.0).color(ink))
 }

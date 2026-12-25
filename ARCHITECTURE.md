@@ -77,8 +77,11 @@ such as the open page. `bridge.rs` puts events from the core's reader thread int
 window. Rune then builds the page again from the state and paints what differs. Progress skips that
 step and goes straight to the bars, since it comes many times a second.
 
-What floats over a page, the navigation and the bars, is glass from Rusty Glass. What lies in a page is
-opaque and follows Material 3. All colours come from the accent, in `theme.rs`.
+The window is a grey desk with one sheet on it, and each page is written on that sheet. The places, the
+menus and the dialogs are opaque and follow Material 3. Only what floats over something that scrolls is
+glass from Rusty Glass, such as the bar for chosen records. The colours are made in `theme.rs`: greys,
+and an accent for what is on, how far something is and what the keyboard is at. A person can choose
+more colour in the settings.
 
 If the core dies, the window says so, shows its last words and offers to start it again.
 

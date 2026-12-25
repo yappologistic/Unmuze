@@ -143,6 +143,26 @@ test "platforms, modes and playlists sort the library" {
     assert by_site.platforms == [Choice { value: "youTube", label: "YouTube", detail: "2 items" }, Choice { value: "tikTok", label: "TikTok", detail: "1 item" }]
 }
 
+test "what there is of each kind does not depend on the kind that is shown" {
+    let clip = saved("a", "Clip", 0)
+    clip.mode = .Video
+    let records: Vec<Saved> = [clip, saved_from(test_plan("One", "Road trip"), "b", "/1.mp3", NOW - 1), saved("c", "Two", 40 * 24 * HOUR)]
+    let none = Set.new<str>()
+    let rows: [(Filter, u32, u32); 4] = [
+        (everything(), 2, 1),
+        (Filter { dates: .Month, ..everything() }, 1, 1),
+        (Filter { query: "two", ..everything() }, 1, 0),
+        (Filter { playlist: .Some(true), ..everything() }, 1, 0),
+    ]
+    for row in rows {
+        let all = library_view(records, Filter { mode: .None, ..row.0.clone() }, none, NOW, 0)
+        let audio = library_view(records, Filter { mode: .Some(.Audio), ..row.0.clone() }, none, NOW, 0)
+        let video = library_view(records, Filter { mode: .Some(.Video), ..row.0.clone() }, none, NOW, 0)
+        assert all.shown == row.1 + row.2 && audio.shown == row.1 && video.shown == row.2
+        for l in [all, audio, video] { assert l.audio == row.1 && l.video == row.2 }
+    }
+}
+
 test "a row says what the file is and whether it is still there" {
     let gone = Set.new<str>()
     gone.insert("/music/Song.mp3")

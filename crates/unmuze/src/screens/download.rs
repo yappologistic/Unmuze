@@ -1,20 +1,20 @@
 //! The page a link is put in, and what is asked about it before it goes into the queue.
 
 use rune::{Align, Color, Cx, El, GridTrack, Icon, InputCause, LiveRegion, Transition, Tx};
-use rusty_glass::material3::{shape, state};
+use rusty_glass::material3::shape;
 use unmuze_link::protocol::{Draft, DraftStage, Media, Msg, Problem, Record};
 
 use super::more::see_through;
 use super::names::{name, title};
-use super::options::{FOOT, abreast, act, file, foot, format, further, quality_height};
-use super::{RECENT, Sent, playlist};
+use super::options::{abreast, file, foot, format, further, quality_height};
+use super::{Sent, playlist};
 use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
 use crate::widgets::{
-    Button, Frame, IconButton, Kind, RING, TextField, badge, card, line, mascot, renewal, section,
-    setup, skeleton, spinner, thumbnail, top_width, words,
+    Button, Frame, IconButton, Kind, RING, TextField, badge, card, line, list_row, mascot, section,
+    setup, skeleton, spinner, thumbnail, words,
 };
 
 /// The key of the link field.
@@ -87,7 +87,7 @@ pub(super) fn link(state: &State, look: &Look) -> El {
         (look.field() + 12.0, WIDEST)
     } else {
         // Here it is at the top of the page.
-        (look.field(), top_width(state, look, WIDEST))
+        (look.field(), look.room(WIDEST))
     };
     let fill = look.scheme.surface_container_high;
     let mut end = rune::row().items_center().gap(4.0);
@@ -248,19 +248,8 @@ fn lately(state: &State, look: &Look) -> El {
         .el();
     let one = |record: &Record| {
         let id = record.id.clone();
-        let fill = scheme.surface_container_low;
-        rune::row()
+        list_row(look, look.row(), false)
             .key(format!("lately/{}", record.id))
-            .min_w(0.0)
-            .padding(8.0)
-            .pr(12.0)
-            .gap(12.0)
-            .items_center()
-            .radius(shape::LARGE)
-            .fill(fill)
-            .hover_fill(state::layer(fill, scheme.on_surface, state::HOVER))
-            .press_fill(state::layer(fill, scheme.on_surface, state::PRESSED))
-            .press_scale(0.98)
             .focus_ring(RING[0], RING[1], scheme.primary)
             .role("button")
             .label(format!("{} {}", record.title, record.format_label))
@@ -275,14 +264,13 @@ fn lately(state: &State, look: &Look) -> El {
                 state,
                 look,
                 &record.thumbnail,
-                [64.0, 48.0],
+                [64.0, 36.0],
                 record.mode,
             ))
             .child(
                 rune::col()
                     .min_w(0.0)
                     .grow(1.0)
-                    .gap(2.0)
                     .child(name(
                         &record.title,
                         type_scale::TITLE_SMALL,
@@ -295,11 +283,6 @@ fn lately(state: &State, look: &Look) -> El {
                     )),
             )
     };
-    let across = if look.room(WIDEST) < NARROW {
-        1
-    } else {
-        RECENT
-    };
     rune::col()
         .key("lately")
         .w_full()
@@ -307,13 +290,7 @@ fn lately(state: &State, look: &Look) -> El {
         .mt(24.0)
         .gap(4.0)
         .child(section(look, "Lately saved", all))
-        .child(
-            rune::row()
-                .w_full()
-                .gap(if across == 1 { 8.0 } else { 12.0 })
-                .grid_columns(&vec![GridTrack::new(0.0, 1.0); across])
-                .children(recent.iter().map(one)),
-        )
+        .child(rune::col().w_full().children(recent.iter().map(one)))
 }
 
 /// One line below the field that is always there, so that nothing moves while a link is typed.
@@ -643,31 +620,8 @@ fn single(state: &State, look: &Look, draft: &Draft) -> El {
     let page = stack()
         .child(link(state, look))
         .child(page.key("found").transition(Transition::opacity()));
-    if is_whole(state, look) {
-        frame(state, look).el(page.child(act(look, draft)))
-    } else {
-        frame(state, look)
-            .foot(FOOT, foot(state, look, draft))
-            .el(page)
-    }
+    frame(state, look).foot(foot(look, draft)).el(page)
 }
-
-/// Whether all about one link is seen at once. Then nothing goes by under the button, and it has
-/// its place at the end of the page.
-fn is_whole(state: &State, look: &Look) -> bool {
-    let above = setup(state, look).is_some() || renewal(state, look).is_some();
-    let needed = if state.pages.further {
-        WHOLE + EXTRAS
-    } else {
-        WHOLE
-    };
-    is_wide(look) && look.height >= needed && !above
-}
-
-/// From this height of the window on, all about one link fits into it.
-const WHOLE: f32 = 720.0;
-/// What the extras need beyond that, with every one of them on.
-const EXTRAS: f32 = 240.0;
 
 /// What the link leads to: its picture, with where it is from and how long it is on it, its name
 /// and who made it.

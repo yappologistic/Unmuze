@@ -1,8 +1,7 @@
 //! What is asked before a download: its format, its file, and the extras.
 
 use rune::{El, Icon, Transition, Tx};
-use rusty_glass::components::{Button as GlassButton, Ground, Size};
-use rusty_glass::material3::{Role, shape, state};
+use rusty_glass::material3::{shape, state};
 use unmuze_link::protocol::{Choice, Draft, Mode, Msg, Options};
 
 use super::download::{NARROW, WIDEST};
@@ -10,9 +9,7 @@ use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{
-    Button, Kind, RING, Segments, Select, TextField, card, foot_bar, line, switch, words,
-};
+use crate::widgets::{Button, Kind, RING, Segments, Select, TextField, card, line, switch, words};
 
 /// Languages of subtitles, as the core writes them, and their names.
 const LANGUAGES: [(&str, &str); 8] = [
@@ -25,9 +22,6 @@ const LANGUAGES: [(&str, &str); 8] = [
     ("ar", "Arabic"),
     ("all", "All available"),
 ];
-
-/// The height of the bar at the foot.
-pub(super) const FOOT: f32 = 72.0;
 
 /// Audio or video, if there is a choice.
 pub(super) fn modes(look: &Look, options: &Options) -> Option<El> {
@@ -411,7 +405,6 @@ pub(super) fn folder(look: &Look, options: &Options) -> El {
 
 /// A line with a switch.
 pub(super) fn toggle(
-    state: &State,
     look: &Look,
     key: &str,
     (icon, title, detail): (&'static Icon, &str, &str),
@@ -433,14 +426,9 @@ pub(super) fn toggle(
                 .child(words(title, type_scale::BODY_LARGE, scheme.on_surface))
                 .child(words(detail, type_scale::BODY_SMALL, quiet).wrap_anywhere()),
         )
-        .child(switch(
-            state,
-            look,
-            key,
-            title,
-            on,
-            move |state: &mut State| state.send(change(!on)),
-        ))
+        .child(switch(look, key, title, on, move |state: &mut State| {
+            state.send(change(!on));
+        }))
 }
 
 pub(super) fn extras(state: &State, look: &Look, options: &Options) -> El {
@@ -449,7 +437,6 @@ pub(super) fn extras(state: &State, look: &Look, options: &Options) -> El {
         .gap(16.0)
         .children(exact(state, look, options))
         .child(toggle(
-            state,
             look,
             "chapters",
             (
@@ -464,7 +451,6 @@ pub(super) fn extras(state: &State, look: &Look, options: &Options) -> El {
         return card;
     }
     card = card.child(toggle(
-        state,
         look,
         "subtitles",
         (
@@ -543,8 +529,8 @@ fn outcome(draft: &Draft) -> (String, String, &str) {
     }
 }
 
-/// The one thing to do, at the end of a page that is seen whole.
-pub(super) fn act(look: &Look, draft: &Draft) -> El {
+/// The one thing to do, at the foot of the page: what comes out, where it goes, and the button.
+pub(super) fn foot(look: &Look, draft: &Draft) -> El {
     let scheme = &look.scheme;
     let (said, to, label) = outcome(draft);
     let button = Button::new(look, "start", label)
@@ -552,76 +538,21 @@ pub(super) fn act(look: &Look, draft: &Draft) -> El {
         .icon(&icons::DOWNLOAD)
         .disabled(!draft.can_start)
         .on_press(start)
-        .el();
+        .el()
+        .h(look.field());
     rune::row()
         .key("act")
         .w_full()
-        .h(FOOT)
-        .pl(look.inset() + 4.0)
-        .pr(look.inset())
-        .gap(16.0)
+        .gap(look.gap())
         .items_center()
-        .radius(look.corner())
-        .fill(scheme.surface_container_low)
         .child(
             rune::col()
                 .min_w(0.0)
                 .grow(1.0)
-                .child(line(said, type_scale::TITLE_SMALL, scheme.on_surface))
-                .child(line(to, type_scale::BODY_SMALL, scheme.on_surface_variant)),
+                .child(line(said, type_scale::LABEL, scheme.on_surface))
+                .child(line(to, type_scale::META, scheme.on_surface_variant)),
         )
         .child(button)
-}
-
-/// The same, floating over a page that is longer than the window.
-pub(super) fn foot(state: &State, look: &Look, draft: &Draft) -> El {
-    let (said, to, label) = outcome(draft);
-    // As wide as what is in it: the words, the button with its sign, and what is around them.
-    let words = run(&said, 7.6).max(run(&to, 6.4)).max(88.0);
-    let width = (words + run(label, 8.8) + 148.0).min(look.room(WIDEST).min(520.0));
-    foot_bar(
-        state,
-        look,
-        "start-bar",
-        [width, FOOT],
-        |ground: &Ground<'_>| {
-            let button = GlassButton::new(&look.scheme, "start", label)
-                .icon(&icons::DOWNLOAD)
-                .size(Size::Medium)
-                .color(if draft.can_start {
-                    look.main
-                } else {
-                    Role::Surface
-                })
-                .disabled(!draft.can_start)
-                .on_press(start)
-                .on(ground);
-            let said = rune::text(said)
-                .font(type_scale::TITLE_SMALL)
-                .live_text_color(ground.ink())
-                .truncate();
-            let to = line(to, type_scale::BODY_SMALL, ground.quiet());
-            rune::row()
-                .w_full()
-                .h_full()
-                .pl(24.0)
-                .pr(8.0)
-                .gap(16.0)
-                .items_center()
-                .child(rune::col().min_w(0.0).grow(1.0).child(said).child(to))
-                .child(button)
-        },
-    )
-}
-
-/// About how many points `words` take, at so many for a letter. Signs of the wide scripts take
-/// twice that.
-fn run(words: &str, letter: f32) -> f32 {
-    words
-        .chars()
-        .map(|sign| if sign >= '\u{1100}' { 2.0 } else { 1.0 })
-        .sum::<f32>()
-        * letter
 }
 
 #[cfg(test)]

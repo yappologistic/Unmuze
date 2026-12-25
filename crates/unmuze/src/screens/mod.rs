@@ -14,9 +14,9 @@ mod playlist;
 pub(crate) mod queue;
 mod running;
 pub(crate) mod settings;
+mod table;
 #[cfg(test)]
 mod tests;
-mod wave;
 
 use unmuze_link::protocol::{Download, Draft, DraftStage, Event, Grouping, Library, Queue, Record};
 

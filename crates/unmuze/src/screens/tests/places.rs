@@ -3,22 +3,16 @@
 use super::*;
 
 #[test]
-fn what_tells_of_the_downloads_covers_no_button() {
-    let scenes = ["checking", "blocked", "audio"];
-    let scenes = scenes.map(|state| format!("download-{state}"));
-    for scene in scenes.iter().map(String::as_str).chain(["playlist-5000"]) {
-        for size in SIZES {
-            let mut runtime = open(scene, size);
-            hear(&mut runtime, Event::Queue(scenes::running(1)));
-            settle(&mut runtime);
-            let free = by_key(&runtime, "activity").unwrap().rect[0];
-            let field = by_key(&runtime, "clear").unwrap();
-            // It comes under it when the page is scrolled.
-            let head = runtime.elements().into_iter();
-            let head = head.filter(|element| element.text.as_deref() == Some("Choose none"));
-            for ElementInfo { rect, .. } in head.chain([field]) {
-                assert!(rect[0] + rect[2] <= free, "{scene} at {size:?}: {rect:?}");
-            }
+fn the_side_stays_beside_the_page_while_downloads_run() {
+    for size in SIZES {
+        let mut runtime = open("download-audio", size);
+        hear(&mut runtime, Event::Queue(scenes::running(1)));
+        settle(&mut runtime);
+        let field = by_key(&runtime, "clear").unwrap().rect;
+        assert!(field[0] + field[2] <= size.0);
+        if let Some(side) = by_key(&runtime, "side") {
+            let [x, _, width, _] = side.rect;
+            assert!(x + width < field[0], "{size:?}");
         }
     }
 }
@@ -40,31 +34,24 @@ fn a_narrow_window_cuts_no_button_and_no_word_of_its_own() {
     assert!(!texts(&runtime).iter().any(|text| text == "Downloading"));
 }
 
+/// However much is asked, the button is at the foot of the page, and the page goes by above it.
 #[test]
-fn the_button_floats_only_where_the_page_goes_by_under_it() {
-    let glass = |runtime: &Runtime<State>| by_key(runtime, "act").is_none();
-    let mut runtime = open("download-video", (1120.0, 760.0));
-    assert!(!glass(&runtime), "all is seen at once");
-    let [_, y, _, height] = by_key(&runtime, "act").unwrap().rect;
-    assert!(y + height <= 760.0, "it ends at {}", y + height);
-    let [_, folder, _, high] = by_key(&runtime, "folder").unwrap().rect;
-    assert!(folder + high < y);
-
-    runtime.click("further");
-    settle(&mut runtime);
-    assert!(glass(&runtime), "the extras make the page longer");
-    assert!(glass(&open("download-video", (1120.0, 600.0))), "low");
-    // The lowest window that shows them all, with the most there can be.
-    let mut open_wide = open("download-more", (1600.0, 960.0));
-    let mut draft = Draft::clone(&open_wide.state.core.draft);
-    draft.options.split_chapters = true;
-    draft.options.subtitles = true;
-    draft.options.subtitles_available = true;
-    hear(&mut open_wide, Event::Draft(draft));
-    settle(&mut open_wide);
-    let [_, y, _, height] = by_key(&open_wide, "act").expect("all is seen").rect;
-    assert!(y + height <= 960.0, "it ends at {}", y + height);
-    assert!(glass(&open("download-video", (760.0, 760.0))), "narrow");
+fn the_button_is_always_at_the_foot_of_the_page() {
+    for (scene, size) in [
+        ("download-video", (1120.0, 760.0)),
+        ("download-video", (507.0, 373.0)),
+        ("download-more", (1600.0, 960.0)),
+        ("playlist-5000", (760.0, 560.0)),
+    ] {
+        let mut runtime = open(scene, size);
+        let page = runtime.state.look().page();
+        let act = by_key(&runtime, "act").unwrap().rect;
+        assert!(act[0] >= page[0] && act[0] + act[2] <= page[0] + page[2]);
+        assert!(act[1] > size.1 * 0.5 && act[1] + act[3] <= page[1] + page[3]);
+        runtime.wheel(size.0 * 0.6, size.1 * 0.4, -400.0);
+        settle(&mut runtime);
+        assert_eq!(by_key(&runtime, "act").unwrap().rect, act, "{scene}");
+    }
 }
 
 #[test]
@@ -119,17 +106,51 @@ fn audio_and_video_take_the_same_height() {
     assert!((audio - video).abs() < 1.0, "{audio} and {video}");
 }
 
+/// A row keeps its columns through every state, and so they stand below each other.
 #[test]
-fn the_cross_of_what_runs_now_ends_where_its_bar_does() {
-    for size in SIZES {
-        let runtime = open("queue-one", size);
-        let end = |key: &str| {
-            let [x, _, width, _] = by_key(&runtime, key).unwrap().rect;
-            x + width
+fn the_columns_of_the_queue_are_the_same_in_every_part() {
+    for size in [(1120.0, 1200.0), (1600.0, 1200.0)] {
+        let runtime = open("queue", size);
+        let rect = |key: &str| by_key(&runtime, key).unwrap().rect;
+        let end = |key: &str| rect(key)[0] + rect(key)[2];
+        let last = end("cancel/d0");
+        for button in ["cancel/d1", "remove/d3", "more/d5", "more/d6"] {
+            assert!((end(button) - last).abs() < 1.0, "{button} at {size:?}");
+        }
+        let elements = runtime.elements();
+        let format = |row: &str| {
+            let [_, y, _, height] = rect(row);
+            let there = |el: &&ElementInfo| {
+                el.key.as_deref() == Some("format") && el.rect[1] > y && el.rect[1] < y + height
+            };
+            elements.iter().find(there).unwrap().rect[0]
         };
-        // The cross is 12 points wide in a button of 40.
-        let cross = end("cancel/d0") - 14.0;
-        assert!((cross - end("bar")).abs() < 1.0, "{cross}, {}", end("bar"));
+        let first = format("download/d3");
+        for row in ["download/d4", "download/d5", "download/d6"] {
+            assert!((format(row) - first).abs() < 1.0, "{row} at {size:?}");
+        }
+    }
+}
+
+/// Also those that are written from right to left.
+#[test]
+fn the_names_of_the_library_stand_below_each_other() {
+    for size in SIZES {
+        let runtime = open("library", size);
+        let library = fixtures::library(4, Grouping::None);
+        let elements = runtime.elements();
+        let left: Vec<f32> = library.groups[0]
+            .records
+            .iter()
+            .map(|record| {
+                let name = |el: &&ElementInfo| el.text.as_deref() == Some(&*record.title);
+                elements.iter().find(name).unwrap().rect[0]
+            })
+            .collect();
+        assert!(
+            left.iter().all(|x| (x - left[0]).abs() < 1.0),
+            "{size:?}: {left:?}"
+        );
     }
 }
 

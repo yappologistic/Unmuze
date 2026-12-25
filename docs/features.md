@@ -46,10 +46,10 @@ resolution, codecs and size. A playlist has no such list, since each item offers
 ## The queue
 
 One to three downloads run at once, single items and playlist items alike. The page shows what runs
-now with its picture, how far it is and how long it will take, then what waits and what is finished.
-Each download can be stopped, and tried again when it failed. On the other pages a small pill of
-glass says how far everything is; press it to get to the queue. The queue is not kept when Unmuze is
-closed; the library is.
+now, how far it is and how long it will take, then what waits and what is finished. Each download can
+be stopped, and tried again when it failed. The line at the foot of the window says on every page how
+far everything is; press it to get to the queue. The queue is not kept when Unmuze is closed; the
+library is.
 
 ## The library
 
@@ -63,9 +63,11 @@ them, show them in their folder or save them again. Removing a record leaves the
 | Key | |
 |---|---|
 | Ctrl+V | look up the copied link, on any page |
+| Ctrl+K | paste a link, or search pages, commands and saved files |
 | Ctrl+L | go to the link field |
 | Ctrl+F | search the library |
 | Ctrl+1 to Ctrl+5 | open a page |
 | Ctrl+, | open Settings |
+| Ctrl+B | fold or unfold the side |
 | Arrows, Return, Delete | in the library: choose a record, open it, remove it |
 | Esc | close what is open |

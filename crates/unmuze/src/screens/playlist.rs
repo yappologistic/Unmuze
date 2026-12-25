@@ -6,7 +6,7 @@ use unmuze_link::protocol::{Draft, Entry, Msg, Options, Playlist};
 
 use super::download::{NARROW, SIDE, WIDEST, is_wide, link};
 use super::names::{name, title};
-use super::options::{self, FOOT, folder, further, labelled, toggle};
+use super::options::{self, folder, further, labelled, toggle};
 use super::pick::Share;
 use crate::app::State;
 use crate::icons;
@@ -32,7 +32,7 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
             .gap(between)
             .child(head)
             .child(format(state, look, &draft.options))
-            .child(place(state, look, playlist, &draft.options))
+            .child(place(look, playlist, &draft.options))
             .child(further(state, look, &draft.options));
         // They stay in sight beside a long list, if all of them fit into the window.
         let stays = !state.pages.further && look.height >= TALL;
@@ -53,13 +53,13 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
             .gap(between)
             .child(head)
             .child(format(state, look, &draft.options))
-            .child(place(state, look, playlist, &draft.options))
+            .child(place(look, playlist, &draft.options))
             .child(further(state, look, &draft.options))
             .child(list)
     };
     Frame::new(state, look, "download", "")
         .widest(WIDEST)
-        .foot(FOOT, options::foot(state, look, draft))
+        .foot(options::foot(look, draft))
         .el(rune::col()
             .w_full()
             .gap(between)
@@ -148,7 +148,7 @@ fn format(state: &State, look: &Look, options: &Options) -> El {
     )
 }
 
-fn place(state: &State, look: &Look, playlist: &Playlist, options: &Options) -> El {
+fn place(look: &Look, playlist: &Playlist, options: &Options) -> El {
     let where_to = if !options.playlist_folder {
         "The items go straight into the folder above.".to_owned()
     } else if playlist.folder.is_empty() {
@@ -160,7 +160,6 @@ fn place(state: &State, look: &Look, playlist: &Playlist, options: &Options) -> 
         )
     };
     card(look).child(folder(look, options)).child(toggle(
-        state,
         look,
         "own-folder",
         (&icons::PLAYLIST_PLAY, "A folder of its own", &where_to),

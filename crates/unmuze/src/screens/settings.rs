@@ -1,19 +1,51 @@
 //! Everything that can be set. A change is seen at once and saved by itself.
+//!
+//! One section is open at a time. Their names stand in a column beside it, or in a small window
+//! above it.
 
-use rune::{Color, Cx, El, GridTrack, TextEdit, Tx};
+use rune::{Cx, El, TextEdit, Tx};
+use rusty_glass::material3::state as states;
 use unmuze_link::protocol::{Msg, Settings, SettingsPart, SettingsView};
 
+use super::more::{Action, more};
 use crate::app::{Ask, State};
-use crate::theme::{self, Look};
-use crate::widgets::{Button, Frame, Kind, Row, Segments, group, section, switch};
+use crate::icons;
+use crate::theme::{self, Look, MARGIN, corner};
+use crate::type_scale;
+use crate::widgets::{Frame, RING, Row, Segments, line, switch};
 
 mod appearance;
 mod downloads;
-mod sections;
 mod theme_tiles;
 mod tools;
 
-use self::sections::{Sections, TOOLS};
+/// A part of the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Section {
+    #[default]
+    Appearance,
+    Downloads,
+    Tools,
+    Updates,
+}
+
+impl Section {
+    const ALL: [Self; 4] = [
+        Self::Appearance,
+        Self::Downloads,
+        Self::Tools,
+        Self::Updates,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Downloads => "Downloads",
+            Self::Tools => "Tools",
+            Self::Updates => "Updates",
+        }
+    }
+}
 
 /// What the page keeps for itself.
 #[derive(Debug, Default)]
@@ -23,7 +55,7 @@ pub(crate) struct Local {
     accent_wrong: bool,
     /// The defaults of each site are out.
     sites: bool,
-    sections: Sections,
+    open: Section,
 }
 
 impl Local {
@@ -37,19 +69,15 @@ impl Local {
         }
     }
 
-    /// The page is drawn anew, and begins at its top.
-    pub(crate) fn opened(&mut self) {
-        self.sections = Sections::default();
+    /// Opens a section at its top, from this page or from another.
+    pub(crate) fn open(&mut self, section: Section, tx: &mut Tx) {
+        self.open = section;
+        tx.scroll_to_y("settings/scroll", 0.0);
     }
 
-    /// Brings the tools into view.
-    pub(crate) fn show_tools(&mut self, tx: &mut Tx) {
-        self.sections.show(TOOLS, tx);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn section(&self) -> usize {
-        self.sections.now()
+    #[cfg(any(test, feature = "snap"))]
+    pub(crate) fn section(&mut self) -> &mut Section {
+        &mut self.open
     }
 
     #[cfg(any(test, feature = "snap"))]
@@ -58,62 +86,139 @@ impl Local {
     }
 }
 
+/// The width of the column with the sections, and the most a form gets: the eye has to find the
+/// control that belongs to a name.
+const SIDE: f32 = 184.0;
+const FORM: f32 = 640.0;
+/// From this width of the page on, the sections have a column.
+const PANES: f32 = 600.0;
+
+/// Points of width for the rows.
+fn form(look: &Look) -> f32 {
+    let room = look.room(f32::INFINITY);
+    let room = if room >= PANES { room - SIDE } else { room };
+    room.min(FORM)
+}
+
 pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     let look = &*state.look();
     let frame = Frame::new(state, look, "settings", "Settings")
         .detail("Changes are saved as you make them.")
-        .on_scroll(|state, at, tx| state.settings.sections.scrolled(at, tx))
-        .head(sections::HEIGHT, sections::bar(state, look))
-        .sticks(state.settings.sections.risen());
+        .widest(FORM);
     let Some(view) = state.core.settings.clone() else {
         return frame.el(rune::el());
     };
-    let content = rune::col()
+    let open = state.settings.open;
+    let beside = look.room(f32::INFINITY) >= PANES;
+    let sections = sections(look, open, beside);
+    let frame = frame.actions(menu(state, look, &view));
+    let frame = if beside {
+        frame.side(SIDE, sections)
+    } else {
+        frame.bar(sections)
+    };
+    let parts = match open {
+        Section::Appearance => appearance::view(state, look, &view.settings),
+        Section::Downloads => downloads::view(state, look, &view),
+        Section::Tools => tools::view(state, look),
+        Section::Updates => tools::updates(state, look, &view.settings),
+    };
+    frame.el(rune::col()
+        .key(open.name())
         .w_full()
-        .gap(look.between() + 8.0)
-        .child(appearance::view(
-            state,
-            look,
-            &view.settings,
-            view.appearance_changed,
-        ))
-        .child(downloads::view(state, look, &view))
-        .child(tools::view(state, look))
-        .child(tools::updates(state, look, &view.settings))
-        .child(reset(look));
-    frame.el(content)
+        .gap(look.between())
+        .children(parts))
 }
 
-/// Part `index` of the page, with a way back to how it was at first where it was changed.
-fn part(
-    look: &Look,
-    index: usize,
-    reset: Option<SettingsPart>,
-    groups: impl IntoIterator<Item = El>,
-) -> El {
-    let name = sections::NAMES.get(index).copied().unwrap_or_default();
-    let back = reset.map(|part| {
-        Button::new(look, format!("reset/{name}"), "Reset")
-            .kind(Kind::Text)
-            .ground(Color::TRANSPARENT)
-            .on_press(move |state: &mut State, tx: &mut Tx| state.reset(part, tx))
-            .el()
-            .label(format!("Reset {}", name.to_lowercase()))
-    });
-    sections::mark(
-        index,
-        rune::col()
-            .w_full()
-            .gap(8.0)
-            .child(section(look, name, back).min_h(look.control()))
-            .children(groups),
-    )
+/// The names of the sections, below each other or in a line.
+fn sections(look: &Look, open: Section, beside: bool) -> El {
+    let scheme = &look.scheme;
+    let names = Section::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, section)| {
+            let on = section == open;
+            let share = |share| scheme.on_surface.alpha(share);
+            let (fill, over, ink) = if on {
+                (share(0.10), share(0.10), scheme.on_surface)
+            } else {
+                (share(0.0), share(states::HOVER), scheme.on_surface_variant)
+            };
+            let name = rune::row()
+                .key(format!("sections/{index}"))
+                .h(look.control())
+                .px(12.0)
+                .items_center()
+                .radius(corner::CONTROL)
+                .fill(fill)
+                .hover_fill(over)
+                .focus_ring(RING[0], -RING[0], scheme.primary)
+                .role("tab")
+                .label(section.name())
+                .checked(on)
+                .focus_selected(on)
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |state: &mut State, tx: &mut Tx| state.settings.open(section, tx))
+                .child(line(section.name(), type_scale::LABEL, ink));
+            if beside { name.w_full() } else { name }
+        });
+    let all = if beside {
+        // Its words begin where the title does.
+        rune::col().w_full().px(MARGIN - 12.0).pt(8.0)
+    } else {
+        rune::row()
+    };
+    all.key("sections")
+        .gap(2.0)
+        .role("tablist")
+        .label("Sections of the settings")
+        .focus_group()
+        .children(names)
 }
+
+/// The ways back: for the open section where it was changed, and for everything.
+fn menu(state: &State, look: &Look, view: &SettingsView) -> El {
+    let back = match state.settings.open {
+        Section::Appearance if view.appearance_changed => {
+            Some(("Reset the appearance", SettingsPart::Appearance))
+        }
+        Section::Downloads if view.downloads_changed => {
+            Some(("Reset the downloads", SettingsPart::Downloads))
+        }
+        _ => None,
+    };
+    let mut actions = Vec::new();
+    if let Some((label, part)) = back {
+        actions.push(Action::new(
+            &icons::REPLAY,
+            label,
+            move |state: &mut State, tx: &mut Tx| state.reset(part, tx),
+        ));
+    }
+    actions.push(Action::new(&icons::RESTART_ALT, "Reset all settings", ask_to_reset).danger());
+    more(state, look, "settings/more", "the settings", 0, actions)
+}
+
+pub(crate) fn ask_to_reset(state: &mut State) {
+    let question = Ask {
+        title: "Reset all settings?".to_owned(),
+        body: "Everything here goes back to how it was at first. Your files, the library and the \
+               tools stay."
+            .to_owned(),
+        yes: "Reset".to_owned(),
+        then: Msg::ResetSettings,
+    };
+    state.ask("settings/more", question);
+}
+
+/// From this width of the form on, a control stands at the end of its row, and else below its name.
+const BESIDE: f32 = 480.0;
 
 /// A row with something to set at its end, or under its words where the window is narrow.
 fn setting(look: &Look, key: &str, title: &str, detail: &str, control: El) -> El {
     let row = Row::new(look, format!("setting/{key}"), title).detail(detail);
-    if look.is_wide() {
+    if form(look) >= BESIDE {
         row.trail(control).el()
     } else {
         row.below(control).el()
@@ -122,13 +227,12 @@ fn setting(look: &Look, key: &str, title: &str, detail: &str, control: El) -> El
 
 /// A row that is on or off. The switch stays at its end.
 fn toggle(
-    state: &State,
     look: &Look,
     [key, title, detail]: [&str; 3],
     on: bool,
     set: fn(&mut Settings, bool),
 ) -> El {
-    let switch = switch(state, look, key, title, on, move |state: &mut State| {
+    let switch = switch(look, key, title, on, move |state: &mut State| {
         state.change(|settings| set(settings, !on));
     });
     Row::new(look, format!("setting/{key}"), title)
@@ -164,36 +268,6 @@ fn one_of(
     })
 }
 
-fn reset(look: &Look) -> El {
-    let button = Button::new(look, "reset", "Reset")
-        .kind(Kind::Outlined)
-        .on_press(|state: &mut State| {
-            let question = Ask {
-                title: "Reset all settings?".to_owned(),
-                body: "Everything on this page goes back to how it was at first. Your files, the \
-                       library and the tools stay."
-                    .to_owned(),
-                yes: "Reset".to_owned(),
-                then: Msg::ResetSettings,
-            };
-            state.ask("reset", question);
-        })
-        .el();
-    group([Row::new(look, "setting/reset", "Reset all settings")
-        .detail("Files, the library and the tools stay")
-        .trail(button)
-        .el()])
-}
-
-/// Equal columns, as many as have room for `least` points in `width`.
-pub(crate) fn columns(width: f32, least: f32, most: u8) -> Vec<GridTrack> {
-    let mut many = 1_u8;
-    while many < most && width >= least * f32::from(many + 1) {
-        many += 1;
-    }
-    vec![GridTrack::new(0.0, 1.0); usize::from(many)]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,12 +289,5 @@ mod tests {
         view.settings.appearance.accent = "#123456".to_owned();
         local.on_settings(&view);
         assert_eq!(local.accent.text, "#123456");
-    }
-
-    #[test]
-    fn columns_fit_and_there_is_always_one() {
-        for (width, many) in [(0.0, 1), (599.0, 1), (600.0, 2), (5000.0, 3)] {
-            assert_eq!(columns(width, 300.0, 3).len(), many, "{width}");
-        }
     }
 }

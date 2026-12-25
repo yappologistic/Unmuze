@@ -384,6 +384,9 @@ pub struct Library {
     /// Of all, how many came from a playlist.
     pub from_playlists: u32
     pub shown: u32
+    /// What would be shown of each kind, whichever of them the filter asks for.
+    pub audio: u32
+    pub video: u32
     /// Platforms that have records, for the filter.
     pub platforms: Vec<Choice>
     pub groups: Vec<Group>

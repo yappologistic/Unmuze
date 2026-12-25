@@ -4,34 +4,38 @@ use rune::{Color, Cx, El, HelpLook, KeyEvent, LiveRegion, Transition, Tx};
 use rusty_glass::material3::{Elevation, shape, state as states};
 use unmuze_link::protocol::{Msg, NoticeAction};
 
-use crate::activity::activity;
+use crate::activity::status;
 use crate::app::{Dead, Page, State};
 use crate::backdrop::backdrop;
 use crate::icons;
 use crate::keys::{self, Command};
 use crate::navigation::{hint, navigation};
+use crate::palette::palette;
 use crate::screens;
-use crate::theme::{self, Around, Look};
+use crate::theme::{self, Around, LINE, Look, RIM, corner};
+use crate::title::title;
 use crate::type_scale;
-use crate::widgets::{self, Button, EDGE, Kind, line, words};
-
-/// Points that a page moves as it comes.
-const NEXT: f32 = 28.0;
+use crate::widgets::{self, Button, EDGE, Kind, floating, line, words};
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
-    cx.zoom(theme::zoom(state.scale()));
+    let zoom = theme::zoom(state.scale());
+    cx.zoom(zoom);
     let look = &*state.look_around(&Around::of(cx));
     let scheme = &look.scheme;
     state.glass.set_env(look.env);
     cx.reduced_motion(look.env.reduced_motion);
     cx.focus_ring(widgets::RING[0], widgets::RING[1], scheme.primary);
+    let ink = scheme.inverse_on_surface;
     cx.help_look(
         HelpLook::system(scheme.dark)
             .fill(scheme.inverse_surface)
-            .ink(scheme.inverse_on_surface)
-            .font(type_scale::BODY_SMALL)
-            .radius(shape::SMALL)
-            .padding(8.0, 4.0),
+            .ink(ink)
+            .font(type_scale::META)
+            .radius(corner::SMALL)
+            .padding(8.0, 5.0)
+            .keycaps(ink.alpha(0.16), ink, type_scale::META, false)
+            .keycap_shape(16.0, 4.0, 4.0, 2.0, 8.0)
+            .skip_delay(0.4),
     );
 
     let page = match state.page {
@@ -41,35 +45,22 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         Page::Settings => screens::settings::view(state, cx),
         Page::Help => screens::help::view(state, cx),
     };
-    // Pages lie beside each other in the order of their signs, and the next one comes from there.
-    let way = if state.back { -NEXT } else { NEXT };
-    let from = if look.has_rail() {
-        (0.0, way)
-    } else {
-        (way, 0.0)
-    };
-    let page = whole(&state.page.key())
-        .transition(Transition::asymmetric(
-            Transition::opacity().combined(Transition::offset(from.0, from.1)),
-            Transition::none(),
-        ))
-        .motion(look.motion.default_spatial)
-        .child(page);
-
     rune::el()
         .key("window")
         .w_full()
         .h_full()
-        .fill(scheme.surface)
+        .fill(look.desk())
         .on_drop_text(State::take_link)
         .on_drop_hover(|state: &mut State, over, _| state.dropping = over)
         .on_paste(State::take_link)
-        .children(backdrop(state, look))
-        .child(page)
-        .child(navigation(state, look))
+        .child(title(look, cx, zoom))
+        .children(look.has_rail().then(|| navigation(state, look)))
+        .child(sheet(state, look, page))
+        .children((!look.has_rail()).then(|| navigation(state, look)))
+        .child(status(state, look))
         .children(hint(state, look))
-        .child(activity(state, look))
         .child(message(state, look))
+        .children(palette(state, look))
         .children(state.dropping.then(|| dropping(look)))
         .children(state.dead.as_ref().map(|dead| stopped(look, dead)))
         .children(
@@ -80,6 +71,31 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         )
 }
 
+/// The one surface that everything of a page is written on. Nothing but its fill tells it from the
+/// desk, but where contrast counts more it has an outline.
+fn sheet(state: &State, look: &Look, page: El) -> El {
+    let [x, y, width, height] = look.page();
+    let edge = look.env.increased_contrast.then(|| {
+        whole("edge")
+            .radius(corner::SHEET)
+            .border(1.0, look.hairline())
+            .inert()
+    });
+    rune::el()
+        .key("sheet")
+        .pin(Some(x), Some(y), None, None)
+        .size(width, height)
+        .radius(corner::SHEET)
+        .fill(look.sheet())
+        .children(backdrop(state, look))
+        .child(
+            whole(&state.page.key())
+                .transition(Transition::none())
+                .child(page),
+        )
+        .children(edge)
+}
+
 /// A layer over the whole window.
 fn whole(key: &str) -> El {
     rune::row()
@@ -87,21 +103,22 @@ fn whole(key: &str) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
 }
 
-/// The last message, above everything else at the foot
+/// The last message, over the end of the page
 /// (<https://m3.material.io/components/snackbar>).
 fn message(state: &State, look: &Look) -> El {
-    let (left, below) = if look.has_rail() {
-        (EDGE + look.rail(), 0.0)
+    let below = if look.has_rail() {
+        0.0
     } else {
-        (0.0, look.bar() + EDGE)
+        look.bar() + EDGE
     };
+    let [x, _, _, _] = look.page();
     // The region is there before a message is, or a screen reader would miss the first.
     rune::row()
         .pin(
-            Some(left),
+            Some(x),
             None,
-            Some(0.0),
-            Some(below + state.foot.get() + EDGE),
+            Some(RIM),
+            Some(LINE + below + state.foot.get() + EDGE),
         )
         .justify_center()
         .role("status")
@@ -188,38 +205,38 @@ fn snackbar(state: &State, look: &Look) -> El {
 /// What a link that is dragged over the window falls on.
 fn dropping(look: &Look) -> El {
     let scheme = &look.scheme;
-    let main = scheme.fill(look.main);
+    let (main, main_ink) = look.main;
     let sign = rune::row()
-        .size(88.0, 88.0)
+        .size(48.0, 48.0)
         .center()
-        .radius(shape::EXTRA_LARGE)
-        .mb(16.0)
-        .fill(main.color)
-        .child(rune::icon(&icons::LINK, 44.0).color(main.ink));
+        .radius(corner::MENU)
+        .mb(12.0)
+        .fill(main)
+        .child(rune::icon(&icons::LINK, 24.0).color(main_ink));
     let target = rune::col()
         .w_full()
         .h_full()
         .center()
         .gap(4.0)
-        .radius(shape::EXTRA_LARGE)
-        .fill(scheme.surface_container_high)
+        .radius(corner::CONTROL)
         .border(2.0, scheme.primary)
         .border_dash(10.0, 8.0)
         .child(sign)
-        .child(words(
-            "Drop the link",
-            type_scale::HEADLINE_LARGE_EMPHASIZED,
-            scheme.on_surface,
-        ))
+        .child(words("Drop the link", type_scale::TITLE, scheme.on_surface))
         .child(words(
             "It opens on the Download page",
-            type_scale::BODY_LARGE,
+            type_scale::SECOND,
             scheme.on_surface_variant,
         ));
-    whole("dropping")
-        .padding(EDGE)
+    let [x, y, width, height] = look.page();
+    rune::row()
+        .key("dropping")
+        .pin(Some(x), Some(y), None, None)
+        .size(width, height)
+        .padding(RIM)
+        .radius(corner::SHEET)
         .inert()
-        .fill(scheme.surface.alpha(0.92))
+        .fill(look.sheet())
         .transition(Transition::opacity())
         .motion(look.motion.fast_effects)
         .child(target)
@@ -246,17 +263,18 @@ fn stopped(look: &Look, dead: &Dead) -> El {
         .w((look.width - 48.0).clamp(200.0, 440.0))
         .padding(24.0)
         .gap(12.0)
-        .radius(shape::EXTRA_LARGE)
-        .fill(scheme.surface_container_high)
+        .radius(corner::SHEET)
         .role("alertdialog")
         .label(TITLE)
         .modal(false, |_: &mut State| {})
         .child(rune::icon(&icons::ERROR, 28.0).color(scheme.error))
-        .child(words(TITLE, type_scale::HEADLINE_SMALL, scheme.on_surface))
+        .child(words(TITLE, type_scale::TITLE, scheme.on_surface))
         .child(words(&*dead.message, type_scale::BODY_MEDIUM, quiet))
         .children(detail)
         .child(rune::row().w_full().mt(12.0).justify_end().child(again));
+    let panel = floating(panel, look, Elevation::Level3);
     whole("stopped/scrim")
+        .pl(2.0 * look.aside())
         .center()
         .fill(scheme.scrim.alpha(states::SCRIM))
         .transition(Transition::opacity())
@@ -268,7 +286,11 @@ pub(crate) fn key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if state.dead.is_some() || state.ask.is_some() {
         return false;
     }
+    if state.palette.is_some() {
+        return state.palette_key(event, tx);
+    }
     match keys::command(event) {
+        Some(Command::Palette) => state.open_palette(tx),
         Some(Command::Go(page)) => state.go(page),
         Some(Command::Search) => {
             state.go(Page::Library);
@@ -280,6 +302,11 @@ pub(crate) fn key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Some(Command::Link) => {
             state.go(Page::Download);
             tx.focus_when_shown(screens::download::LINK, true);
+        }
+        Some(Command::Names) => {
+            // A key is pressed often, and what is often seen does not move.
+            tx.instant();
+            state.fold();
         }
         Some(Command::Close) if state.menu.is_none() && state.notice_shown => {
             state.notice_shown = false;
@@ -300,6 +327,7 @@ impl State {
             return;
         };
         self.dropping = false;
+        self.palette = None;
         self.go(Page::Download);
         self.pages.put_link(&link);
         self.send(Msg::SetUrl { url: link });

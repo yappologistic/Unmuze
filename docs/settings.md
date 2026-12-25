@@ -1,14 +1,14 @@
 # Settings
 
-A change is saved as you make it. **Reset** beside a heading puts that part back and is there once
-something in it was changed. **Reset** at the end of the page puts everything back.
+A change is saved as you make it. The menu at the top of the page puts everything back, or only the
+section that is open once something in it was changed. A section that was put back can be undone.
 
 | Appearance | Values | At first |
 |---|---|---|
 | Theme | System, Light, Dark | System |
-| Accent | ready-made colours, or six hex digits | `#1f4bff` |
-| Colours | how much of the accent the window takes on: Clear, Calm, Vivid, Playful, Grey | Clear |
-| Background | Cover: soft light from the cover of what is open. Accent: from the accent. Plain: one colour | Cover |
+| Accent | ready-made colours, or six hex digits | `#2f7fc8` |
+| Colours | Clear: greys, and the accent on small things. Calm: a softer accent. Grey: no accent. Vivid, Playful: colour over the whole window | Clear |
+| Background | Plain: one colour. Cover: faint light from the cover of what is open. Accent: from the accent | Plain |
 | Glass | from solid to very clear | 50 % |
 | Contrast | Standard, Medium, High | Standard |
 | Pages | At the side, At the bottom | At the side |

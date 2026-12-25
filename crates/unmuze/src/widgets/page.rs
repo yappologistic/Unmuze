@@ -1,31 +1,24 @@
-//! The frame of a page: a heading, what scrolls below the bars, and the bars.
+//! The frame of a page on its sheet: a head, a row of controls, what scrolls, and a foot. All but
+//! what scrolls is docked, and a hairline comes under the head once something has gone there.
 
-use std::f32::consts::PI;
-
-use rune::{El, Live, ScrollPos, ScrollSpec, Tx};
+use rune::{El, ScrollSpec};
 use rusty_glass::components::Ground;
 
-use super::{line, renewal, setup, words};
-use crate::activity;
+use super::{hairline, line, renewal, setup};
 use crate::app::State;
-use crate::theme::Look;
+use crate::theme::{Look, MARGIN};
 use crate::type_scale;
 
-/// Points between the edge of the window and what floats at it.
+/// Points between the edge of the page and what floats at it.
 pub(crate) const EDGE: f32 = 16.0;
 /// The widest a column of text and controls gets before it is hard to read.
-pub(crate) const WIDEST: f32 = 800.0;
-/// Over how many points content fades out at the edge of the window and under glass, and under the
-/// bar at the top.
-const FADE: f32 = 24.0;
-const SOFT: f32 = 12.0;
-/// The lines of a heading and of the words under it, and the points between them.
-const HEADING: [f32; 3] = [40.0, 4.0, 24.0];
-
-/// How far the head of a page went up with what scrolls below it.
-pub(crate) type Risen = Live<[f32; 2]>;
-
-type Scrolled = Box<dyn Fn(&mut State, ScrollPos, &mut Tx)>;
+pub(crate) const WIDEST: f32 = 720.0;
+/// The heights of what is docked.
+pub(crate) const HEAD: f32 = 56.0;
+pub(crate) const CONTROLS: f32 = 48.0;
+pub(crate) const FOOT: f32 = 64.0;
+/// How far a page goes on below its last line.
+const END: f32 = 32.0;
 
 pub(crate) struct Frame<'a> {
     look: &'a Look,
@@ -33,16 +26,16 @@ pub(crate) struct Frame<'a> {
     key: &'static str,
     title: String,
     detail: String,
-    top: Option<(f32, El)>,
-    risen: Option<Risen>,
-    foot: Option<(f32, El)>,
-    scrolled: Option<Scrolled>,
+    actions: Option<El>,
+    bar: Option<El>,
+    side: Option<(f32, El)>,
+    foot: Option<El>,
     centred: bool,
     widest: f32,
 }
 
 impl<'a> Frame<'a> {
-    /// `key` names the scrolled area, as `<key>/scroll`. Without a title there is no heading.
+    /// `key` names the scrolled area, as `<key>/scroll`. Without a title there is no head.
     pub(crate) fn new(
         state: &'a State,
         look: &'a Look,
@@ -55,54 +48,48 @@ impl<'a> Frame<'a> {
             key,
             title: title.into(),
             detail: String::new(),
-            top: None,
-            risen: None,
+            actions: None,
+            bar: None,
+            side: None,
             foot: None,
-            scrolled: None,
             centred: false,
             widest: WIDEST,
         }
     }
 
-    /// How wide the content gets: 800 points without this.
+    /// How wide the content gets: [`WIDEST`] without this. It begins at the left in any case.
     pub(crate) fn widest(mut self, points: f32) -> Self {
         self.widest = points;
         self
     }
 
-    /// A quiet line under the heading.
+    /// A count or a few quiet words beside the title.
     pub(crate) fn detail(mut self, words: impl Into<String>) -> Self {
         self.detail = words.into();
         self
     }
 
-    /// A bar at the top, `height` points high. It is no glass: what scrolls is gone before it gets
-    /// there, with a soft edge under the bar. It stands where the content begins and has
-    /// [`top_width`] points of width.
-    pub(crate) fn head(mut self, height: f32, el: El) -> Self {
-        self.top = Some((height, el));
+    /// Buttons at the right end of the head.
+    pub(crate) fn actions(mut self, el: El) -> Self {
+        self.actions = Some(el);
         self
     }
 
-    /// The bar at the top stands under the heading, goes up with the page and stays at the top of
-    /// the window. `risen` belongs to this page alone.
-    pub(crate) fn sticks(mut self, risen: &Risen) -> Self {
-        self.risen = Some(risen.clone());
+    /// A row of controls below the head.
+    pub(crate) fn bar(mut self, el: El) -> Self {
+        self.bar = Some(el);
         self
     }
 
-    /// Is told where the page is scrolled to.
-    pub(crate) fn on_scroll(
-        mut self,
-        scrolled: impl Fn(&mut State, ScrollPos, &mut Tx) + 'static,
-    ) -> Self {
-        self.scrolled = Some(Box::new(scrolled));
+    /// A column at the left of the page, `width` points wide, that does not scroll with it.
+    pub(crate) fn side(mut self, width: f32, el: El) -> Self {
+        self.side = Some((width, el));
         self
     }
 
-    /// Glass at the foot, `height` points high: see [`foot_bar`].
-    pub(crate) fn foot(mut self, height: f32, el: El) -> Self {
-        self.foot = Some((height, el));
+    /// A row at the bottom that is always seen, for the one thing to do on the page.
+    pub(crate) fn foot(mut self, el: El) -> Self {
+        self.foot = Some(el);
         self
     }
 
@@ -113,175 +100,132 @@ impl<'a> Frame<'a> {
     }
 
     pub(crate) fn el(self, content: El) -> El {
-        let look = self.look;
-        let scheme = &look.scheme;
-        let rail = look.has_rail();
-        let bar = if rail { 0.0 } else { look.bar() + EDGE };
-        let above = self.top.as_ref().map_or(0.0, |(height, _)| EDGE + height);
-        let foot = self.foot.as_ref().map_or(0.0, |(height, _)| height + EDGE);
-        self.state.foot.set(foot);
-        let below = bar + foot;
-        let start = if look.compact { 20.0 } else { 28.0 };
-        // How far the bar has to go up before it stays.
-        let travel = start + HEADING.iter().sum::<f32>() + 16.0 - EDGE;
-        let head = (!self.title.is_empty()).then(|| {
-            let title = line(
-                self.title,
-                type_scale::HEADLINE_LARGE_EMPHASIZED,
-                scheme.on_surface,
-            )
-            .role("heading");
-            let detail = (!self.detail.is_empty()).then(|| {
-                words(
-                    self.detail,
-                    type_scale::BODY_LARGE,
-                    scheme.on_surface_variant,
-                )
-            });
+        let (look, state) = (self.look, self.state);
+        let across = || {
+            rune::row()
+                .w_full()
+                .px(MARGIN)
+                .gap(look.gap())
+                .items_center()
+        };
+        let head =
+            (!self.title.is_empty()).then(|| head(look, self.title, self.detail, self.actions));
+        let bar = self
+            .bar
+            .map(|bar| across().key("controls").h(CONTROLS).child(bar));
+        // The glass with the places floats over what scrolls, but not over the foot.
+        let glass = if look.has_rail() {
+            0.0
+        } else {
+            look.bar() + EDGE
+        };
+        let docked = self.foot.is_some();
+        state.foot.set(if docked { FOOT } else { 0.0 });
+        let foot = self.foot.map(|foot| {
             rune::col()
                 .w_full()
-                .min_w(0.0)
-                .gap(HEADING[1])
-                .pb(look.between())
-                .child(title)
-                .children(detail)
+                .pb(glass)
+                .child(hairline(look))
+                .child(across().h(FOOT - 1.0).child(foot))
         });
-        // A heading over a bar that stays goes up beside what scrolls, not in it.
-        let (head, over) = if self.risen.is_some() {
-            (None, head)
-        } else {
-            (head, None)
-        };
-        let mut column = rune::col()
-            .w_full()
-            .max_w(self.widest)
-            .min_w(0.0)
-            .pt(match above > 0.0 {
-                true if over.is_some() => above + travel + 16.0,
-                true => above + 16.0,
-                false => start,
-            })
-            .pb(below + 32.0)
-            .children(
-                (self.key == "download")
-                    .then(|| setup(self.state, look).or_else(|| renewal(self.state, look)))
-                    .flatten(),
-            )
-            .children(head);
+        let below = if docked { 0.0 } else { glass };
+        // What scrolls begins a little below the head: its rows have room of their own.
+        let above = if head.is_some() { 8.0 } else { MARGIN };
+        let [_, _, _, height] = look.page();
+        let taken = [
+            (head.is_some(), HEAD),
+            (bar.is_some(), CONTROLS),
+            (docked, FOOT + glass),
+        ];
+        let seen = taken
+            .iter()
+            .filter(|(there, _)| *there)
+            .fold(height - 1.0, |left, (_, points)| left - points);
+
+        let mut column = rune::col().w_full().min_w(0.0).children(
+            (self.key == "download")
+                .then(|| setup(state, look).or_else(|| renewal(state, look)))
+                .flatten(),
+        );
         column = if self.centred {
-            column.min_h(look.height).child(
+            column.min_h((seen - above - below - END).max(0.0)).child(
                 rune::col()
                     .w_full()
                     .grow(1.0)
+                    .items_center()
                     .justify_center()
-                    .child(content),
+                    .child(content.max_w(self.widest)),
             )
         } else {
-            column.child(content)
+            column.max_w(self.widest).child(content)
         };
-        let side = look.margin();
-        let mut scroll = rune::col()
+        let edge = state.edge.clone();
+        let scroll = rune::col()
             .key(format!("{}/scroll", self.key))
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .scroll(ScrollSpec::default())
+            .scroll_margin(below + EDGE)
+            .px(MARGIN)
+            .pt(above)
+            .pb(below + END)
+            .on_scroll_offset(move |at| {
+                let gone = at.offset[1] > 0.5;
+                edge.set(if gone { 1.0 } else { 0.0 });
+            })
+            .child(column);
+        let side = self.side.map(|(width, side)| {
+            rune::row()
+                .h_full()
+                .child(rune::col().w(width - 1.0).h_full().child(side))
+                .child(rune::el().w(1.0).h_full().fill(look.hairline()))
+        });
+        rune::col()
+            .key(self.key)
             .w_full()
             .h_full()
-            .items_center()
-            .scroll(ScrollSpec::default())
-            .scroll_margin((below + EDGE + 8.0).max(above + 16.0).max(64.0))
-            .pl(look.left())
-            .pr(side)
-            .child(column);
-        if let Some(stops) = fade(look.height, above, below) {
-            scroll = scroll.mask_linear(PI, stops);
-        }
-        if let Some(scrolled) = self.scrolled {
-            scroll = scroll.on_scroll_offset_state(scrolled);
-        }
-        if let Some(risen) = self.risen.clone() {
-            scroll = scroll.on_scroll_offset(move |at| {
-                let [_, offset] = at.offset;
-                risen.snap([0.0, -offset.clamp(0.0, travel)]);
-            });
-        }
-        let page = rune::el().key(self.key).w_full().h_full().child(scroll);
-        let widest = self.widest;
-        let top = self.top.map(|(_, el)| {
-            let bar = rune::row()
-                .wheel_scrolls(format!("{}/scroll", self.key))
-                .w_full()
-                .pl(look.left())
-                .pr(side)
-                .justify_center()
-                .child(
-                    rune::col()
-                        .w_full()
-                        .max_w(widest)
-                        .children(over.map(|head| head.h(travel - start + EDGE).pb(0.0)))
-                        .child(el),
-                );
-            match &self.risen {
-                Some(risen) => bar
-                    .pin(Some(0.0), Some(start), Some(0.0), None)
-                    .live_offset(risen),
-                None => bar.pin(Some(0.0), Some(EDGE), Some(0.0), None),
-            }
-        });
-        let foot = self.foot.map(|(_, el)| {
+            .children(head)
+            .children(bar)
+            .child(hairline(look).live_opacity(&state.edge))
+            .child(
+                rune::row()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .children(side)
+                    .child(scroll),
+            )
+            .children(foot)
+    }
+}
+
+/// The head of every page, always at the same place: what it is, a few words beside it, and what
+/// can be done with all of it.
+fn head(look: &Look, title: String, detail: String, actions: Option<El>) -> El {
+    let scheme = &look.scheme;
+    let detail = (!detail.is_empty())
+        .then(|| line(detail, type_scale::SECOND, scheme.on_surface_variant).min_w(0.0));
+    rune::row()
+        .key("head")
+        .w_full()
+        .h(HEAD)
+        .px(MARGIN)
+        .gap(look.gap())
+        .items_center()
+        .child(
             rune::row()
-                .wheel_scrolls(format!("{}/scroll", self.key))
-                .pin(
-                    Some(if rail { EDGE + look.rail() } else { 0.0 }),
-                    None,
-                    Some(0.0),
-                    Some(bar + EDGE),
-                )
-                .justify_center()
-                .child(el)
-        });
-        page.children(top).children(foot)
-    }
+                .min_w(0.0)
+                .grow(1.0)
+                .gap(12.0)
+                .items_baseline()
+                .child(line(title, type_scale::TITLE, scheme.on_surface).role("heading"))
+                .children(detail),
+        )
+        .children(actions)
 }
 
-/// How much of the page is seen from its top to its foot. It fades into what lies behind it: gone
-/// where the bar at the top ends, and by the middle of glass at the foot, whose own words could not
-/// be read over others.
-///
-/// `None` where no bar floats: Rune paints the first picture itself, before the graphics driver is
-/// ready, but not with a fade in it. The page the window opens on would wait for the driver.
-fn fade(height: f32, above: f32, below: f32) -> Option<Vec<(f32, f32)>> {
-    if above <= 0.0 && below <= 0.0 {
-        return None;
-    }
-    let height = height.max(1.0);
-    let ramp = |gone: f32, whole: f32| {
-        [
-            (0.0, 0.0),
-            (0.25, 0.16),
-            (0.5, 0.5),
-            (0.75, 0.84),
-            (1.0, 1.0),
-        ]
-        .map(|(at, seen)| ((gone + (whole - gone) * at) / height, seen))
-    };
-    let soft = if above > 0.0 { SOFT } else { FADE };
-    let mut stops = ramp(above, above + soft).to_vec();
-    if below > 0.0 {
-        let middle = EDGE + (below - EDGE) * 0.5;
-        let ramp = ramp(height - below - FADE, height - middle);
-        stops.extend(ramp.map(|(at, seen)| (at, 1.0 - seen)));
-    }
-    Some(stops)
-}
-
-/// The width of a bar at the top of a page whose content gets no wider than `widest`: what says
-/// how far the downloads are stands at its right end.
-pub(crate) fn top_width(state: &State, look: &Look, widest: f32) -> f32 {
-    let content = look.room(widest);
-    let free = look.width - look.left() - look.margin() - content;
-    let end = look.margin() + free * 0.5;
-    (content - (activity::room(state) - end).max(0.0)).max(0.0)
-}
-
-/// A bar of glass for the foot of a page, `width` by `height`. `fill` gets the ground, for what
+/// A bar of glass that floats over a list, `width` by `height`. `fill` gets the ground, for what
 /// stands on it: `ground.ink()` for words, and the framework's `Button::on(ground)`.
 pub(crate) fn foot_bar(
     state: &State,
@@ -300,31 +244,4 @@ pub(crate) fn foot_bar(
     let content = fill(&ground);
     let piece = piece.child(content).el();
     group.el(rune::row().child(piece))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_page_without_a_floating_bar_needs_no_fade() {
-        assert_eq!(fade(700.0, 0.0, 0.0), None);
-    }
-
-    #[test]
-    fn a_fade_is_gone_under_the_bars_and_whole_between_them() {
-        for (above, below) in [(64.0, 0.0), (0.0, 88.0), (64.0, 88.0)] {
-            let stops = fade(700.0, above, below).expect("a bar floats");
-            assert!(stops.is_sorted_by(|a, b| a.0 <= b.0), "{stops:?}");
-            assert!(
-                stops
-                    .iter()
-                    .all(|(at, seen)| { (0.0..=1.0).contains(at) && (0.0..=1.0).contains(seen) })
-            );
-            assert!(stops.iter().any(|(_, seen)| *seen >= 1.0));
-            assert_eq!(stops.first().map(|stop| stop.1), Some(0.0));
-            let end = stops.last().map(|stop| stop.1);
-            assert_eq!(end, Some(if below > 0.0 { 0.0 } else { 1.0 }));
-        }
-    }
 }

@@ -9,11 +9,15 @@ ask it to, and they keep their own licences: yt-dlp is under the
 [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE), and
 [FFmpeg](https://ffmpeg.org/legal.html) is under the LGPL or the GPL, depending on the build.
 
-## Icons
+## Icons and the font
 
-The icons in `crates/unmuze/src/icons.rs` are
-[Material Symbols](https://github.com/google/material-design-icons), Copyright Google LLC, under the
-Apache License 2.0. The text is below.
+- The icons in `crates/unmuze/src/icons.rs` are from [Lucide](https://lucide.dev) 1.96, Copyright (c)
+  2026 Lucide Icons and Contributors, under the ISC License, and some of them from Feather, under
+  the MIT licence. The text is below.
+- The typeface is [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), Copyright 2015
+  The Google Sans Flex Authors, under the SIL Open Font License 1.1. The text is below. The file in
+  `crates/unmuze/assets/fonts` holds its Latin letters, signs and digits, the weights from 400 to
+  700 and the optical sizes from 14 to 24.
 
 ## Fonts, pictures and code inside Rune
 

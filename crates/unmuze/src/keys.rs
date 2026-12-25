@@ -11,6 +11,10 @@ pub(crate) enum Command {
     Search,
     /// To the link field.
     Link,
+    /// The field that finds everything.
+    Palette,
+    /// The names of the places come or go.
+    Names,
     /// Escape: the message at the foot goes. What is open closes by itself.
     Close,
 }
@@ -31,8 +35,14 @@ pub(crate) fn command(event: &KeyEvent) -> Option<Command> {
     if is('f') {
         return Some(Command::Search);
     }
+    if is('k') {
+        return Some(Command::Palette);
+    }
     if is('l') {
         return Some(Command::Link);
+    }
+    if is('b') {
+        return Some(Command::Names);
     }
     ('1'..='5')
         .zip(Page::ALL)
@@ -90,7 +100,7 @@ mod tests {
 
     #[test]
     fn letters_alone_are_for_typing() {
-        for c in "12345fl,".chars() {
+        for c in "12345bfkl,".chars() {
             assert_eq!(command(&press(Key::Text(c.into()), false)), None, "{c}");
         }
     }
@@ -99,7 +109,9 @@ mod tests {
     fn the_other_shortcuts_do_what_help_says() {
         for (c, then) in [
             ('f', Some(Command::Search)),
+            ('k', Some(Command::Palette)),
             ('l', Some(Command::Link)),
+            ('b', Some(Command::Names)),
             (',', Some(Command::Go(Page::Settings))),
             // A paste stays a paste.
             ('v', None),

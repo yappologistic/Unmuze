@@ -2,40 +2,15 @@
 
 use std::rc::Rc;
 
-use rune::{Align, El, GridTrack, Icon, IntoPressHandler, Live, Side, Transition, Tx, Vec2};
-use rusty_glass::Glass;
-use rusty_glass::components::{Ground, Switch};
+use rune::{Align, El, GridTrack, Icon, Side, Transition, Tx, Vec2};
 use rusty_glass::material3::{Elevation, shape};
 use unmuze_link::protocol::Choice;
 
 use super::{RING, line, states};
 use crate::app::State;
 use crate::icons;
-use crate::theme::Look;
+use crate::theme::{Look, corner};
 use crate::type_scale;
-
-/// A card, as the framework's controls want to know what they lie on.
-pub(crate) fn ground<'a>(state: &State, look: &'a Look) -> Ground<'a> {
-    let scheme = &look.scheme;
-    let glass = Glass::regular(scheme.surface_container_low, scheme.on_surface);
-    Ground::new(scheme, &state.glass, glass, &Live::new(scheme.on_surface))
-}
-
-/// A switch in a card.
-pub(crate) fn switch<M>(
-    state: &State,
-    look: &Look,
-    key: &str,
-    label: &str,
-    on: bool,
-    press: impl IntoPressHandler<M>,
-) -> El {
-    let switch = Switch::new(key, label, on)
-        .on_press(press)
-        .on(&ground(state, look));
-    // It answers around itself, and takes no more room in a row than the other controls do.
-    rune::row().h(look.control()).items_center().child(switch)
-}
 
 /// The box of a row that can be chosen: on, off, or some of what is below it. The row answers, and
 /// this only shows.
@@ -131,11 +106,7 @@ impl<'a> Segments<'a> {
                 (scheme.surface_container_highest, scheme.on_surface_variant)
             };
             let corner = |outer: bool| {
-                if on || outer {
-                    shape::full(height)
-                } else {
-                    shape::SMALL
-                }
+                if on || outer { corner::CONTROL } else { 4.0 }
             };
             let (start, end) = (corner(index == 0), corner(index == last));
             let choose = Rc::clone(&choose);
@@ -143,8 +114,8 @@ impl<'a> Segments<'a> {
                 states(rune::row(), look, fill, ink)
                     .key(format!("{}/{index}", self.key))
                     .h(height)
-                    .px(16.0)
-                    .gap(8.0)
+                    .px(12.0)
+                    .gap(6.0)
                     .min_w(0.0)
                     .center()
                     .corners([start, end, end, start])
@@ -155,27 +126,12 @@ impl<'a> Segments<'a> {
                     .focusable(true)
                     .press_on_return()
                     .on_press(move |state: &mut S, tx: &mut Tx| choose(state, index, tx))
-                    .children(icon.map(|icon| rune::icon(icon, 18.0).color(ink)))
-                    .child(line(label, type_scale::LABEL_LARGE, ink)),
+                    .children(icon.map(|icon| rune::icon(icon, 16.0).color(ink)))
+                    .child(line(label, type_scale::LABEL, ink)),
             );
         }
         group
     }
-}
-
-/// A tile that is chosen or not: a surface with room for a picture and a name.
-pub(crate) fn tile(look: &Look, on: bool) -> El {
-    let scheme = &look.scheme;
-    let (fill, ink) = if on {
-        look.marked()
-    } else {
-        (scheme.surface_container_high, scheme.on_surface)
-    };
-    states(rune::col(), look, fill, ink)
-        .radius(shape::LARGE)
-        .focusable(true)
-        .press_on_return()
-        .press_scale(0.98)
 }
 
 /// Points between the edge of a menu and its lines, and the height it may have before it scrolls.
@@ -296,7 +252,7 @@ impl<'a> Select<'a> {
         let look = self.look;
         let scheme = &look.scheme;
         // One step above the cards, or its edge would be lost on them in the dark.
-        let surface = scheme.surface_container_highest;
+        let surface = look.raised();
         let mut list = rune::col().w_full().role("listbox").focus_group();
         for (index, choice) in self.choices.iter().enumerate() {
             let on = self.selected == Some(index);

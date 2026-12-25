@@ -1,7 +1,8 @@
 //! Names from elsewhere, which can run from right to left in a page that does not.
 
-use rune::{Color, Direction, El, TextStyle};
+use rune::{AlignContent, Color, El, TextStyle};
 
+use crate::type_scale;
 use crate::widgets::{line, words};
 
 /// A name in one line. It reads in its own direction and still begins at the edge that the names
@@ -29,43 +30,32 @@ pub(super) fn title(text: &str, font: TextStyle, ink: Color, lines: usize) -> El
     hugging(text)
 }
 
-/// Facts beside each other. Each is closed off, so that an Arabic one does not turn round the
-/// others.
-pub(super) fn facts<'a>(
-    parts: impl IntoIterator<Item = &'a str>,
-    font: TextStyle,
-    ink: Color,
-) -> El {
-    line(joined(parts), font, ink).dir(Direction::Ltr)
-}
+/// The most a fact gets, so that one long name leaves room for the others.
+const LONGEST: f32 = 200.0;
+/// The height of their line.
+const HIGH: f32 = 18.0;
 
-fn joined<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
-    const ISOLATE: char = '\u{2068}';
-    const END: char = '\u{2069}';
-    let mut text = String::new();
-    for part in parts.into_iter().filter(|part| !part.is_empty()) {
-        if !text.is_empty() {
-            text.push_str(" · ");
-        }
-        if part.is_ascii() {
-            text.push_str(part);
-        } else {
-            text.push(ISOLATE);
-            text.push_str(part);
-            text.push(END);
-        }
+/// Facts beside each other, apart by space alone. Each reads in its own direction, and so an Arabic
+/// one does not turn round the others. The last that have no room are left out: a word cut to one
+/// letter says nothing.
+pub(super) fn facts<'a>(parts: impl IntoIterator<Item = &'a str>, ink: Color) -> El {
+    let parts = parts
+        .into_iter()
+        .flat_map(|part| part.split(" \u{b7} "))
+        .filter(|part| !part.is_empty())
+        .map(|part| line(part, type_scale::SECOND, ink).h(HIGH).max_w(LONGEST));
+    let parts: Vec<El> = parts.collect();
+    if parts.is_empty() {
+        return rune::el();
     }
-    text
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_arabic_name_is_closed_off_and_an_empty_one_leaves_no_dot() {
-        assert_eq!(joined(["", "MP3", "", "3:41"]), "MP3 · 3:41");
-        assert_eq!(joined(["ليلى", "MP3"]), "\u{2068}ليلى\u{2069} · MP3");
-        assert_eq!(joined([]), "");
-    }
+    rune::row()
+        .min_w(0.0)
+        .shrink()
+        .h(HIGH)
+        .flex_wrap()
+        .gaps(4.0, 12.0)
+        .align_content(AlignContent::Start)
+        // What does not fit goes to a second line, which nobody sees.
+        .clip_rounded(0.0)
+        .children(parts)
 }

@@ -1,18 +1,17 @@
 //! From the saved appearance to colours, sizes and motion.
 
 use rune::{Color, Cx};
-use rusty_glass::material3::{MotionScheme, Role, Scheme, Seed, Style, WindowClass, shape, state};
+use rusty_glass::material3::{Hct, MotionScheme, Scheme, Seed, Style, state};
 use rusty_glass::{Env, Glass};
 use unmuze_link::protocol::Appearance;
 
-use crate::widgets::EDGE;
-
-/// The blue of the app's icon, as light as it has to be to look blue on a button.
-pub(crate) const ACCENT: &str = "#1f4bff";
+/// The accent of a new installation. It is only for small things: what is on, how far something is,
+/// what the keyboard is at.
+pub(crate) const ACCENT: &str = "#2f7fc8";
 
 /// Accents to choose from, each with its name.
 pub(crate) const ACCENTS: [(&str, &str); 8] = [
-    (ACCENT, "Blue"),
+    (ACCENT, "Azure"),
     ("#00798c", "Lagoon"),
     ("#2e7d32", "Leaf"),
     ("#8a6d00", "Amber"),
@@ -22,10 +21,42 @@ pub(crate) const ACCENTS: [(&str, &str); 8] = [
     ("#5b6470", "Slate"),
 ];
 
-/// Heights below which a rail with five places has no room.
-const RAIL_HEIGHT: f32 = 460.0;
+/// The least window that has room for the places at its side.
+const ROOM: [f32; 2] = [680.0, 420.0];
+/// The width of the side with the names of the places, and without them.
+const SIDE: [f32; 2] = [200.0, 56.0];
+
+/// The bar at the top of the window, and the line at its foot.
+pub(crate) const BAR: f32 = 44.0;
+pub(crate) const LINE: f32 = 28.0;
+/// Points between the sheet and the edge of the window.
+pub(crate) const RIM: f32 = 8.0;
+/// Points between the edge of the sheet and what is written on it.
+pub(crate) const MARGIN: f32 = 24.0;
+
+/// Corners. One in another is smaller by the points between them.
+pub(crate) mod corner {
+    /// Key caps, covers in a row.
+    pub(crate) const SMALL: f32 = 6.0;
+    /// Buttons, fields, rows.
+    pub(crate) const CONTROL: f32 = 8.0;
+    /// Menus, large pictures.
+    pub(crate) const MENU: f32 = 12.0;
+    /// The sheet, dialogs.
+    pub(crate) const SHEET: f32 = 14.0;
+}
+
+/// The tones of the desk and of the sheet on it, light and dark. Material's own steps between two
+/// surfaces are made for cards and too small to tell the two apart without a line.
+const DESK: [f64; 2] = [95.9, 2.7];
+const SHEET: [f64; 2] = [100.0, 6.8];
+/// What floats: menus, dialogs, the palette.
+const RAISED: [f64; 2] = [100.0, 12.0];
+/// The tones of an accent that can be read on every surface, light and dark.
+const ACCENTED: [f64; 2] = [44.0, 66.0];
 
 /// The contrast that text has to have.
+#[cfg(test)]
 const READABLE: f32 = 4.5;
 
 /// The contrast of two colours, from 1 to 21.
@@ -38,7 +69,6 @@ fn ratio(one: Color, other: Color) -> f32 {
 #[derive(Clone, Debug)]
 pub(crate) struct Look {
     pub(crate) scheme: Scheme,
-    pub(crate) class: WindowClass,
     pub(crate) width: f32,
     pub(crate) height: f32,
     /// Pixels of the display to a point.
@@ -48,8 +78,8 @@ pub(crate) struct Look {
     pub(crate) motion: MotionScheme,
     pub(crate) env: Env,
     /// The colour of the one button on a page that matters most.
-    pub(crate) main: Role,
-    /// Names stand below the signs of the pages.
+    pub(crate) main: (Color, Color),
+    /// Names stand at the signs of the pages.
     pub(crate) labels: bool,
     /// The person wants the pages at the foot of the window.
     at_foot: bool,
@@ -62,43 +92,84 @@ impl Look {
         Glass::regular(self.scheme.surface_container_high, self.scheme.on_surface)
     }
 
-    /// The surface under what is chosen in the content, and the ink on it. A tint is enough there:
-    /// the strong tone is kept for the page that is open and for the main button. The primary
-    /// colour and the quiet ink can be read on it as well.
+    /// The surface under what is chosen in the content, and the ink on it: a step from the sheet.
+    /// Everything that is written on the sheet can be read on it.
     pub(crate) fn selected(&self) -> (Color, Color) {
         let scheme = &self.scheme;
-        // In the dark the primary colour is pale, and a tint of it would be grey.
-        let (tint, most) = if scheme.dark {
-            (scheme.primary_container, 38)
-        } else {
-            (scheme.primary, 16)
-        };
-        let on = |percent: u8| {
-            let share = f32::from(percent) / 100.0;
-            state::layer(scheme.surface_container_low, tint, share)
-        };
-        let seen = |fill: &Color| {
-            [scheme.primary, scheme.on_surface_variant]
-                .iter()
-                .all(|ink| ratio(*fill, *ink) >= READABLE)
-        };
-        let fill = (8..=most).rev().map(on).find(seen);
-        (fill.unwrap_or_else(|| on(8)), scheme.on_surface)
+        let share = if scheme.dark { 0.09 } else { 0.07 };
+        let fill = state::layer(self.sheet(), scheme.on_surface, share);
+        (fill, scheme.on_surface)
     }
 
-    /// The same where only the surface tells what is chosen, as in a row of words, with a coloured
-    /// ink. A tint would be lost among the darker greys of high contrast.
+    /// The same where only the surface tells what is chosen, as in a row of words.
     pub(crate) fn marked(&self) -> (Color, Color) {
         if self.env.increased_contrast {
             self.open_place()
         } else {
-            (self.selected().0, self.scheme.primary)
+            self.selected()
         }
     }
 
-    /// The surface under the page that is open, and the ink that can be read best on it.
+    /// What everything lies on: the bar at the top, the side and the line at the foot.
+    pub(crate) fn desk(&self) -> Color {
+        self.surface(DESK)
+    }
+
+    /// What a page is written on.
+    pub(crate) fn sheet(&self) -> Color {
+        self.surface(SHEET)
+    }
+
+    /// What floats over the page and is written on: menus, dialogs, the palette.
+    pub(crate) fn raised(&self) -> Color {
+        self.surface(RAISED)
+    }
+
+    fn surface(&self, [light, dark]: [f64; 2]) -> Color {
+        let tone = if self.scheme.dark { dark } else { light };
+        Hct {
+            tone,
+            ..Hct::of(self.scheme.surface)
+        }
+        .color()
+    }
+
+    /// The line between two regions of the sheet.
+    pub(crate) fn hairline(&self) -> Color {
+        let scheme = &self.scheme;
+        if self.env.increased_contrast {
+            scheme.outline
+        } else {
+            scheme.outline_variant.alpha(0.6)
+        }
+    }
+
+    /// The sheet with the page: `[x, y, width, height]` in the window.
+    pub(crate) fn page(&self) -> [f32; 4] {
+        let left = if self.has_rail() { self.rail() } else { RIM };
+        [
+            left,
+            BAR,
+            (self.width - left - RIM).max(0.0),
+            (self.height - BAR - LINE).max(0.0),
+        ]
+    }
+
+    /// How far the middle of the page is from the middle of the window.
+    pub(crate) fn aside(&self) -> f32 {
+        let [x, _, width, _] = self.page();
+        x + width * 0.5 - self.width * 0.5
+    }
+
+    /// The surface under the place that is open, and the ink on it: a neutral step from the desk.
+    /// Where contrast counts more that is not enough, and it is a strong tone.
     pub(crate) fn open_place(&self) -> (Color, Color) {
         let scheme = &self.scheme;
+        if !self.env.increased_contrast {
+            let share = if scheme.dark { 0.12 } else { 0.08 };
+            let fill = state::layer(self.desk(), scheme.on_surface, share);
+            return (fill, scheme.on_surface);
+        }
         let fill = scheme.secondary_container;
         let (own, plain) = (scheme.on_secondary_container, scheme.on_surface);
         let ink = if ratio(fill, plain) > ratio(fill, own) {
@@ -111,77 +182,80 @@ impl Look {
 
     /// Places stand at the side of the window, and not at its foot.
     pub(crate) fn has_rail(&self) -> bool {
-        !self.at_foot && self.class >= WindowClass::Medium && self.height >= RAIL_HEIGHT
+        let [width, height] = ROOM;
+        !self.at_foot && self.width >= width && self.height >= height
     }
 
-    /// The width of the rail.
+    /// The names of the places stand beside their signs.
+    pub(crate) fn is_open(&self) -> bool {
+        self.has_rail() && self.labels
+    }
+
+    /// The width of the side with the places, or nothing where they stand at the foot.
     pub(crate) fn rail(&self) -> f32 {
-        if self.labels { 84.0 } else { 64.0 }
-    }
-
-    /// The height of the bar that stands for the rail at the foot.
-    pub(crate) fn bar(&self) -> f32 {
-        if self.labels { 64.0 } else { 56.0 }
-    }
-
-    /// Points between the left edge of the window and the content.
-    pub(crate) fn left(&self) -> f32 {
-        if self.has_rail() {
-            EDGE + self.rail() + 24.0
-        } else {
-            self.margin()
+        let [open, folded] = SIDE;
+        match (self.has_rail(), self.labels) {
+            (false, _) => 0.0,
+            (true, true) => open,
+            (true, false) => folded,
         }
+    }
+
+    /// The height of the glass that stands for the side at the foot.
+    pub(crate) fn bar(&self) -> f32 {
+        if self.labels { 60.0 } else { 52.0 }
     }
 
     /// Points of width for the content of a page that gets no wider than `widest`.
     pub(crate) fn room(&self, widest: f32) -> f32 {
-        (self.width - self.left() - self.margin()).clamp(0.0, widest)
+        let [_, _, width, _] = self.page();
+        (width - 2.0 * MARGIN).clamp(0.0, widest)
     }
 
     /// A setting has room for its control at its end, and not only below its name.
     pub(crate) fn is_wide(&self) -> bool {
-        self.room(f32::INFINITY) >= 560.0
+        self.room(f32::INFINITY) >= 500.0
     }
 
-    /// Points between the content and the edge of the window.
-    pub(crate) fn margin(&self) -> f32 {
-        self.class.margin()
-    }
-
-    /// The height of a button or a chip that is pressed often.
+    /// The height of a button, a field in a row and a chip.
     pub(crate) fn control(&self) -> f32 {
-        if self.compact { 36.0 } else { 40.0 }
+        if self.compact { 28.0 } else { 32.0 }
     }
 
-    /// The height of a text field.
+    /// The height of the main button and of a text field that stands alone.
     pub(crate) fn field(&self) -> f32 {
+        if self.compact { 32.0 } else { 36.0 }
+    }
+
+    /// The least height of a row with two lines of text, and of one with one.
+    pub(crate) fn row(&self) -> f32 {
         if self.compact { 44.0 } else { 52.0 }
     }
 
-    /// The least height of a row with one line of text.
-    pub(crate) fn row(&self) -> f32 {
-        if self.compact { 48.0 } else { 60.0 }
+    #[expect(dead_code, reason = "no list has rows of one line yet")]
+    pub(crate) fn row_line(&self) -> f32 {
+        if self.compact { 30.0 } else { 36.0 }
     }
 
-    /// Points between the parts of a card.
+    /// Points between things that belong together.
     pub(crate) fn gap(&self) -> f32 {
+        if self.compact { 8.0 } else { 12.0 }
+    }
+
+    /// Points between the edge of a filled box and what is in it.
+    pub(crate) fn inset(&self) -> f32 {
         if self.compact { 12.0 } else { 16.0 }
     }
 
-    /// Points between a card's edge and what is in it.
-    pub(crate) fn inset(&self) -> f32 {
-        if self.compact { 16.0 } else { 20.0 }
-    }
-
-    /// Points between two cards.
+    /// Points between two parts of a page.
     pub(crate) fn between(&self) -> f32 {
         if self.compact { 16.0 } else { 24.0 }
     }
 
-    /// The corner of a card.
+    /// The corner of a filled box in the page.
     #[expect(clippy::unused_self, reason = "read like the other sizes")]
     pub(crate) fn corner(&self) -> f32 {
-        shape::LARGE_INCREASED
+        corner::MENU
     }
 }
 
@@ -230,21 +304,23 @@ pub(crate) fn look(appearance: &Appearance, theme: &str, around: &Around) -> Loo
     env.increased_contrast |= contrast >= 1.0;
     env.strength = strength(appearance.glass);
     env.ring = scheme.on_surface;
+    // The one button that matters is the strongest contrast on the page, and needs no colour for
+    // it. Who chose more colour gets it there.
+    let main = if is_calm(&appearance.style) {
+        (scheme.on_surface, scheme.surface)
+    } else {
+        (scheme.primary, scheme.on_primary)
+    };
     let (width, height) = around.size;
     Look {
         scheme,
-        class: WindowClass::of(width),
         width,
         height,
         pixels: around.pixels,
         compact: appearance.density == "compact",
         motion: MotionScheme::STANDARD,
         env,
-        main: match style(&appearance.style) {
-            // Here the container is the accent itself, and the primary colour a darker one.
-            Style::Content => Role::PrimaryContainer,
-            _ => Role::Primary,
-        },
+        main,
         labels: appearance.labels,
         at_foot: appearance.navigation == "bottom",
     }
@@ -261,7 +337,7 @@ pub(crate) fn appearance() -> Appearance {
         density: "comfortable".to_owned(),
         scale: 100,
         start_page: "download".to_owned(),
-        backdrop: "picture".to_owned(),
+        backdrop: "plain".to_owned(),
         navigation: "side".to_owned(),
         labels: true,
     }
@@ -316,10 +392,117 @@ fn scheme(appearance: &Appearance, contrast: f32, dark: bool) -> Scheme {
     let seed = rune::hex(&appearance.accent)
         .or_else(|| rune::hex(ACCENT))
         .unwrap_or(Color::BLACK);
-    Seed::new(seed)
-        .style(style(&appearance.style))
-        .contrast(contrast)
-        .scheme(dark)
+    let style = style(&appearance.style);
+    let scheme = Seed::new(seed).style(style).contrast(contrast).scheme(dark);
+    if !is_calm(&appearance.style) {
+        return scheme;
+    }
+    let scheme = grey(scheme);
+    if contrast > 0.0 {
+        return scheme;
+    }
+    let most = match style {
+        Style::Content => f64::INFINITY,
+        Style::TonalSpot => 24.0,
+        _ => 0.0,
+    };
+    quiet(&scheme, seed, most)
+}
+
+/// The window is grey, and the accent only on small things.
+fn is_calm(name: &str) -> bool {
+    !matches!(style(name), Style::Vibrant | Style::Expressive)
+}
+
+/// `scheme` with greys that are grey. Material tints every surface with the seed, which over a
+/// whole window is a colour of its own beside the accent.
+fn grey(mut scheme: Scheme) -> Scheme {
+    for color in [
+        &mut scheme.surface,
+        &mut scheme.surface_dim,
+        &mut scheme.surface_bright,
+        &mut scheme.surface_container_lowest,
+        &mut scheme.surface_container_low,
+        &mut scheme.surface_container,
+        &mut scheme.surface_container_high,
+        &mut scheme.surface_container_highest,
+        &mut scheme.on_surface,
+        &mut scheme.on_surface_variant,
+        &mut scheme.outline,
+        &mut scheme.outline_variant,
+        &mut scheme.inverse_surface,
+        &mut scheme.inverse_on_surface,
+        &mut scheme.secondary,
+        &mut scheme.on_secondary,
+        &mut scheme.secondary_container,
+        &mut scheme.on_secondary_container,
+    ] {
+        *color = toned(0.0, 0.0, Hct::of(*color).tone);
+    }
+    scheme
+}
+
+fn toned(hue: f64, chroma: f64, tone: f64) -> Color {
+    Hct { hue, chroma, tone }.color()
+}
+
+/// The greys of a window with even steps, and the hue of `seed` with no more than `most` of its
+/// colour. Material's own steps are fewer and closer, for a page that is all cards.
+fn quiet(scheme: &Scheme, seed: Color, most: f64) -> Scheme {
+    let grey = |light: u32, dark: u32| {
+        let one = if scheme.dark { dark } else { light };
+        Color::srgb(one * 0x0001_0101)
+    };
+    let seed = Hct::of(seed);
+    let chroma = seed.chroma.min(most);
+    // White, black and greys have a hue too, which nobody chose.
+    let plain = chroma < 4.0;
+    let accent = |light: f64, dark: f64, share: f64| {
+        let tone = if scheme.dark { dark } else { light };
+        toned(seed.hue, chroma * share, tone)
+    };
+    let ink = grey(0x17, 0xec);
+    let field = grey(0xeb, 0x29);
+    let primary = if plain {
+        ink
+    } else {
+        accent(ACCENTED[0], ACCENTED[1], 1.0)
+    };
+    let on_primary = if scheme.dark {
+        grey(0, 0x0a)
+    } else {
+        Color::WHITE
+    };
+    Scheme {
+        surface: grey(0xff, 0x15),
+        surface_dim: grey(0xf3, 0x0a),
+        surface_bright: grey(0xff, 0x2c),
+        surface_container_lowest: grey(0xff, 0x11),
+        surface_container_low: grey(0xf8, 0x1a),
+        surface_container: grey(0xf4, 0x1d),
+        surface_container_high: grey(0xf0, 0x22),
+        surface_container_highest: field,
+        on_surface: ink,
+        on_surface_variant: grey(0x5c, 0xa3),
+        outline: grey(0x8a, 0x6f),
+        outline_variant: grey(0xdc, 0x2e),
+        inverse_surface: grey(0x26, 0xec),
+        inverse_on_surface: grey(0xf3, 0x17),
+        inverse_primary: if plain {
+            grey(0xff, 0x17)
+        } else {
+            accent(ACCENTED[1], ACCENTED[0], 1.0)
+        },
+        primary,
+        on_primary,
+        primary_container: accent(92.0, 24.0, 0.4),
+        on_primary_container: accent(28.0, 88.0, 0.8),
+        secondary: grey(0x5c, 0xa3),
+        on_secondary: grey(0xff, 0x0a),
+        secondary_container: field,
+        on_secondary_container: ink,
+        ..*scheme
+    }
 }
 
 /// `#rrggbb` in lower case from what a person typed, with or without the sign, short or long.
@@ -339,6 +522,8 @@ pub(crate) fn accent(typed: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use rusty_glass::material3::Role;
+
     use super::*;
 
     #[test]
@@ -433,6 +618,9 @@ mod tests {
                 scheme.error,
             ];
             for ground in [
+                look.desk(),
+                look.sheet(),
+                look.raised(),
                 scheme.surface,
                 scheme.surface_container_low,
                 scheme.surface_container,
@@ -444,6 +632,8 @@ mod tests {
                     assert!(ratio >= READABLE, "{name}: {ink:?} on {ground:?}: {ratio}");
                 }
             }
+            let main = ratio(look.main.0, look.main.1);
+            assert!(main >= READABLE, "{name}: the main button: {main}");
             for role in Role::ALL {
                 let fill = scheme.fill(role);
                 let ratio = ratio(fill.color, fill.ink);
@@ -461,7 +651,7 @@ mod tests {
                 let ratio = ratio(fill, ink);
                 assert!(ratio >= READABLE, "{name}: {ink:?}: {ratio}");
             }
-            let apart = ratio(fill, scheme.surface_container_low);
+            let apart = ratio(fill, look.sheet());
             assert!(apart > 1.08, "{name}: {apart}");
             let (fill, ink) = look.open_place();
             let ratio = ratio(fill, ink);
@@ -489,7 +679,7 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_accent_is_the_blue_of_the_icon() {
+    fn a_damaged_accent_is_that_of_a_new_installation() {
         let damaged = Appearance {
             accent: "blue-ish".to_owned(),
             ..appearance()
@@ -498,6 +688,23 @@ mod tests {
             scheme(&damaged, 0.0, false),
             scheme(&appearance(), 0.0, false)
         );
+    }
+
+    #[test]
+    fn a_new_window_has_no_colour_but_the_accent() {
+        let grey = |c: Color| (c.r - c.g).abs() < 0.002 && (c.g - c.b).abs() < 0.002;
+        for theme in ["light", "dark"] {
+            let look = look(&appearance(), theme, &Around::default());
+            for (name, color) in look.scheme.roles() {
+                let coloured = ["primary", "tertiary", "error", "fixed"]
+                    .iter()
+                    .any(|role| name.contains(role));
+                assert!(coloured || grey(color), "{theme}: {name}");
+            }
+            for color in [look.desk(), look.sheet(), look.raised(), look.main.0] {
+                assert!(grey(color), "{theme}: {color:?}");
+            }
+        }
     }
 
     #[test]

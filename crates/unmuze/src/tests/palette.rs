@@ -1,0 +1,63 @@
+//! The field that finds everything.
+
+use super::*;
+
+/// Opens the palette over a full library, with `words` in its field.
+fn searching(words: &str) -> Runtime<State> {
+    let mut window = window(SIZES[0], false, |state| {
+        fixtures::get("library").expect("a scene")(state);
+    });
+    press(&mut window, Key::Command('k'), true);
+    assert!(window.state.palette.is_some());
+    for letter in words.chars() {
+        press(&mut window, Key::Text(letter.into()), false);
+    }
+    window
+}
+
+#[test]
+fn what_is_typed_in_the_palette_is_done_on_return() {
+    let mut window = searching("dark");
+    press(&mut window, Key::Enter, false);
+    assert!(window.state.palette.is_none());
+    assert_eq!(
+        window.state.core.settings.as_ref().unwrap().settings.theme,
+        "dark"
+    );
+
+    let mut window = searching("queue");
+    press(&mut window, Key::Enter, false);
+    assert_eq!(window.state.page, Page::Queue);
+
+    // The last row looks for the words in the whole library, and Up goes there around the end.
+    let mut window = searching("zzz");
+    press(&mut window, Key::Up, false);
+    press(&mut window, Key::Enter, false);
+    let asked = sent(&window)
+        .into_iter()
+        .any(|msg| matches!(msg, Msg::SetFilter(filter) if filter.query == "zzz"));
+    assert!(asked, "{:?}", sent(&window));
+}
+
+#[test]
+fn the_palette_takes_a_link_to_the_download_page() {
+    let mut window = searching("https://youtu.be/x");
+    press(&mut window, Key::Enter, false);
+    assert_eq!(window.state.page, Page::Download);
+    let link = Msg::SetUrl {
+        url: "https://youtu.be/x".to_owned(),
+    };
+    assert!(sent(&window).contains(&link));
+}
+
+#[test]
+fn only_the_palette_gets_keys_while_it_is_open() {
+    let mut window = searching("");
+    press(&mut window, Key::Command('2'), true);
+    assert_eq!(window.state.page, Page::Library);
+    press(&mut window, Key::Escape, false);
+    assert!(window.state.palette.is_none());
+    // And the keys of the window work again.
+    press(&mut window, Key::Command('2'), true);
+    assert_eq!(window.state.page, Page::Queue);
+}

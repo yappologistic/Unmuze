@@ -9,25 +9,43 @@ mod page;
 mod row;
 mod setup;
 mod show;
+mod switch;
 
 pub(crate) use ask::ask;
 pub(crate) use button::{Button, IconButton, Kind};
-pub(crate) use choice::{Segments, Select, check, ground, switch, tile};
+pub(crate) use choice::{Segments, Select, check};
 pub(crate) use field::TextField;
-pub(crate) use page::{EDGE, Frame, Risen, WIDEST, foot_bar, top_width};
-pub(crate) use row::{Row, card, group, section};
+pub(crate) use page::{EDGE, Frame, HEAD, foot_bar};
+pub(crate) use row::{Row, card, list_row, part, section};
 pub(crate) use setup::{renewal, setup};
 pub(crate) use show::{
-    badge, empty, live_progress, mascot, progress, skeleton, spinner, thumbnail,
+    COMMAND, badge, hairline, keycap, live_progress, mascot, placeholder, progress, skeleton,
+    spinner, thumbnail, working,
 };
+pub(crate) use switch::switch;
 
 use rune::{Color, El, TextStyle};
-use rusty_glass::material3::state;
+use rusty_glass::material3::{Elevation, state};
 
 use crate::theme::Look;
 
 /// Width and distance of the ring around what the keyboard is on.
 pub(crate) const RING: [f32; 2] = [2.0, 2.0];
+
+/// `panel` as something that floats over the page and is written on. The line at its edge is what
+/// tells it from the page in the dark, where no shadow can be seen.
+pub(crate) fn floating(mut panel: El, look: &Look, height: Elevation) -> El {
+    let scheme = &look.scheme;
+    for shadow in height.shadows(scheme.shadow) {
+        panel = panel.box_shadow(shadow);
+    }
+    let line = if look.env.increased_contrast {
+        scheme.outline
+    } else {
+        scheme.outline_variant
+    };
+    panel.fill(look.raised()).border(1.0, line)
+}
 
 /// Text in one colour, cut with an ellipsis when there is no room.
 pub(crate) fn line(words: impl Into<String>, font: TextStyle, color: Color) -> El {
