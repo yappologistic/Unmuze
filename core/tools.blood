@@ -1,0 +1,309 @@
+namespace unmuze_core
+
+/// A fetch that sends nothing for this long has died.
+const FETCH_SILENCE: u64 = 60 * SECOND
+
+const BOTH_TOOLS: [ToolId; 2] = [.YtDlp, .Ffmpeg]
+
+fn tool_dir(tools_dir: str, a: Asset) -> str {
+    path_in(path_in(tools_dir, tool_name(a.tool)), a.version)
+}
+
+fn tool_path(tools_dir: str, a: Asset) -> str {
+    path_in(tool_dir(tools_dir, a), a.executable)
+}
+
+fn version_of(path: str, stops: Stops) -> str needs { std.sys.Process, std.sys.Clock } {
+    for flag in version_args() {
+        let ran = capture_program(path, [flag.clone()], VERSION_LIMIT, VERSION_OUTPUT, stops, TOOLS_SLOT)
+        if ran.end == RunEnd.Done(true) {
+            let version = read_version(std.text.from_utf8_lossy(ran.out.view_of()))
+            if !version.is_empty() { return version }
+        }
+        if (ran.end is .Stopped | .NotStarted) { return "" }
+    }
+    ""
+}
+
+/// Ours first, then the one on PATH. The search skips relative folders of PATH, and on Windows the
+/// current one too, so a program next to a document is never started.
+fn find_tools(tools_dir: str, os: str, arch: str, path_env: str, stops: Stops) -> Vec<FoundTool>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let tools: Vec<FoundTool> = []
+    for id in BOTH_TOOLS {
+        let path = ""
+        let managed = ""
+        if tool_asset(id, os, arch) is .Some(asset) {
+            let ours = tool_path(tools_dir, asset)
+            if is_file(ours) { managed = version_of(ours, stops) }
+            if !managed.is_empty() { path = move ours }
+        }
+        let system = ""
+        let on_path = provide { std.sys.Env.Fixed(path_only(path_env)) } { std.sys.which(tool_name(id), .BinaryOnly) }
+        if on_path is .Some(other) {
+            system = version_of(other, stops)
+            if path.is_empty() && !system.is_empty() { path = other.clone() }
+        }
+        tools.push(FoundTool { id, path, managed, system })
+    }
+    tools
+}
+
+fn path_only(path_env: str) -> std.sys.EnvMap {
+    std.sys.EnvMap.from([("PATH", path_env.clone())]) catch { std.Malformed { .. } => std.sys.EnvMap.empty() }
+}
+
+/// Takes a checked download into use. Older versions go only when the new one has run.
+fn set_up_tool(asset: Asset, tools_dir: str, temp: str, stops: Stops) -> Option<Problem>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let path = tool_path(tools_dir, asset)
+    try {
+        make_runnable(temp)?
+        std.sys.Fs.rename(temp, path)?
+    } catch {
+        std.sys.IoError { .. } => {
+            let _ = try std.sys.Fs.remove(temp)
+            return .Some(problem("The managed tool could not be saved.", "Check app data folder permissions and try again."))
+        }
+    }
+    if version_of(path, stops).is_empty() {
+        let _ = try std.sys.Fs.remove(path)
+        return .Some(problem(
+            "The managed tool could not be started after installation.",
+            "Try installing again, or install the tool manually and make sure it is on your PATH.",
+        ))
+    }
+    let home = path_in(tools_dir, tool_name(asset.tool))
+    for e in std.sys.Fs.list(home) catch { std.sys.IoError { .. } => return .None } {
+        if e.name != asset.version { let _ = try std.sys.Fs.remove_tree(path_in(home, e.name)) }
+    }
+    .None
+}
+
+fn make_runnable(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    let done = try std.sys.set_file_mode(fd, 0o755)
+    std.sys.Fs.close(move fd)?
+    if done is .Err(e) { fail e.clone() }
+}
+
+/// Getting the tools, one after the other.
+pub struct Install {
+    todo: Vec<Asset>
+    at: u64
+    temp: str
+    received: u64
+    total: u64
+    /// The fetch in progress, or 0.
+    call: u64
+    setting_up: bool
+    stopped: bool
+}
+
+pub struct ToolState {
+    view: Tools
+    yt_dlp: str
+    yt_dlp_version: str
+    ffmpeg: str
+    managed: Vec<ToolId>
+    /// Something changed while a look was under way.
+    look_again: bool
+    install: Option<Install>
+    sent_ns: u64
+    unsent: bool
+}
+
+pub fn ToolState.new() -> ToolState {
+    ToolState {
+        view: Tools { checked: false, ready: false, checking: false, installing: false, fraction: 0.0, message: "", problem: .None, items: [] }
+        yt_dlp: ""
+        yt_dlp_version: ""
+        ffmpeg: ""
+        managed: []
+        look_again: false
+        install: .None
+        sent_ns: 0
+        unsent: false
+    }
+}
+
+/// Downloads and lookups wait until it is known which program to start.
+fn ToolState.is_settled(t: ToolState) -> bool {
+    t.view.checked && (t.view.ready || !(t.view.installing || t.view.checking))
+}
+
+fn Engine.tools_dir(e: Engine) -> str {
+    path_in(e.hello.data_dir, "tools")
+}
+
+fn Engine.check_tools(mut e: Engine) {
+    if e.tools.view.installing { return }
+    if e.tools.view.checking {
+        e.tools.look_again = true
+        return
+    }
+    e.tools.view.checking = true
+    e.dirty.tools = true
+    let tools_dir = e.tools_dir()
+    e.run(.FindTools { tools_dir, os: e.hello.os.clone(), arch: e.hello.arch.clone() })
+}
+
+/// A program that did not start was removed since the last look, so the page is out of date.
+fn Engine.doubt_tools(mut e: Engine, why: Problem) {
+    if why == missing_program_problem() { e.check_tools() }
+}
+
+fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
+    e.tools.managed = []
+    let items: Vec<Tool> = []
+    for f in found {
+        items.push(tool_view(f.id, e.hello.os, e.hello.arch, f.managed, f.system))
+        if !f.managed.is_empty() { e.tools.managed.push(f.id) }
+        match f.id {
+            .YtDlp => {
+                e.tools.yt_dlp = f.path.clone()
+                e.tools.yt_dlp_version = if f.managed.is_empty() { f.system.clone() } else { f.managed.clone() }
+            }
+            .Ffmpeg => e.tools.ffmpeg = f.path.clone()
+        }
+    }
+    e.tools.view.ready = !e.tools.yt_dlp.is_empty() && !e.tools.ffmpeg.is_empty()
+    e.tools.view.items = move items
+    e.tools.view.checked = true
+    e.tools.view.checking = false
+    e.dirty.tools = true
+    if e.tools.look_again {
+        e.tools.look_again = false
+        e.check_tools()
+    }
+    e.pump_look()
+    e.pump_queue()
+}
+
+fn Engine.install_tools(mut e: Engine) {
+    if e.tools.view.installing || e.tools.view.checking || !e.tools.view.checked { return }
+    let todo: Vec<Asset> = []
+    e.tools.view.problem = .None
+    e.dirty.tools = true
+    for id in BOTH_TOOLS {
+        if e.tools.managed.contains(id) { continue }
+        let .Some(asset) = tool_asset(id, e.hello.os, e.hello.arch) else {
+            e.tools.view.problem = .Some(problem(
+                "Managed media tools are not available for this platform.",
+                "Install yt-dlp and FFmpeg manually, then make sure they are on your PATH.",
+            ))
+            return
+        }
+        todo.push(asset)
+    }
+    if todo.is_empty() { return e.check_tools() }
+    e.tools.view.installing = true
+    e.tools.install = .Some(Install { todo, at: 0, temp: "", received: 0, total: 0, call: 0, setting_up: false, stopped: false })
+    e.make_tool_folder()
+}
+
+fn Engine.make_tool_folder(mut e: Engine) {
+    let .Some(i) = e.tools.install.clone() else { return }
+    let dir = tool_dir(e.tools_dir(), i.todo[i.at])
+    e.run(.ToolFolder { dir })
+}
+
+fn Engine.tool_folder_made(mut e: Engine, ok: bool) {
+    let .Some(i) = e.tools.install.clone() else { return }
+    if i.stopped { return e.end_install(.None) }
+    if !ok {
+        return e.end_install(.Some(problem(
+            "Managed tools could not be installed.",
+            "Check app data folder permissions and try again.",
+        )))
+    }
+    let asset = i.todo[i.at].clone()
+    // A name of its own for each try: the rest of an earlier one may still be open.
+    let id = e.new_id()
+    let temp = path_in(tool_dir(e.tools_dir(), asset), "${asset.file_name}.$id.part")
+    let call = e.ask(.Tool, FETCH_SILENCE, .FetchFile { url: asset.url.clone(), dest: temp.clone(), max_bytes: asset.max_bytes })
+    e.tools.install = .Some(Install { temp, call, received: 0, total: 0, ..i })
+}
+
+fn Engine.tool_reply(mut e: Engine, reply: HostReply) {
+    let .Some(i) = e.tools.install.clone() else { return }
+    let asset = i.todo[i.at].clone()
+    let temp = i.temp.clone()
+    match reply {
+        .Progress { received, total } => {
+            e.tools.install = .Some(Install { received, total, ..i })
+            e.show_install()
+        }
+        .File { bytes, sha256 } => {
+            let good = bytes > 0 && bytes <= asset.max_bytes && sha256 == asset.sha256
+            e.tools.install = .Some(Install { call: 0, setting_up: good, ..i })
+            if good {
+                let tools_dir = e.tools_dir()
+                e.run(.SetUpTool { asset, tools_dir, temp })
+                return
+            }
+            e.run(.Forget { path: temp })
+            e.end_install(.Some(problem(
+                "The managed tool failed verification.",
+                "The downloaded file did not match the pinned checksum, so it was not installed.",
+            )))
+        }
+        _ => {
+            e.run(.Forget { path: temp })
+            e.end_install(if i.stopped { .None } else {
+                .Some(problem("The managed tool could not be downloaded.", "Check your internet connection and your free disk space, then try again."))
+            })
+        }
+    }
+}
+
+fn Engine.tool_set_up(mut e: Engine, trouble: Option<Problem>) {
+    let .Some(i) = e.tools.install.clone() else { return }
+    if trouble is .Some(_) || i.stopped || i.at + 1 >= i.todo.len() { return e.end_install(trouble.clone()) }
+    e.tools.install = .Some(Install { at: i.at + 1, received: 0, total: 0, setting_up: false, ..i })
+    e.show_install()
+    e.make_tool_folder()
+}
+
+/// The fetch is told to stop, and its last answer ends the install. A file that has arrived is set
+/// up to the end: that takes a moment and leaves nothing half done.
+fn Engine.cancel_install(mut e: Engine) {
+    let .Some(i) = e.tools.install.clone() else { return }
+    if i.stopped { return }
+    let call = i.call
+    e.tools.install = .Some(Install { stopped: true, ..i })
+    if call != 0 { e.abort_call(call) }
+}
+
+fn Engine.end_install(mut e: Engine, move trouble: Option<Problem>) {
+    e.tools.install = .None
+    e.tools.view.installing = false
+    e.tools.view.fraction = 0.0
+    e.tools.view.problem = move trouble
+    e.check_tools()
+}
+
+/// Ten steps a second are enough for a bar.
+fn Engine.show_install(mut e: Engine) {
+    if e.now.ns < e.tools.sent_ns + STEP_NS { e.tools.unsent = true } else { e.dirty.tools = true }
+}
+
+/// What the page shows, filled in just before it is sent.
+fn Engine.tools_view(mut e: Engine) -> Tools {
+    e.tools.sent_ns = e.now.ns
+    e.tools.unsent = false
+    if e.tools.install.clone() is .Some(i) {
+        let part = if i.setting_up { 1.0 } else if i.total == 0 { 0.0 } else { std.num.min(i.received.to_f64() / i.total.to_f64(), 1.0) }
+        e.tools.view.fraction = (i.at.to_f64() + part) / i.todo.len().to_f64()
+        for k in 0..i.todo.len() {
+            let own: f64 = if k < i.at { 1.0 } else if k == i.at { part } else { 0.0 }
+            for t in mut e.tools.view.items { if t.name == tool_label(i.todo[k].tool) { t.fraction = own } }
+        }
+        e.tools.view.message = install_message(i.todo[i.at].tool, i.received, i.total)
+    } else if e.tools.view.checked {
+        e.tools.view.message = tools_message(e.tools.view.items)
+    } else {
+        e.tools.view.message = "Looking for the media tools"
+    }
+    e.tools.view.clone()
+}

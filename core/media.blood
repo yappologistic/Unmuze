@@ -1,0 +1,172 @@
+/// What a look-up found: one item, or a list to choose from.
+namespace unmuze_core
+
+/// One item that can be downloaded.
+@derive(std.Eq, std.Show)
+pub struct MediaItem {
+    pub title: str
+    pub creator: str
+    pub duration: Option<u64>
+    /// An `https` address, or empty.
+    pub thumbnail: str
+    pub formats: Formats
+}
+
+@derive(std.Eq, std.Show)
+pub struct ListEntry {
+    pub id: str
+    pub url: str
+    pub title: str
+    pub creator: str
+    pub duration: Option<u64>
+    pub thumbnail: str
+    /// Its place in the playlist, from 1.
+    pub index: u32
+}
+
+@derive(std.Eq, std.Show)
+pub struct MediaList {
+    pub title: str
+    pub creator: str
+    pub entries: Vec<ListEntry>
+}
+
+@derive(std.Eq, std.Show)
+pub enum Inspection {
+    Single(MediaItem)
+    List(MediaList)
+    Refused(Problem)
+}
+
+priv const TITLE_CHARS: u64 = 300
+
+priv fn line_of(n: std.json.DocNode, key: str) -> str {
+    clip(text_of(n, key).replace("\n", " ").trim(), TITLE_CHARS, 4 * TITLE_CHARS)
+}
+
+/// The first of `keys` that says something.
+priv fn first_line(n: std.json.DocNode, keys: [str]) -> str {
+    for k in keys {
+        let text = line_of(n, k)
+        if !text.is_empty() { return text }
+    }
+    ""
+}
+
+/// Seconds, whole or not. Longer than a year is a mistake.
+priv fn seconds_of(n: std.json.DocNode) -> Option<u64> {
+    let .Some(x) = number_of(n, "duration") else { return .None }
+    if x < 0.5 || x > 31536000.0 { return .None }
+    .Some((x + 0.5).to_u64())
+}
+
+/// An address the window may load a picture from: `https` only.
+pub fn picture(text: str) -> str {
+    if text.is_empty() || text.len() > 2048 { return "" }
+    let url = std.url.parse(text) catch { std.Malformed { .. } => return "" }
+    if url.host.is_empty() || !url.userinfo.is_empty() { return "" }
+    match url.scheme {
+        "https" => url.text.clone()
+        "http" if url.port is .None => "https${url.text[4..]}"
+        _ => ""
+    }
+}
+
+/// The picture of a list entry: the smallest that is still sharp in a row, or the last one.
+priv fn entry_picture(n: std.json.DocNode) -> str {
+    let single = picture(text_of(n, "thumbnail"))
+    if !single.is_empty() { return single }
+    let .Some(list) = n.get("thumbnails") else { return "" }
+    if !list.is_array() || list.len() == 0 { return "" }
+    for i in 0..std.num.min(list.len(), 20) {
+        let .Some(t) = list.at(i) else { break }
+        if (number_of(t, "width") ?? 0.0) >= 160.0 { return picture(text_of(t, "url")) }
+    }
+    let .Some(last) = list.at(list.len() - 1) else { return "" }
+    picture(text_of(last, "url"))
+}
+
+/// Something to play. A channel page lists its own tabs, which would each load everything in them.
+priv fn read_entry(n: std.json.DocNode, platform: Platform, index: u32) -> Option<ListEntry> {
+    if n.get("entries") is .Some(_) || text_of(n, "ie_key") == "YoutubeTab" { return .None }
+    let title = line_of(n, "title")
+    if title == "[Private video]" || title == "[Deleted video]" { return .None }
+    let id = clip(text_of(n, "id"), 200, 200)
+    for key in ["webpage_url", "url", "permalink_url"] {
+        let text = text_of(n, key)
+        if text.is_empty() { continue }
+        let address = if text.contains("://") {
+            text
+        } else if platform == .YouTube && !(clean_format_id(text) is .None) {
+            "https://www.youtube.com/watch?v=$text"
+        } else {
+            continue
+        }
+        // A list may only hold items of its own platform, whatever its data says. The checked form
+        // counts: another reader may see another host in the raw text.
+        let .Ok(link) = check_link(address) else { continue }
+        if link.platform != platform { continue }
+        return .Some(ListEntry {
+            id,
+            url: link.url,
+            title: if title.is_empty() { "Playlist item $index" } else { title },
+            creator: first_line(n, ["uploader", "channel", "artist"]),
+            duration: seconds_of(n),
+            thumbnail: entry_picture(n),
+            index,
+        })
+    }
+    .None
+}
+
+priv fn read_list(n: std.json.DocNode, platform: Platform) -> Inspection {
+    let entries: Vec<ListEntry> = []
+    if n.get("entries") is .Some(list) && list.is_array() {
+        let index: u32 = 0
+        let it = list.elems()
+        while it.next(list) is .Some(e) {
+            index += 1
+            if index > MAX_ENTRIES { break }
+            if read_entry(e, platform, index) is .Some(entry) { entries.push(entry) }
+        }
+    }
+    if entries.is_empty() {
+        return .Refused(problem(
+            "No downloadable public items were found in this playlist.",
+            "Check that the playlist is public and not empty.",
+        ))
+    }
+    .List(MediaList { title: line_of(n, "title"), creator: first_line(n, ["uploader", "channel"]), entries })
+}
+
+/// Reads the JSON that `inspect_args` asked for.
+pub fn read_inspection(text: str, link: Link) -> Inspection {
+    let unreadable = problem("The media metadata could not be understood.", "Update yt-dlp and try again.")
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => return .Refused(unreadable) }
+    let root = doc.root()
+    if !root.is_object() { return .Refused(unreadable) }
+    let is_list = text_of(root, "_type") == "playlist"
+    if is_list && (link.platform == .YouTube || link.platform == .SoundCloud) { return read_list(root, link.platform) }
+    // A post with several videos comes as a list. Its first one is what will be downloaded.
+    let first = if is_list && root.get("entries") is .Some(list) { list.at(0) } else { Option<std.json.DocNode>.None }
+    let item = first ?? root
+    let live = text_of(item, "live_status") == "is_live" || (item.get("is_live") is .Some(v) && v.as_bool() == .Some(true))
+    if live {
+        return .Refused(problem("This is a live stream that is still running.", "Try again when it has ended and the recording is public."))
+    }
+    let formats = read_formats(item)
+    if (link.platform is .Instagram | .Twitter | .Pinterest) && formats.video.is_empty() {
+        return .Refused(problem(
+            "No downloadable video was found at this URL.",
+            "Check that the URL points to a public video/media item and not an image-only post.",
+        ))
+    }
+    let title = first_line(item, ["title", "fulltitle"])
+    .Single(MediaItem {
+        title: if title.is_empty() { "Untitled media" } else { title },
+        creator: first_line(item, ["uploader", "artist", "channel"]),
+        duration: seconds_of(item),
+        thumbnail: picture(text_of(item, "thumbnail")),
+        formats,
+    })
+}

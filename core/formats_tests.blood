@@ -1,0 +1,64 @@
+namespace unmuze_core
+
+priv fn formats_of(list: str) -> Formats fails { std.json.Bad } {
+    let doc = std.json.Doc.parse("{\"formats\":$list}")?
+    read_formats(doc.root())
+}
+
+test "both modes offer their presets" {
+    assert (presets(.Audio).map { c => c.label.clone() }) == ["Best", "Balanced", "MP3", "M4A", "Opus", "WAV"]
+    assert (presets(.Video).map { c => c.label.clone() }) == ["Best", "Balanced", "MP4 best", "MP4 1080p", "MP4 720p"]
+}
+
+test "a preset of the other mode becomes best" {
+    assert normal_preset("video-mp4-720", .Audio) == "best" && normal_preset("audio-wav", .Video) == "best"
+    assert normal_preset("balanced", .Audio) == "balanced" && normal_preset("balanced", .Video) == "balanced"
+    assert normal_preset("", .Audio) == "best"
+}
+
+test "a format is named by what comes out of it" {
+    let rows: [(Mode, str, str); 7] = [
+        (.Audio, "best", "MP3 · Best"), (.Audio, "balanced", "M4A · Balanced"), (.Audio, "audio-opus", "Opus"), (.Audio, "audio-mp3", "MP3"),
+        (.Video, "best", "MP4 · Best"), (.Video, "video-mp4-1080", "MP4 1080p"), (.Audio, "of a later version", "MP3"),
+    ]
+    for r in rows { assert format_label(r.0, r.1, .None) == r.2 }
+    assert format_label(.Video, "best", .Some("137")) == "MP4 · Format 137"
+}
+
+test "formats are told apart, best first, with labels" {
+    let f = formats_of("""
+        [
+        {"format_id":"sb0","vcodec":"none","acodec":"none","ext":"mhtml"},
+        {"format_id":"251","vcodec":"none","acodec":"opus","ext":"webm","abr":160,"tbr":160.4,"filesize":2097152,"format_note":"medium","resolution":"audio only"},
+        {"format_id":"137","vcodec":"avc1","acodec":"none","ext":"mp4","height":1080,"fps":29.97003,"vbr":4000,"tbr":4000,"format_note":"1080p","resolution":"1920x1080"},
+        {"format_id":"hls-1","ext":"mp4","height":720},
+        {"format_id":"bad id","vcodec":"avc1"}, 7, null]
+        """)?
+    assert (f.audio.map { c => c.value.clone() }) == ["251"]
+    assert (f.video.map { c => c.value.clone() }) == ["hls-1", "137"]
+    assert f.audio[0].label == "medium · opus · WEBM · 160 kbps"
+    assert f.audio[0].detail == "160 kbps audio · 160 kbps total · 2.0 MB. audio opus"
+    assert f.video[1].label == "1080p · 1920x1080 · MP4 · 29.97 fps · 4000 kbps"
+    assert f.video[1].detail == "1920x1080 · 29.97 fps · 4000 kbps video · 4000 kbps total. video avc1"
+    assert f.video[0].label == "720p · MP4"
+}
+
+test "a source with too many formats keeps the best 120" {
+    let list = "["
+    for i in 0..500 {
+        if i > 0 { list.push(",") }
+        list.push("{\"format_id\":\"f$i\",\"vcodec\":\"avc1\"}")
+    }
+    list.push("]")
+    let f = formats_of(list)?
+    assert f.video.len() == 120 && f.video[0].value == "f499" && f.video[119].value == "f380"
+    assert formats_of("{}")?.video.is_empty() && formats_of("null")?.audio.is_empty()
+}
+
+test "numbers of any size make a label" (seed: u64, mut t: std.Tape) {
+    let numbers: [str; 9] = ["0", "-5", "1e308", "1e999", "null", "\"7\"", "true", "0.4", "44.1"]
+    let f = formats_of("[{\"format_id\":\"a\",\"vcodec\":\"v\",\"height\":${numbers[t.pick(9)]},\"fps\":${numbers[t.pick(9)]},\"tbr\":${numbers[t.pick(9)]},\"filesize\":${numbers[t.pick(9)]}}]") catch { std.json.Bad { .. } => return }
+    let far = formats_of("[{\"format_id\":\"a\",\"vcodec\":\"v\",\"height\":1e300,\"fps\":1e300,\"tbr\":1e300,\"filesize\":1e300}]")?
+    assert far.video[0].label == "a" && far.video[0].detail == "video v"
+    assert f.video.len() == 1 && !f.video[0].label.contains("-") && !f.video[0].label.is_empty() && f.video[0].label.len() < 80
+}

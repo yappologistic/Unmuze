@@ -1,0 +1,103 @@
+namespace unmuze_core
+
+/// More than this is a window that does not answer, or a key that is stuck.
+const MAX_CALLS: u64 = 64
+
+/// Who waits for an answer of the window.
+@derive(Eq, Show, Copy)
+pub enum Owner {
+    Pin
+    Tool
+    ReleaseIndex
+    UpdateFile
+    UpdateCheck
+    UpdateInstall
+    /// Opening or showing something. Only a failure is worth a word.
+    Open
+    Copy
+}
+
+/// A question to the window. Each one ends: with an answer, or when its time is up.
+@derive(Copy, Eq, Show)
+pub struct Call {
+    id: u64
+    owner: Owner
+    /// How long it may be silent.
+    patience: u64
+    until: u64
+}
+
+fn is_fetch(o: Owner) -> bool {
+    o is .Tool | .ReleaseIndex | .UpdateFile
+}
+
+/// Asks the window for something and answers the call's id, or 0 when it has too much to open
+/// already.
+fn Engine.ask(mut e: Engine, owner: Owner, patience: u64, call: HostCall) -> u64 {
+    if owner is .Open | .Copy && e.calls.len() >= MAX_CALLS { return 0 }
+    e.last_call += 1
+    let id = e.last_call
+    e.calls.push(Call { id, owner, patience, until: e.now.ns + patience })
+    e.say(.Host { id, call: call.clone() })
+    id
+}
+
+fn Engine.answered(mut e: Engine, id: u64, reply: HostReply) {
+    let .Some(at) = e.calls.find_index({ c => c.id == id }) else { return }
+    let owner = e.calls[at].owner
+    if reply is .Progress { .. } {
+        if !is_fetch(owner) { return }
+        e.calls[at].until = e.now.ns + e.calls[at].patience
+    } else {
+        let _ = try e.calls.swap_remove(at)
+    }
+    e.hand_over(owner, reply)
+}
+
+fn Engine.hand_over(mut e: Engine, owner: Owner, reply: HostReply) {
+    match owner {
+        .Pin => e.pin_reply(reply)
+        .Tool => e.tool_reply(reply)
+        .ReleaseIndex => e.release_reply(reply)
+        .UpdateFile => e.update_file_reply(reply)
+        .UpdateCheck => e.update_check_reply(reply)
+        .UpdateInstall => e.update_install_reply(reply)
+        .Open => if reply is .Failed(message) {
+            e.notice(.Error, "The file or folder could not be opened.", message, .None)
+        }
+        .Copy => if reply is .Done {
+            e.notice(.Success, "Copied", "", .None)
+        } else {
+            e.notice(.Error, "Nothing was copied.", "The clipboard could not be reached.", .None)
+        }
+    }
+}
+
+/// Tells a fetch to stop. Its own answer, or the end of a short wait, ends the call.
+fn Engine.abort_call(mut e: Engine, id: u64) {
+    let .Some(at) = e.calls.find_index({ c => c.id == id }) else { return }
+    e.calls[at].patience = 5 * SECOND
+    e.calls[at].until = e.now.ns + 5 * SECOND
+    e.last_call += 1
+    let own = e.last_call
+    e.say(.Host { id: own, call: .Abort { fetch: id } })
+}
+
+/// Forgets a call whose answer has no use any more.
+fn Engine.drop_calls(mut e: Engine, owner: Owner) {
+    e.calls.retain { c => c.owner != owner }
+}
+
+fn Engine.end_late_calls(mut e: Engine) {
+    while e.calls.find_index({ c => c.until <= e.now.ns }) is .Some(at) {
+        let owner = e.calls[at].owner
+        let id = e.calls[at].id
+        let _ = try e.calls.swap_remove(at)
+        if is_fetch(owner) {
+            e.last_call += 1
+            let own = e.last_call
+            e.say(.Host { id: own, call: .Abort { fetch: id } })
+        }
+        e.hand_over(owner, .Failed("There was no answer in time."))
+    }
+}

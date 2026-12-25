@@ -1,0 +1,2 @@
+# The same bytes on every system: the core's compiler and the tests read files as they are.
+* text=auto eol=lf

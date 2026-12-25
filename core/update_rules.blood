@@ -1,0 +1,147 @@
+/// New versions: what `latest.json` says and which file replaces this copy.
+namespace unmuze_core
+
+/// The file that every version since 0.5 asks for.
+pub const RELEASE_INDEX: str = "https://github.com/yappologistic/Unmuze/releases/latest/download/latest.json"
+pub const RELEASE_PAGE: str = "https://github.com/yappologistic/Unmuze/releases/latest"
+priv const RELEASE_FILES: str = "https://github.com/yappologistic/Unmuze/releases/download/"
+priv const MAX_NOTES: u64 = 8000
+
+/// One entry of `platforms`, by its key such as "linux-x86_64-deb".
+@derive(std.Eq, std.Show)
+priv struct Build {
+    key: str
+    file: ReleaseFile
+}
+
+@derive(std.Eq, std.Show)
+pub struct ReleaseFile {
+    pub url: str
+    /// What Tauri's updater format calls a signature: a minisign file in base64.
+    pub signature: str
+}
+
+@derive(std.Eq, std.Show)
+pub struct Release {
+    pub version: str
+    pub notes: str
+    priv builds: Vec<Build>
+}
+
+/// Three numbers and what may follow a dash.
+priv struct Version {
+    numbers: [u64; 3]
+    pre: str
+}
+
+/// One number as version numbers write it: digits, without a zero in front.
+priv fn read_number(text: str) -> Option<u64> {
+    if text.is_empty() || text.len() > 9 || (text.len() > 1 && text.byte(0) == '0') { return .None }
+    for i in 0..text.len() {
+        if !std.text.is_ascii_digit(text.byte(i)) { return .None }
+    }
+    (try std.num.parse_u64(text)).ok()
+}
+
+priv fn read_version_number(text: str) -> Option<Version> {
+    let trimmed = text.trim()
+    if trimmed.len() > 64 { return .None }
+    let plain = std.text.strip_prefix(trimmed, "v") ?? trimmed.clone()
+    // What follows a plus sign only names the build.
+    let main = plain.split("+")[0].clone()
+    let halves = std.text.splitn(main, "-", 2)
+    let parts = halves[0].split(".")
+    if parts.len() != 3 { return .None }
+    let numbers: [u64; 3] = [0, 0, 0]
+    for i in 0..3 {
+        let .Some(n) = read_number(parts[i]) else { return .None }
+        numbers[i] = n
+    }
+    if halves.len() == 2 && halves[1].is_empty() { return .None }
+    .Some(Version { numbers, pre: if halves.len() == 2 { halves[1].clone() } else { "" } })
+}
+
+/// The order of what follows the dash: nothing is the finished version and comes last, numbers
+/// come before words, and a longer list after its own beginning.
+priv fn compare_pre(a: str, b: str) -> Ordering {
+    if a == b { return .Equal }
+    if a.is_empty() { return .Greater }
+    if b.is_empty() { return .Less }
+    let left = a.split(".")
+    let right = b.split(".")
+    for i in 0..std.num.min(left.len(), right.len()) {
+        if left[i] == right[i] { continue }
+        match (read_number(left[i]), read_number(right[i])) {
+            (.Some(x), .Some(y)) => return x.cmp(y)
+            (.Some(_), .None) => return .Less
+            (.None, .Some(_)) => return .Greater
+            (.None, .None) => return std.text.cmp(left[i], right[i])
+        }
+    }
+    left.len().cmp(right.len())
+}
+
+/// `candidate` comes after `current`. False when either is no version.
+pub fn is_newer(candidate: str, current: str) -> bool {
+    let .Some(a) = read_version_number(candidate) else { return false }
+    let .Some(b) = read_version_number(current) else { return false }
+    for i in 0..3 {
+        if a.numbers[i] != b.numbers[i] { return a.numbers[i] > b.numbers[i] }
+    }
+    compare_pre(a.pre, b.pre) == .Greater
+}
+
+/// Reads `latest.json`. Files from anywhere but this project's releases are left out.
+pub fn read_release(text: str) -> Release fails { Damaged } {
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => fail Damaged {} }
+    let n = doc.root()
+    let version = text_of(n, "version").trim()
+    if read_version_number(version) is .None { fail Damaged {} }
+    let builds: Vec<Build> = []
+    if n.get("platforms") is .Some(all) && all.is_object() {
+        let it = all.fields()
+        while it.next(all) is .Some(f) {
+            if builds.len() == 64 { break }
+            let url = text_of(f.value, "url")
+            let signature = text_of(f.value, "signature")
+            if signature.is_empty() || signature.len() > 4096 || !is_release_url(url) { continue }
+            builds.push(Build { key: f.key_str(), file: ReleaseFile { url, signature } })
+        }
+    }
+    let plain = std.text.strip_prefix(version, "v") ?? version.clone()
+    Release { version: plain, notes: clip(text_of(n, "notes").trim(), MAX_NOTES, 4 * MAX_NOTES), builds }
+}
+
+/// A file below the release folder, with no way back up.
+priv fn is_release_url(url: str) -> bool {
+    if url.len() > 512 || url.contains("%") || !url.starts_with(RELEASE_FILES) { return false }
+    let parsed = std.url.parse(url) catch { std.Malformed { .. } => return false }
+    parsed.text == url && parsed.query is .None && parsed.fragment is .None
+}
+
+/// How the file for a kind of installation ends, or nothing for a copy that is replaced by hand.
+priv fn install_ending(os: str, install: str) -> Option<str> {
+    match (os, install) {
+        ("linux", "appimage") => .Some(".AppImage")
+        ("linux", "deb") => .Some(".deb")
+        ("linux", "rpm") => .Some(".rpm")
+        ("windows", "nsis") => .Some(".exe")
+        ("windows", "msi") => .Some(".msi")
+        ("macos", "app") => .Some(".app.tar.gz")
+        _ => .None
+    }
+}
+
+/// The file that replaces this copy. Nothing means it cannot replace itself, and the release page
+/// is the way.
+pub fn release_file(r: Release, os: str, arch: str, install: str) -> Option<ReleaseFile> {
+    let .Some(ending) = install_ending(os, install) else { return .None }
+    let system = if os == "macos" { "darwin-$arch" } else { "$os-$arch" }
+    // The key without a kind stands for whichever kind was built last, so the ending decides.
+    for key in ["$system-$install", system] {
+        for b in r.builds {
+            if b.key == key && b.file.url.ends_with(ending) { return .Some(b.file.clone()) }
+        }
+    }
+    .None
+}

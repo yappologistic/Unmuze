@@ -1,0 +1,44 @@
+namespace unmuze_core
+
+/// The lines both sides are held to. `crates/unmuze-link/tests/wire.rs` reads the same files.
+priv fn fixture(name: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("fixtures/$name")?.trim().split("\n")
+}
+
+/// The name of the message in a line: `"start"` or `{"cancel":{..}}`.
+priv fn line_name(line: str) -> str {
+    line.split("\"")[1].clone()
+}
+
+test "every message survives the trip byte for byte" {
+    provide { std.sys.Host } {
+        let names = Set.new<str>()
+        for line in fixture("messages.jsonl")? {
+            assert std.json.encode(std.json.decode<Msg>(line)?) == line
+            names.insert(line_name(line))
+        }
+        // One of each: adding a message without a line here is a mistake.
+        assert names.len() == 42
+    }
+}
+
+test "every event survives the trip byte for byte" {
+    provide { std.sys.Host } {
+        let names = Set.new<str>()
+        for line in fixture("events.jsonl")? {
+            assert std.json.encode(std.json.decode<Event>(line)?) == line
+            names.insert(line_name(line))
+        }
+        assert names.len() == 10
+    }
+}
+
+test "an unknown or damaged message is refused, never taken for another one" {
+    for line in ["", "null", "{}", "\"stop\"", "\"cancel\"", "{\"cancel\":{}}", "{\"cancel\":{\"id\":1}}", "{\"cancel\":{\"id\":\"a\"},\"start\":{}}", "\"start\" \"quit\"", "{\"setMode\":{\"mode\":\"Audio\"}}"] {
+        assert (try std.json.decode<Msg>(line)).is_err()
+    }
+}
+
+test "a message with an extra field is still read" {
+    assert std.json.decode<Msg>("{\"cancel\":{\"id\":\"a\",\"why\":[1]}}")? == Msg.Cancel("a")
+}

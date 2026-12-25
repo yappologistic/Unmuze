@@ -1,0 +1,302 @@
+namespace unmuze_core
+
+const LIST_URL: str = "https://www.youtube.com/playlist?list=PL1"
+
+priv fn media_item(title: str) -> MediaItem {
+    let audio: Vec<Choice> = [Choice { value: "251", label: "a", detail: "" }]
+    let video: Vec<Choice> = [Choice { value: "137", label: "v", detail: "" }]
+    MediaItem { title: title.clone(), creator: "Ana", duration: .Some(221), thumbnail: "https://i/a.jpg", formats: Formats { audio, video } }
+}
+
+/// A list whose second and third place could not be loaded: 1, 4, 5, 6 and so on.
+priv fn media_list(n: u32) -> MediaList {
+    let entries: Vec<ListEntry> = []
+    for i in 0..n {
+        let index = if i == 0 { 1 } else { i + 3 }
+        let url = "https://www.youtube.com/watch?v=v$index"
+        entries.push(ListEntry { id: "v$index", url, title: "Item $index", creator: "", duration: .None, thumbnail: "", index })
+    }
+    MediaList { title: "Road/trip", creator: "Ana", entries }
+}
+
+priv fn home() -> Settings {
+    default_settings("/music")
+}
+
+/// The page after `url` was looked up and `found` came back.
+priv fn looked_up(url: str, move found: Inspection, s: Settings) -> DraftState {
+    let d = DraftState.new(s)
+    d.set_url(url)
+    if d.begin() is .Some(link) { let _ = d.finish(link.url, link.url, found, s) }
+    d
+}
+
+priv fn indexes(d: DraftState) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if d.view().playlist is .Some(p) {
+        for e in p.entries {
+            if e.selected { out.push(e.index) }
+        }
+    }
+    out
+}
+
+test "an empty page asks for nothing and shows the options" {
+    let v = DraftState.new(home()).view()
+    assert v.stage == .Empty && v.problem is .None && !v.can_inspect && !v.can_start && v.start_label == "Download"
+    assert v.options.mode == .Audio && v.options.extension == ".mp3" && v.options.output_dir == "/music" && v.platform_label == ""
+}
+
+test "typing shows the platform before the link is whole, and why a link does not work" {
+    let d = DraftState.new(home())
+    d.set_url(" soundcloud.com/artist")
+    let v = d.view()
+    assert v.platform == .SoundCloud && v.options.modes == [.Audio] && !v.can_inspect && v.url == " soundcloud.com/artist"
+    d.set_url("https://open.spotify.com/track/1")
+    assert d.view().problem is .Some(_) && d.begin() is .None && d.view().stage == .Empty
+    d.set_url("https://youtu.be/abc")
+    assert d.view().can_inspect && d.view().problem is .None && d.view().platform_label == "YouTube"
+}
+
+test "a look-up of one item fills the page, and starting empties it but keeps the options" {
+    let s = home()
+    let d = looked_up("https://youtu.be/abc", .Single(media_item("A/B")), s)
+    let v = d.view()
+    assert v.stage == .Single && v.can_start && v.start_label == "Download MP3" && v.options.file_name == "A_B"
+    assert v.media is .Some(m) && m.duration == "3:41" && m.title == "A/B"
+    assert d.apply(.SetSplitChapters(true), s) && d.apply(.SetOutputDir(" /other "), s)
+    let plans = d.take_plans(s)
+    assert plans.len() == 1 && plans[0].name == "A_B" && plans[0].title == "A/B" && plans[0].folder == "/other" && plans[0].subfolder == ""
+    assert plans[0].recipe.split_chapters && plans[0].recipe.embed_metadata && plans[0].recipe.url == "https://youtu.be/abc" && plans[0].format_label == "MP3 · Best"
+    let after = d.view()
+    assert after.url == "" && after.stage == .Empty && after.media is .None && after.options.split_chapters && after.options.output_dir == " /other "
+    assert d.take_plans(s).is_empty()
+}
+
+test "a look-up in progress can be stopped, and an answer for another link is dropped" {
+    let s = home()
+    let d = DraftState.new(s)
+    d.set_url("https://youtu.be/abc")
+    let .Some(link) = d.begin() else { assert false; return }
+    assert d.view().stage == .Checking && !d.view().can_inspect && !d.view().can_start
+    assert !d.finish("https://youtu.be/other", "https://youtu.be/other", .Single(media_item("x")), s) && d.view().stage == .Checking
+    d.cancel()
+    assert d.view().stage == .Empty && d.view().url == "https://youtu.be/abc" && d.view().can_inspect
+    assert !d.finish(link.url, link.url, .Single(media_item("x")), s) && !d.fail(link.url, problem("a", "b"))
+    let _ = d.begin()
+    d.set_url("https://youtu.be/new")
+    assert d.view().stage == .Empty && !d.finish(link.url, link.url, .Single(media_item("x")), s) && d.view().stage == .Empty
+}
+
+test "a refusal blocks the page until the link changes" {
+    let s = home()
+    let d = looked_up("https://youtu.be/abc", .Refused(problem("No", "Try")), s)
+    assert d.view().stage == .Blocked && d.view().problem == .Some(problem("No", "Try")) && !d.view().can_start && d.view().can_inspect
+    let _ = d.begin()
+    assert d.fail("https://youtu.be/abc", problem("Gone", "")) && d.view().problem == .Some(problem("Gone", ""))
+    d.set_url(" https://youtu.be/abc ")
+    assert d.view().stage == .Blocked
+    d.set_url("https://youtu.be/abcd")
+    assert d.view().stage == .Empty && d.view().problem is .None
+}
+
+test "the platform decides what is on offer" {
+    let s = home()
+    s.platform_defaults.sound_cloud.quality = "audio-opus"
+    let clip = looked_up("https://x.com/a/status/1", .Single(media_item("Clip")), s)
+    assert clip.view().options.mode == .Video && clip.view().options.extension == ".mp4" && clip.view().options.subtitles_available
+    let sound = looked_up("https://soundcloud.com/a/b", .Single(media_item("Song")), s)
+    assert sound.apply(.SetMode(.Video), s) && sound.view().options.mode == .Audio && sound.view().options.modes == [.Audio]
+    assert sound.view().options.preset == "audio-opus" && clip.view().options.preset == "best"
+    // Subtitles that were switched on elsewhere are not asked for with sound.
+    let _ = sound.apply(.SetSubtitles(true), s)
+    assert !sound.view().options.subtitles && !sound.take_plans(s)[0].recipe.subtitles
+    let tube = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
+    let _ = tube.apply(.SetSubtitles(true), s)
+    let _ = tube.apply(.SetSubtitleLanguage("de; rm"), s)
+    assert !tube.view().options.subtitles && !tube.view().options.subtitles_available
+    let _ = tube.apply(.SetMode(.Video), s)
+    assert tube.view().options.subtitles && tube.view().start_label == "Download MP4"
+    let plans = tube.take_plans(s)
+    assert plans[0].recipe.subtitles && plans[0].recipe.subtitle_language == "derm"
+}
+
+test "an exact format holds until the kind of file changes" {
+    let s = home()
+    let d = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
+    assert (d.view().options.formats.map { c => c.value.clone() }) == ["251"]
+    let _ = d.apply(.SetFormat(.Some("137")), s)
+    assert d.view().options.format is .None
+    let _ = d.apply(.SetFormat(.Some("251")), s)
+    assert d.view().options.format == .Some("251")
+    let _ = d.apply(.SetFormat(.None), s)
+    assert d.view().options.format is .None
+    let _ = d.apply(.SetFormat(.Some("251")), s)
+    let _ = d.apply(.SetMode(.Audio), s)
+    assert d.view().options.format == .Some("251")
+    let _ = d.apply(.SetMode(.Video), s)
+    assert d.view().options.format is .None && (d.view().options.formats.map { c => c.value.clone() }) == ["137"]
+    let _ = d.apply(.SetFormat(.Some("137")), s)
+    let _ = d.apply(.SetPreset("video-mp4-720"), s)
+    assert d.view().options.format is .None && d.view().options.preset == "video-mp4-720"
+    let _ = d.apply(.SetPreset("audio-wav"), s)
+    assert d.view().options.preset == "best"
+}
+
+test "a name is taken as typed and made safe at the start" {
+    let s = home()
+    let d = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
+    let _ = d.apply(.SetFileName(" ../a: "), s)
+    assert d.view().options.file_name == " ../a: "
+    let again = home()
+    again.file_name_pattern = "creatorTitle"
+    d.settings_changed(s, again)
+    assert d.view().options.file_name == " ../a: " && d.take_plans(again)[0].name == "_a_"
+    let e = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
+    e.settings_changed(s, again)
+    assert e.view().options.file_name == "Ana - Talk"
+    let _ = e.apply(.SetFileName("  "), s)
+    assert e.take_plans(s)[0].name == "Talk"
+}
+
+test "looking the same link up again starts from its own name and format" {
+    let s = home()
+    let d = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
+    let _ = d.apply(.SetFormat(.Some("251")), s)
+    let _ = d.apply(.SetFileName("Mine"), s)
+    let _ = d.begin()
+    assert d.finish("https://youtu.be/abc", "https://youtu.be/abc", .Single(media_item("Other")), s)
+    assert d.view().options.format is .None && d.view().options.file_name == "Other"
+    let new = home()
+    new.file_name_pattern = "creatorTitle"
+    d.settings_changed(s, new)
+    assert d.view().options.file_name == "Ana - Other"
+}
+
+test "nothing starts without a folder, and the page says so" {
+    let s = home()
+    let d = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
+    let _ = d.apply(.SetOutputDir("  "), s)
+    assert !d.view().can_start && d.view().problem is .Some(p) && p.message == "Choose an output folder before saving."
+    assert d.take_plans(s).is_empty() && d.view().stage == .Single
+}
+
+test "a playlist starts with everything, ranges work both ways" {
+    let s = home()
+    let d = looked_up(LIST_URL, .List(media_list(6)), s)
+    assert indexes(d) == [1, 4, 5, 6, 7, 8] && d.view().start_label == "Download 6 items" && d.view().options.file_name == ""
+    let _ = d.apply(.SelectAll(false), s)
+    assert indexes(d).is_empty() && !d.view().can_start && d.view().start_label == "Nothing selected" && d.take_plans(s).is_empty()
+    let _ = d.apply(.SelectEntry { index: 5, on: true }, s)
+    let _ = d.apply(.SelectEntry { index: 2, on: true }, s)
+    assert indexes(d) == [5] && d.view().start_label == "Download 1 item"
+    let _ = d.apply(.SelectRange { from: 7, to: 2, on: true }, s)
+    assert indexes(d) == [4, 5, 6, 7]
+    let _ = d.apply(.SelectRange { from: 5, to: 6, on: false }, s)
+    assert indexes(d) == [4, 7]
+}
+
+test "the chosen items are numbered among themselves" {
+    let s = home()
+    let d = looked_up(LIST_URL, .List(media_list(4)), s)
+    let _ = d.apply(.SelectEntry { index: 1, on: false }, s)
+    let _ = d.apply(.SetPlaylistFolder(true), s)
+    let plans = d.take_plans(s)
+    assert (plans.map { p => p.name.clone() }) == ["01 - Item 4", "02 - Item 5", "03 - Item 6"]
+    assert plans[1].playlist_label == "Road/trip · 2 of 3" && plans[1].playlist_index == 2 && plans[1].playlist_total == 3
+    assert plans[1].subfolder == "Road_trip" && plans[1].recipe.url == "https://www.youtube.com/watch?v=v5"
+    s.playlist_numbers = false
+    let plain = looked_up(LIST_URL, .List(media_list(1)), s)
+    let one = plain.take_plans(s)
+    assert one[0].name == "Item 1" && one[0].subfolder == ""
+}
+
+test "a link to a video inside a list means that video first" {
+    let s = home()
+    let inside = "https://www.youtube.com/watch?v=v5&list=PL1"
+    assert indexes(looked_up(inside, .List(media_list(6)), s)) == [5]
+    assert indexes(looked_up("https://www.youtube.com/watch?v=gone&list=PL1", .List(media_list(2)), s)) == [1, 4]
+}
+
+test "changed settings reach a page that still shows the old ones" {
+    let s = home()
+    let new = home()
+    new.default_output_folder = "/new"
+    new.default_format = .Video
+    new.default_quality = "video-mp4-720"
+    let d = DraftState.new(s)
+    let _ = d.apply(.SetPlaylistFolder(true), s)
+    d.settings_changed(s, new)
+    assert d.view().options.playlist_folder
+    new.playlist_folder_mode = true
+    d.settings_changed(s, new)
+    d.settings_changed(new, s)
+    assert !d.view().options.playlist_folder
+    d.settings_changed(s, new)
+    assert d.view().options.output_dir == "/new" && d.view().options.mode == .Video && d.view().options.preset == "video-mp4-720"
+    let own = DraftState.new(s)
+    let _ = own.apply(.SetOutputDir("/mine"), s)
+    own.settings_changed(s, new)
+    assert own.view().options.output_dir == "/mine"
+    // What was found keeps its options.
+    let found = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
+    found.settings_changed(s, new)
+    assert found.view().options.mode == .Audio
+}
+
+test "messages about other things are left for others" {
+    let d = DraftState.new(home())
+    for m in [Msg.Start, .Inspect, .CancelInspect, .Quit, .ResetSettings] { assert !d.apply(m, home()) }
+    d.set_url("https://youtu.be/abc")
+    assert d.apply(.ClearDraft, home()) && d.view().url == ""
+}
+
+/// One message about the page, sensible or not.
+priv fn odd_message(mut t: std.Tape) -> Msg {
+    let urls: [str; 5] = ["https://youtu.be/abc", "https://soundcloud.com/a/sets/b", LIST_URL, "https://x.com/a/status/1", ""]
+    let low = t.uint_span(0, 9).to_u32()
+    match t.pick(12) {
+        0 => .SetUrl(urls[t.pick(5)].clone())
+        1 => .SetMode(if t.bool() { .Audio } else { .Video })
+        2 => .SetPreset(if t.bool() { "audio-wav" } else { "video-mp4-720" })
+        3 => .SetFormat(if t.bool() { .Some("251") } else { .None })
+        4 => .SetFileName(t.utf8(12))
+        5 => .SetOutputDir(if t.bool() { "" } else { "/x" })
+        6 => .SetSubtitles(t.bool())
+        7 => .SelectEntry { index: low, on: t.bool() }
+        8 => .SelectRange { from: low, to: t.uint_span(0, 9).to_u32(), on: t.bool() }
+        9 => .SelectAll(t.bool())
+        10 => .SetPlaylistFolder(t.bool())
+        _ => .SetUrl(t.utf8(12))
+    }
+}
+
+test "in any order of messages the page keeps its word" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let s = home()
+    let d = DraftState.new(s)
+    for _ in 0..t.pick(24) {
+        match t.pick(6) {
+            0 => {
+                if d.begin() is .Some(link) {
+                    let found: Inspection = if link.playlist { .List(media_list(4)) } else { .Single(media_item(t.utf8(8))) }
+                    assert d.finish(link.url, link.url, found, s)
+                }
+            }
+            1 => d.cancel()
+            _ => assert d.apply(odd_message(mut t), s)
+        }
+        let v = d.view()
+        let copy = d.clone()
+        let plans = copy.take_plans(s)
+        assert v.can_start == !plans.is_empty()
+        assert v.options.modes.contains(v.options.mode) || v.stage == .Empty || v.stage == .Blocked
+        assert (v.options.presets.any { c => c.value == v.options.preset }) && (v.stage == .Single) == (v.media is .Some(_)) && (v.stage == .Playlist) == (v.playlist is .Some(_))
+        assert v.stage != .Blocked || v.problem is .Some(_)
+        if v.playlist is .Some(p) { assert p.selected.to_u64() == (p.entries.count { e => e.selected }) }
+        for p in plans {
+            assert !(p.platform is .Spotify | .Unsupported) && !p.folder.is_empty() && clean_name(p.name) == p.name
+            assert p.platform != .SoundCloud || p.recipe.mode == .Audio
+        }
+    }
+}

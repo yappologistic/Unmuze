@@ -1,0 +1,192 @@
+namespace unmuze_core
+
+/// Which running job a stop flag belongs to. The first three are downloads.
+const DOWNLOAD_SLOTS: u64 = 3
+const INSPECT_SLOT: u64 = 3
+const TOOLS_SLOT: u64 = 4
+
+const SECOND: u64 = 1_000_000_000
+const INSPECT_LIMIT: u64 = 180 * SECOND
+/// yt-dlp gives up on a dead connection by itself. This is for a program that hangs.
+const DOWNLOAD_LIMIT: u64 = 86_400 * SECOND
+const VERSION_LIMIT: u64 = 30 * SECOND
+const VERSION_OUTPUT: u64 = 65_536
+/// Some thousand playlist entries take a few megabytes.
+const INSPECT_OUTPUT: u64 = 67_108_864
+
+@derive(Eq, Show, Copy)
+pub enum SavedFile { Settings, History }
+
+/// Work that takes time: disks, programs. The state loop never does it itself.
+pub enum Job {
+    Save { file: SavedFile, path: str, text: str }
+    /// See which of these files are gone.
+    Look { paths: Vec<str> }
+    /// See if a file is there before the window opens it.
+    Aim { path: str, reveal: bool }
+    Forget { path: str }
+    Sweep { output_dir: str, update_dir: str }
+    Inspect { run: u64, program: str, args: Vec<str>, link: Link }
+    Download { run: u64, slot: u64, program: str, args: Vec<str>, base: str, folder: str, name: str, work: str }
+    FindTools { tools_dir: str, os: str, arch: str }
+    ToolFolder { dir: str }
+    SetUpTool { asset: Asset, tools_dir: str, temp: str }
+    UpdateFolder { dir: str }
+}
+
+@derive(Eq, Show, Copy)
+pub enum Lane { Disk, Inspect, Download, Tools }
+
+pub fn Job.lane(j: Job) -> Lane {
+    match j {
+        .Save { .. } | .Look { .. } | .Aim { .. } | .Forget { .. } | .Sweep { .. } | .UpdateFolder { .. } => .Disk
+        .Inspect { .. } => .Inspect
+        .Download { .. } => .Download
+        .FindTools { .. } | .ToolFolder { .. } | .SetUpTool { .. } => .Tools
+    }
+}
+
+pub enum InspectEnd {
+    Found(Inspection)
+    Failed(Problem)
+    Stopped
+}
+
+pub enum DownloadEnd {
+    Placed(str)
+    Failed(Problem)
+    Stopped
+}
+
+pub struct FoundTool {
+    pub id: ToolId
+    /// The program to start, or empty.
+    pub path: str
+    pub managed: str
+    pub system: str
+}
+
+/// What came of a job.
+pub enum Report {
+    SavedTo { file: SavedFile, ok: bool }
+    Looked { missing: Vec<str> }
+    Aimed { path: str, reveal: bool, found: bool, folder: bool }
+    Inspected { run: u64, end: InspectEnd }
+    Moved { run: u64, step: Step }
+    Downloaded { run: u64, end: DownloadEnd }
+    ToolsFound { tools: Vec<FoundTool> }
+    ToolFolderMade { ok: bool }
+    ToolSetUp { problem: Option<Problem> }
+    UpdateFolderMade { ok: bool }
+}
+
+/// One lane works through its jobs in order, until the channel is closed.
+pub fn work_lane(jobs: std.sync.Channel<Job>, back: std.sync.Sink<Input>, stops: Stops, path_env: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed { .. } => break }
+        do_job(move job, back, stops, path_env)
+    }
+    let _ = back.send(.LaneClosed)
+}
+
+fn do_job(move job: Job, back: std.sync.Sink<Input>, stops: Stops, path_env: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let report: Report = match move job {
+        .Save { file, path, text } => .SavedTo { file, ok: save_text(path, text) }
+        .Look { paths } => .Looked { missing: [p.clone() for p in paths if !is_file(p)] }
+        .Aim { path, reveal } => {
+            let found = is_file(path)
+            let folder = !found && reveal && is_dir(folder_of(path))
+            .Aimed { path, reveal, found, folder }
+        }
+        .Forget { path } => {
+            let _ = try std.sys.Fs.remove(path)
+            return
+        }
+        .Sweep { output_dir, update_dir } => {
+            sweep_work(output_dir, std.sys.Clock.wall())
+            let _ = try std.sys.Fs.remove_tree(update_dir)
+            return
+        }
+        .UpdateFolder { dir } => .UpdateFolderMade { ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
+        .Inspect { run, program, args, link } => .Inspected { run, end: inspect(program, args, link, stops) }
+        .Download { run, slot, program, args, base, folder, name, work } => {
+            let end = download(run, slot, program, args, base, folder, name, work, back, stops)
+            .Downloaded { run, end }
+        }
+        .FindTools { tools_dir, os, arch } => .ToolsFound { tools: find_tools(tools_dir, os, arch, path_env, stops) }
+        .ToolFolder { dir } => .ToolFolderMade { ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
+        .SetUpTool { asset, tools_dir, temp } => .ToolSetUp { problem: set_up_tool(asset, tools_dir, temp, stops) }
+    }
+    let _ = back.send(.Report(move report))
+}
+
+fn inspect(program: str, args: Vec<str>, link: Link, stops: Stops) -> InspectEnd
+    needs { std.sys.Process, std.sys.Clock } {
+    let ran = capture_program(program, args, INSPECT_LIMIT, INSPECT_OUTPUT, stops, INSPECT_SLOT)
+    match ran.end {
+        .Stopped => .Stopped
+        .NotStarted => .Failed(missing_program_problem())
+        .TimedOut => .Failed(problem("The site took too long to answer.", "Check your connection and try again."))
+        .TooLarge => .Failed(problem("This playlist is too large to list.", "Paste the link of a smaller playlist or of one item."))
+        .Done { ok } => if ok {
+            .Found(read_inspection(std.text.from_utf8_lossy(ran.out.view_of()), link))
+        } else {
+            .Failed(failure_from(ran.err))
+        }
+    }
+}
+
+fn download(
+    run: u64,
+    slot: u64,
+    program: str,
+    args: Vec<str>,
+    base: str,
+    folder: str,
+    name: str,
+    work: str,
+    back: std.sync.Sink<Input>,
+    stops: Stops,
+) -> DownloadEnd needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let dir = prepare_dirs(base, folder, work) catch { e => return .Failed(folder_problem(e)) }
+    defer drop_work(dir, base, work)
+    let lines = Lines.new()
+    let meter = Meter.new()
+    let ran = run_program(program, args, work_dir(dir, work), DOWNLOAD_LIMIT, stops, slot) { piece =>
+        // One read can hold many lines. Only a change of status and the last one matter.
+        let last: Option<Step> = .None
+        lines.feed(piece, LINE_LIMIT) { line =>
+            if meter.read(line) is .Some(step) {
+                if last is .Some(old) && old.status != step.status {
+                    let _ = back.send(.Report(.Moved { run, step: old.clone() }))
+                }
+                last = .Some(step.clone())
+            }
+        }
+        if last is .Some(step) { let _ = back.send(.Report(.Moved { run, step: step.clone() })) }
+        true
+    }
+    match ran.end {
+        .Stopped => return .Stopped
+        .NotStarted => return .Failed(missing_program_problem())
+        .TimedOut | .TooLarge => return .Failed(problem("The download took too long.", "Check your connection and try again."))
+        .Done { ok } => if !ok { return .Failed(failure_from(ran.err)) }
+    }
+    lines.finish() { line => let _ = meter.read(line) }
+    if stops.is_set(slot) { return .Stopped }
+    let path = place_files(work_dir(dir, work), dir, name, meter.file) catch {
+        PlaceError.Nothing => return .Failed(problem("The download ended without a file.", "Try again, or choose another format."))
+        PlaceError.Refused => return .Failed(problem("The file could not be saved.", "Check the free space and your rights in the output folder."))
+    }
+    .Placed(path)
+}
+
+fn folder_problem(e: DirError) -> Problem {
+    match e {
+        .Missing => problem("The selected output folder is not available.", "Choose an existing folder you can write to.")
+        .Refused => problem("The output folder cannot be written to.", "Choose a different folder and try again.")
+        .Outside => problem("The playlist folder would save outside the selected folder.", "Rename the folder of that name, or choose a different one.")
+    }
+}

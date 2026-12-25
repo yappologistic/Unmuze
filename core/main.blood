@@ -1,0 +1,193 @@
+namespace unmuze_core
+
+/// The longest line of input. A list of releases is the largest thing the window sends.
+const INPUT_LIMIT: u64 = 8_388_608
+/// Reports wait here when the state loop is behind, and with them the programs.
+const REPORTS: u64 = 256
+/// How long programs get to end when the window has gone.
+const LEAVE_NS: u64 = 1_500_000_000
+
+fn now() -> Now needs { std.sys.Clock } {
+    Now { ns: std.sys.Clock.now(), ms: std.num.max(std.sys.Clock.wall().ns / 1_000_000, 0) }
+}
+
+fn read_input(to: std.sync.Sink<Input>) needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    let lines = Lines.new()
+    loop {
+        buf.clear()
+        let n = std.sys.Stdio.read_in(mut buf) ?? 0
+        if n == 0 { break }
+        lines.feed(buf.view_of(), INPUT_LIMIT) { line =>
+            let read = try std.json.decode<Msg>(line)
+            match move read {
+                .Ok(m) => {
+                    let end = m is .Quit
+                    let _ = to.send(if end { .End } else { .Msg(move m) })
+                }
+                // Not what it said: it may hold a link.
+                .Err(_) => std.sys.Stdio.eprintln("skipped a message of ${line.len()} bytes that is not in the protocol")
+            }
+        }
+    }
+    let _ = to.send(.End)
+}
+
+/// Ctrl+C reaches the core before it reaches the window. The programs have groups of their own and
+/// would live on.
+fn watch_signals(opened: Result<std.sys.SignalWatcher, std.sys.IoError>, to: std.sync.Sink<Input>) needs { std.sys.Signals } {
+    let .Ok(w) = opened else { return }
+    let _ = try std.sys.Signals.wait(w, .None)
+    let _ = to.send(.End)
+}
+
+/// Reads one saved file. A damaged one is put aside, and `trouble` says where it is now.
+fn load_text(path: str, label: str, ms: u64, mut trouble: Vec<Problem>, read: str -> bool from { read }) needs { std.sys.Fs } {
+    let good = match read_saved(path) {
+        .Missing => true
+        .Text(text) => read(text)
+        .Damaged => false
+    }
+    if !good { trouble.push(damaged_problem(label, set_aside(path, ms) ?? "")) }
+}
+
+fn load(hello: Hello) -> Start needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let settings = default_settings(hello.download_dir)
+    let records: Vec<Saved> = []
+    let problems: Vec<Problem> = []
+    let ms = now().ms.to_u64()
+    load_text(path_in(hello.data_dir, "settings.json"), "Settings", ms, mut problems) { text =>
+        try {
+            settings = read_settings(text, hello.download_dir)?
+            true
+        } catch { Damaged { .. } => false }
+    }
+    load_text(path_in(hello.data_dir, "history.json"), "Download history", ms, mut problems) { text =>
+        try {
+            records = read_history(text)?
+            true
+        } catch { Damaged { .. } => false }
+    }
+    let noise = std.sys.Random.bytes(2) catch { std.os.Errno { .. } => Vec.filled(2, 0) }
+    let salt = noise[0].to_u64() << 8 | noise[1].to_u64()
+    Start { hello: hello.clone(), settings, records, problems, salt }
+}
+
+/// Does what the engine wants. False when the window cannot be reached any more.
+fn act(move effects: Vec<Effect>, disk: std.sync.Channel<Job>, inspect: std.sync.Channel<Job>, download: std.sync.Channel<Job>, tools: std.sync.Channel<Job>, stops: Stops, mut line: std.bytes.Bytes) -> bool needs { std.sys.Stdio } {
+    line.clear()
+    for e in move effects {
+        match move e {
+            .Say(event) => {
+                line.push_str(std.json.encode(event))
+                line.push_byte('\n')
+            }
+            .Stop { slot } => stops.set(slot)
+            .Free { slot } => stops.clear(slot)
+            .Run(job) => {
+                let _ = match job.lane() {
+                    .Disk => disk.send(move job)
+                    .Inspect => inspect.send(move job)
+                    .Download => download.send(move job)
+                    .Tools => tools.send(move job)
+                }
+            }
+        }
+    }
+    if line.len() == 0 { return true }
+    (try std.sys.Stdio.write_out(line.view_of())).is_ok()
+}
+
+const LANE_COUNT: u64 = 6
+
+fn serve(inputs: std.sync.Channel<Input>, disk: std.sync.Channel<Job>, inspect: std.sync.Channel<Job>, download: std.sync.Channel<Job>, tools: std.sync.Channel<Job>, stops: Stops)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Process } {
+    let e = Engine.new()
+    let line = std.bytes.Bytes.new()
+    loop {
+        let input: Option<Input> = match e.due() {
+            .None => .Some(inputs.recv() catch { std.sync.ChannelClosed { .. } => break })
+            .Some(at) => (inputs.recv_timeout(at.saturating_sub(std.sys.Clock.now()))).ok()
+        }
+        let effects = match move input {
+            .Some(.End) => break
+            .Some(.Msg(.Hello(hello))) => if e.ready { [] } else { e.start(load(hello), now()) }
+            .Some(other) => e.handle(move other, now())
+            .None => e.tick(now())
+        }
+        if !act(move effects, disk, inspect, download, tools, stops, mut line) { break }
+    }
+    leave(mut e, inputs, disk, inspect, download, tools, stops)
+}
+
+/// Stops every program, waits a moment until they are gone, and writes what is not written yet.
+fn leave(mut e: Engine, inputs: std.sync.Channel<Input>, disk: std.sync.Channel<Job>, inspect: std.sync.Channel<Job>, download: std.sync.Channel<Job>, tools: std.sync.Channel<Job>, stops: Stops)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+    e.leaving = true
+    stops.set_all()
+    disk.close()
+    inspect.close()
+    download.close()
+    tools.close()
+    let until = std.sys.Clock.now() + LEAVE_NS
+    let open = LANE_COUNT
+    while open > 0 {
+        let left = until.saturating_sub(std.sys.Clock.now())
+        if left == 0 { break }
+        match inputs.recv_timeout(left) {
+            .Ok(.LaneClosed) => open -= 1
+            // A download that made it in this moment still belongs in the history.
+            .Ok(.Report(r)) => { let _ = e.handle(.Report(move r), now()) }
+            .Ok(_) => {}
+            .Err(_) => break
+        }
+    }
+    for f in e.unsaved() { let _ = save_text(f.0, f.1) }
+    // The reader sits in a read that may never return, so nobody waits for the other threads.
+    std.sys.Process.exit(0)
+}
+
+pub fn main() {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // A window that is gone is seen when writing fails, not by being killed.
+        std.sys.Process.ignore_sigpipe()
+        // Before the first thread, so that every one of them leaves the signals to the watcher.
+        let signals = try std.sys.Signals.open([.Int, .Term, .Hup])
+        let inputs = std.sync.Channel.new<Input>(REPORTS)
+        let sink = inputs.sink()
+        let to_disk = std.sync.Channel.new<Job>(0)
+        let to_inspect = std.sync.Channel.new<Job>(0)
+        let to_download = std.sync.Channel.new<Job>(0)
+        let to_tools = std.sync.Channel.new<Job>(0)
+        let stops = Stops.new()
+        // Only the first thread may read the environment.
+        let path_env = std.sys.Env.var("PATH") ?? ""
+        scope {
+            let reader = fork { read_input(sink) }
+            let disk = fork { work_lane(to_disk, sink, stops, path_env) }
+            let inspect = fork { work_lane(to_inspect, sink, stops, path_env) }
+            let first = fork { work_lane(to_download, sink, stops, path_env) }
+            let second = fork { work_lane(to_download, sink, stops, path_env) }
+            let third = fork { work_lane(to_download, sink, stops, path_env) }
+            let tools = fork { work_lane(to_tools, sink, stops, path_env) }
+            let state = fork { serve(inputs, to_disk, to_inspect, to_download, to_tools, stops) }
+            // A watcher stays on the thread that opened it, so this thread does nothing else.
+            watch_signals(signals, sink)
+            state.join_ok()
+            reader.join_ok()
+            disk.join_ok()
+            inspect.join_ok()
+            first.join_ok()
+            second.join_ok()
+            third.join_ok()
+            tools.join_ok()
+        }
+        if move signals is .Ok(w) { let _ = try std.sys.Signals.close(move w) }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.release(move inputs)
+        std.sync.Channel.release(move to_disk)
+        std.sync.Channel.release(move to_inspect)
+        std.sync.Channel.release(move to_download)
+        std.sync.Channel.release(move to_tools)
+    }
+}

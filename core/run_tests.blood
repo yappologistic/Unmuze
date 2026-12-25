@@ -1,0 +1,290 @@
+/// Tests of the built program, `build/unmuze-core`, with `build/fake-tool` as yt-dlp and FFmpeg.
+/// `cargo xtask core` builds both.
+namespace unmuze_core
+
+/// The program with its folders, and everything it has said.
+struct Running {
+    child: std.sys.IoChild
+    home: str
+    lines: Lines
+    said: Vec<Event>
+    /// How many of `said` a wait has looked at.
+    seen: u64
+}
+
+fn system_name() -> str {
+    match std.os.target() { .Windows => "windows", .MacOs => "macos", _ => "linux" }
+}
+
+/// This process's environment with only the test's own programs on the search path. Windows starts
+/// nothing without the rest.
+fn test_env(home: str) -> Vec<str> needs { std.sys.Env } {
+    let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !std.text.eq_ignore_ascii_case(v.0, "PATH")]
+    env.push("PATH=${path_in(home, "bin")}")
+    env.push("UNMUZE_FAKE_PIDS=${path_in(home, "pids")}")
+    env
+}
+
+fn open_core(home: str, tools: bool) -> Running needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    for leaf in ["bin", "out", "data", "pids"] { std.sys.Fs.make_dir_all(path_in(home, leaf))? }
+    if tools {
+        for name in ["yt-dlp", "ffmpeg"] {
+            std.sys.Fs.copy_file("build/${program_file("fake-tool")}", path_in(path_in(home, "bin"), program_file(name)))?
+        }
+    }
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/${program_file("unmuze-core")}")?)
+    cmd.env = .Some(test_env(home))
+    let r = Running { child: std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?, home: home.clone(), lines: Lines.new(), said: [], seen: 0 }
+    r.send(.Hello(Hello {
+        app_version: "0.6.0"
+        data_dir: path_in(home, "data")
+        download_dir: path_in(home, "out")
+        os: system_name()
+        arch: "x86_64"
+        install: "dev"
+        utc_offset: 0
+    }))
+    r
+}
+
+fn Running.send(mut r: Running, m: Msg) {
+    let _ = try r.child.write_all("${std.json.encode(m)}\n")
+}
+
+/// Reads for a moment. False at the end of output.
+fn Running.listen(mut r: Running, ms: u64) -> bool {
+    let buf = std.bytes.Bytes.new()
+    let n = r.child.read_stdout_within(mut buf, ms * 1_000_000) catch {
+        std.sys.IoError { kind, .. } => return kind == .TimedOut
+    }
+    if n == 0 { return false }
+    let fresh: Vec<Event> = []
+    r.lines.feed(buf.view_of(), INPUT_LIMIT) { line =>
+        match try std.json.decode<Event>(line) {
+            .Ok(e) => fresh.push(e.clone())
+            .Err(_) => assert line == "an event"
+        }
+    }
+    r.said.append_move(move fresh)
+    true
+}
+
+/// Waits up to twenty seconds for the next event that fits. False when it does not come.
+fn Running.expect(mut r: Running, fits: Event -> bool from { fits }) -> bool needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + 20 * SECOND
+    loop {
+        while r.seen < r.said.len() {
+            r.seen += 1
+            if fits(r.said[r.seen - 1]) { return true }
+        }
+        if std.sys.Clock.now() > until || !r.listen(100) { return false }
+    }
+}
+
+fn Running.last_queue(r: Running) -> Queue {
+    let i = r.said.len()
+    while i > 0 {
+        i -= 1
+        if r.said[i] is .Queue(q) { return q.clone() }
+    }
+    queue_view([])
+}
+
+/// Closes the input and waits for the end. The answer is how long that took, in milliseconds.
+fn close_core(move r: Running) -> u64 needs { std.sys.Process, std.sys.Clock } {
+    let from = std.sys.Clock.now()
+    r.child.close_stdin()
+    while r.listen(3_000) && std.sys.Clock.now() - from < 10 * SECOND {}
+    let _ = try r.child.wait_within(3 * SECOND)
+    let took = (std.sys.Clock.now() - from) / 1_000_000
+    let Running { child, .. } = move r
+    child.abort()
+    took
+}
+
+/// Waits until none of the programs the core has started is left.
+fn check_no_programs(home: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    for name in names_in(path_in(home, "pids")) {
+        if !check_gone(std.num.parse_u64(name) ?? 0) { return false }
+    }
+    true
+}
+
+fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let listed = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return [] }
+    [e.name.clone() for e in listed]
+}
+
+fn Running.download(mut r: Running, link: str) -> bool needs { std.sys.Clock } {
+    r.look_up(link) && {
+        r.send(.Start)
+        true
+    }
+}
+
+fn Running.look_up(mut r: Running, link: str) -> bool needs { std.sys.Clock } {
+    r.send(.SetUrl { url: link.clone() })
+    r.send(.Inspect)
+    r.expect() { e => if e is .Draft(d) { d.can_start && d.url == link } else { false } }
+}
+
+fn video(kind: str) -> str { "https://www.youtube.com/watch?v=${kind}_______" }
+
+fn has_status(e: Event, status: Status) -> bool {
+    match e {
+        .Queue(q) => q.items.len() > 0 && q.items[0].status == status
+        .Progress(p) => p.status == status
+        _ => false
+    }
+}
+
+test "one item from the link to the library, and again after a restart" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.sys.Fs.resolve(t.path())?
+        let r = open_core(home, true)?
+        assert r.download(video("okay"))
+        assert r.expect({ e => has_status(e, .Downloading) })
+        assert r.expect({ e => has_status(e, .Completed) })
+        let done = r.last_queue().items[0].clone()
+        assert done.fraction == 1.0
+        let kept = names_in(path_in(home, "out"))
+        assert kept.len() == 1
+        assert done.path == .Some(path_in(path_in(home, "out"), kept[0]))
+        let before: f64 = 0.0
+        for e in r.said {
+            if e is .Progress(p) {
+                assert p.fraction >= before
+                before = p.fraction
+            }
+        }
+        assert before > 0.5
+        assert close_core(move r) < 2_000
+        assert check_no_programs(home)
+
+        let again = open_core(home, true)?
+        assert again.expect({ e => if e is .Library(l) { l.total == 1 && !l.groups[0].records[0].missing } else { false } })
+        // The same item gets a second name.
+        assert again.download(video("okay"))
+        assert again.expect({ e => has_status(e, .Completed) })
+        assert names_in(path_in(home, "out")).len() == 2
+        let _ = close_core(move again)
+    }
+}
+
+test "chapters and subtitles arrive, bad output does no harm" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.sys.Fs.resolve(t.path())?
+        let r = open_core(home, true)?
+        for kind in ["subs", "huge", "utf8"] {
+            assert r.download(video(kind))
+            assert r.expect({ e => has_status(e, .Completed) })
+        }
+        assert names_in(path_in(home, "out")).len() == 5
+        for kind in ["fail", "void"] {
+            assert r.download(video(kind))
+            assert r.expect({ e => has_status(e, .Failed) })
+            assert !r.last_queue().items[0].suggestion.is_empty()
+        }
+        assert names_in(path_in(home, "out")).len() == 5
+        let _ = close_core(move r)
+        assert check_no_programs(home)
+    }
+}
+
+test "a playlist keeps to its limit, and cancel leaves nothing behind" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.sys.Fs.resolve(t.path())?
+        let r = open_core(home, true)?
+        let s = Settings { playlist_concurrency: 2, ..default_settings(path_in(home, "out")) }
+        r.send(.SetSettings(s.clone()))
+        assert r.download("https://www.youtube.com/playlist?list=PLslow")
+        assert r.expect({ e => if e is .Queue(q) { running_in(q) == 2 && q.items.len() == 12 } else { false } })
+        r.send(.SetSettings(Settings { playlist_concurrency: 3, ..s.clone() }))
+        assert r.expect({ e => if e is .Queue(q) { running_in(q) == 3 } else { false } })
+        r.send(.Cancel { id: r.last_queue().items[0].id.clone() })
+        assert r.expect({ e => if e is .Queue(q) { q.items[0].status == .Cancelled && running_in(q) == 3 } else { false } })
+        r.send(.CancelAll)
+        assert r.expect({ e => if e is .Queue(q) { q.active == 0 } else { false } })
+        for e in r.said { if e is .Queue(q) { assert running_in(q) <= 3 } }
+        assert check_no_programs(home)
+        r.send(.ClearFinished)
+        assert r.expect({ e => if e is .Queue(q) { q.items.is_empty() } else { false } })
+        let _ = close_core(move r)
+        assert names_in(path_in(home, "out")) == []
+    }
+}
+
+fn running_in(q: Queue) -> u64 {
+    let n: u64 = 0
+    for i in q.items { if is_running(i.status) { n += 1 } }
+    n
+}
+
+test "a program that does not listen is gone two seconds after the window" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.sys.Fs.resolve(t.path())?
+        let r = open_core(home, true)?
+        assert r.download(video("deaf"))
+        while names_in(path_in(home, "pids")).len() < 3 { assert r.listen(50) }
+        // A setting that has just changed is saved on the way out.
+        r.send(.SetSettings(Settings { theme: "dark", ..default_settings(path_in(home, "out")) }))
+        assert r.expect({ e => e is .Settings(_) })
+        assert close_core(move r) < 2_000
+        assert check_no_programs(home)
+        assert names_in(path_in(home, "out")) == []
+        assert std.sys.Fs.read_text(path_in(path_in(home, "data"), "settings.json"))?.contains("\"dark\"")
+    }
+}
+
+test "a newer link is not answered with an older one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.sys.Fs.resolve(t.path())?
+        let r = open_core(home, true)?
+        r.send(.SetUrl { url: video("lazy") })
+        r.send(.Inspect)
+        while names_in(path_in(home, "pids")).len() < 1 { assert r.listen(50) }
+        assert r.look_up(video("okay"))
+        for e in r.said { if e is .Draft(d) && d.media is .Some(m) { assert m.title == "Title of okay_______" } }
+        r.send(.SetUrl { url: video("lazy") })
+        r.send(.Inspect)
+        assert r.expect({ e => if e is .Draft(d) { d.stage == .Checking } else { false } })
+        r.send(.CancelInspect)
+        assert r.expect({ e => if e is .Draft(d) { d.stage == .Empty } else { false } })
+        assert check_no_programs(home)
+        let _ = close_core(move r)
+    }
+}
+
+test "damaged files are kept aside and lines that are no message are skipped" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.sys.Fs.resolve(t.path())?
+        std.sys.Fs.make_dir_all(path_in(home, "data"))?
+        std.sys.write_text(path_in(path_in(home, "data"), "settings.json"), "{\"theme\":")?
+        let r = open_core(home, false)?
+        assert r.expect({ e => if e is .Notice(n) { n.tone == .Error } else { false } })
+        let _ = try r.child.write_all("\n{}\n[1,2\n\"nonsense\"\n{\"hello\":{}}\n")
+        let _ = try r.child.write_all(b"\xF0\x9F\n")
+        let _ = try r.child.write_all("x".repeat(INPUT_LIMIT + 10))
+        let _ = try r.child.write_all("\n")
+        // Without yt-dlp the look-up ends with the reason.
+        r.send(.SetUrl { url: video("okay") })
+        r.send(.Inspect)
+        assert r.expect({ e => if e is .Draft(d) { d.problem is .Some(_) } else { false } })
+        let _ = close_core(move r)
+        let kept = false
+        for name in names_in(path_in(home, "data")) { if name.starts_with("settings.json.invalid-") && name.ends_with(".bak") { kept = true } }
+        assert kept
+    }
+}

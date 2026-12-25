@@ -1,0 +1,178 @@
+namespace unmuze_core
+
+/// 18 June 2026, 14:02 UTC.
+const NOW: i64 = 1_781_791_320_000
+const HOUR: i64 = 3_600_000
+
+fn everything() -> Filter {
+    Filter { query: "", platform: .None, mode: .None, dates: .All, grouping: .None }
+}
+
+priv fn saved(id: str, title: str, ago: i64) -> Saved {
+    saved_from(test_plan(title, ""), id, "/music/$title.mp3", NOW - ago)
+}
+
+priv fn titles(l: Library) -> Vec<str> {
+    let out: Vec<str> = []
+    for g in l.groups {
+        for r in g.records { out.push(r.title.clone()) }
+    }
+    out
+}
+
+test "a record of 0.5 is read and written with the same names" {
+    let text = """
+        [{"id":"a","url":"https://youtu.be/abc","title":"Song","creator":"Ana","thumbnail":"https://i/a.jpg","duration":221,"platform":"youTube","path":"C:\\\\Music\\\\Song.mp3","mode":"audio","quality":"audio-mp3",
+        "fileName":"Song","outputDir":"C:\\\\Music","selectedFormatId":"251","playlistTitle":"Road trip","playlistIndex":3,"playlistTotal":12,"completedAt":"2026-06-18T06:41:23.378Z"},
+        {"id":"b","url":null,"title":"","creator":null,"thumbnail":null,"duration":null,"platform":"soundCloud","path":"/b.mp3","mode":"video","quality":null,"extra":[1],"completedAt":"soon"},
+        {"id":"a","path":"/again"},{"id":"","path":"/x"},{"id":"c"},7]
+        """
+    let records = read_history(text)?
+    assert (records.map { r => r.id.clone() }) == ["a", "b"]
+    let a = records[0].clone()
+    assert a.path == "C:\\Music\\Song.mp3" && a.duration == .Some(221) && a.playlist_total == .Some(12) && a.selected_format_id == .Some("251")
+    assert records[1].title == "Untitled media" && records[1].mode == .Video && records[1].platform == .SoundCloud && records[1].url is .None
+    let again = write_history(records)
+    assert read_history(again)? == records
+    for key in ["\"fileName\"", "\"outputDir\"", "\"selectedFormatId\"", "\"playlistTitle\"", "\"completedAt\"", "\"youTube\""] { assert again.contains(key) }
+}
+
+test "a damaged history is noticed" {
+    for text in ["", "{ not valid json", "{}", "null", "[{]"] { assert (try read_history(text)).is_err() }
+    assert read_history("[]")?.is_empty()
+}
+
+test "a finished download becomes a record" {
+    let r = saved_from(test_plan("Song", "Road trip"), "d1", "/music/Song.mp3", NOW + 378)
+    assert r.completed_at == "2026-06-18T14:02:00.378Z" && r.playlist_index == .Some(3) && r.output_dir == .Some("/music")
+    let single = saved("d2", "Song", 0)
+    assert single.playlist_title is .None && single.playlist_index is .None && single.completed_at == "2026-06-18T14:02:00.000Z"
+}
+
+test "the newest is on top, the oldest falls off, and an id is there once" {
+    let records: Vec<Saved> = []
+    for i in 0..130 { remember(mut records, saved("r$i", "S$i", 0)) }
+    assert records.len() == 100 && records[0].id == "r129" && records[99].id == "r30"
+    remember(mut records, saved("r50", "Again", 0))
+    assert records.len() == 100 && records[0].title == "Again" && records[99].id == "r30"
+    assert (records.count { r => r.id == "r50" }) == 1
+}
+
+test "a saved file never keeps more than the limit" {
+    let records: Vec<Saved> = []
+    for i in 0..150 { records.push(saved("r$i", "S", 0)) }
+    assert read_history(write_history(records))?.len() == 100
+}
+
+test "any record survives the file" (seed: u64, mut t: std.Tape) {
+    let plan = test_plan(t.utf8(20), "")
+    plan.creator = t.utf8(10)
+    plan.playlist_title = t.utf8(4)
+    plan.playlist_index = 1
+    plan.playlist_total = 2
+    let r = saved_from(plan, "x", "/${t.utf8(30)}", t.uint_span(0, 4_000_000_000_000).to_i64())
+    if r.title.is_empty() { r.title = "Untitled media" }
+    let text = write_history([r.clone()])
+    let back = read_history(text)?
+    assert back == [r]
+}
+
+test "dates read as on the clock of the person" {
+    let records: Vec<Saved> = [
+        saved("a", "now", 0), saved("b", "early", 14 * HOUR), saved("c", "last night", 15 * HOUR), saved("d", "week", 5 * 24 * HOUR), saved("e", "long", 188 * 24 * HOUR),
+    ]
+    let filter = Filter { grouping: .Date, ..everything() }
+    let l = library_view(records, filter, Set.new<str>(), NOW, 0)
+    assert (l.groups.map { g => g.title.clone() }) == ["Today", "Yesterday", "Last 7 days", "December 2025"]
+    let labels: Vec<str> = []
+    for g in l.groups {
+        for r in g.records { labels.push(r.saved_label.clone()) }
+    }
+    assert labels == ["Today, 14:02", "Today, 00:02", "Yesterday, 23:02", "13 Jun 2026", "12 Dec 2025"]
+    // The group holds the same days as the filter "Last 7 days".
+    let edge = library_view([saved("a", "six", 6 * 24 * HOUR), saved("b", "seven", 7 * 24 * HOUR)], filter, Set.new<str>(), NOW, 0)
+    assert edge.groups.len() == 2 && edge.groups[0].title == "Last 7 days" && titles(edge) == ["six", "seven"]
+    // Three and a half hours to the west the early one was still yesterday.
+    let west = library_view(records, filter, Set.new<str>(), NOW, -210)
+    assert west.groups[1].records.len() == 2 && west.groups[1].records[0].saved_label == "Yesterday, 20:32"
+}
+
+test "date ranges count whole days" {
+    let records: Vec<Saved> = [saved("a", "today", 14 * HOUR), saved("b", "yesterday", 15 * HOUR), saved("c", "six", 6 * 24 * HOUR), saved("d", "seven", 7 * 24 * HOUR), saved("e", "month", 29 * 24 * HOUR), saved("f", "old", 30 * 24 * HOUR), saved("g", "tomorrow", -24 * HOUR)]
+    let none = Set.new<str>()
+    assert titles(library_view(records, Filter { dates: .Today, ..everything() }, none, NOW, 0)) == ["tomorrow", "today"]
+    assert titles(library_view(records, Filter { dates: .Week, ..everything() }, none, NOW, 0)) == ["tomorrow", "today", "yesterday", "six"]
+    assert titles(library_view(records, Filter { dates: .Month, ..everything() }, none, NOW, 0)).len() == 6
+    assert library_view(records, everything(), none, NOW, 0).shown == 7
+}
+
+test "a record without a date is shown last and only without a range" {
+    let lost = saved("a", "lost", 0)
+    lost.completed_at = "soon"
+    let records: Vec<Saved> = [lost, saved("b", "known", 0)]
+    let l = library_view(records, Filter { grouping: .Date, ..everything() }, Set.new<str>(), NOW, 0)
+    assert titles(l) == ["known", "lost"] && l.groups[1].title == "Unknown date" && l.groups[1].records[0].saved_label == ""
+    assert library_view(records, Filter { dates: .Month, ..everything() }, Set.new<str>(), NOW, 0).shown == 1
+}
+
+test "search finds every word, wherever it is" {
+    let trip = saved_from(test_plan("Été", "Road trip"), "a", "/music/x.mp3", NOW)
+    let records: Vec<Saved> = [trip, saved("b", "Other", HOUR)]
+    let rows: [(str, u32); 9] = [("", 2), ("  ", 2), ("été", 1), ("ROAD ana", 1), ("road other", 0), ("youtu.be", 2), ("/music/other", 1), ("ana  other", 1), ("%", 0)]
+    for r in rows {
+        let l = library_view(records, Filter { query: r.0.clone(), ..everything() }, Set.new<str>(), NOW, 0)
+        assert l.shown == r.1 && l.total == 2 && l.filter.query == r.0
+    }
+}
+
+test "platforms, modes and playlists sort the library" {
+    let clip = saved("a", "Clip", 0)
+    clip.platform = .TikTok
+    clip.mode = .Video
+    let records: Vec<Saved> = [clip, saved_from(test_plan("One", "Road trip"), "b", "/1.mp3", NOW - 1), saved("c", "Two", 2)]
+    let none = Set.new<str>()
+    assert titles(library_view(records, Filter { platform: .Some(.TikTok), ..everything() }, none, NOW, 0)) == ["Clip"]
+    assert titles(library_view(records, Filter { mode: .Some(.Audio), ..everything() }, none, NOW, 0)) == ["One", "Two"]
+    let by_list = library_view(records, Filter { grouping: .Playlist, ..everything() }, none, NOW, 0)
+    assert (by_list.groups.map { g => g.title.clone() }) == ["Individual saves", "Road trip"] && by_list.groups[0].records.len() == 2
+    let by_site = library_view(records, Filter { grouping: .Platform, ..everything() }, none, NOW, 0)
+    assert (by_site.groups.map { g => g.title.clone() }) == ["TikTok", "YouTube"]
+    assert by_site.platforms == [Choice { value: "youTube", label: "YouTube", detail: "2 items" }, Choice { value: "tikTok", label: "TikTok", detail: "1 item" }]
+}
+
+test "a row says what the file is and whether it is still there" {
+    let gone = Set.new<str>()
+    gone.insert("/music/Song.mp3")
+    let plain = saved("a", "Song", 0)
+    plain.url = .None
+    plain.quality = .None
+    let l = library_view([plain, saved_from(test_plan("One", "Road trip"), "b", "/1.mp3", NOW - 1)], everything(), gone, NOW, 0)
+    let r = l.groups[0].records[0].clone()
+    assert r.missing && !r.has_source && r.format_label == "MP3" && r.duration == "1:01" && r.playlist_label == ""
+    assert !l.groups[0].records[1].missing && l.groups[0].records[1].has_source && l.groups[0].records[1].format_label == "MP3 · Best" && l.groups[0].records[1].playlist_label == "Road trip · 3 of 12"
+}
+
+test "a filter hides or shows, and groups lose nothing" (seed: u64, mut t: std.Tape) {
+    let names: [str; 3] = ["Song", "Clip", "Été"]
+    let queries: [str; 3] = ["", "song", "é"]
+    let records: Vec<Saved> = []
+    for i in 0..t.pick(12) {
+        let r = saved("r$i", names[t.pick(3)], t.int_span(-HOUR * 48, HOUR * 1000))
+        r.platform = [Platform.YouTube, Platform.TikTok][t.pick(2)]
+        records.push(r)
+    }
+    let filter = Filter {
+        query: queries[t.pick(3)].clone(),
+        platform: if t.bool() { .Some(.TikTok) } else { .None },
+        mode: .None,
+        dates: [DateRange.All, DateRange.Today, DateRange.Week, DateRange.Month][t.pick(4)],
+        grouping: [Grouping.None, Grouping.Date, Grouping.Platform, Grouping.Playlist][t.pick(4)],
+    }
+    let l = library_view(records, filter, Set.new<str>(), NOW, t.int_span(-840, 840).to_i32())
+    let ids = Set.new<str>()
+    for g in l.groups {
+        assert !g.records.is_empty()
+        for r in g.records { ids.insert(r.id.clone()) }
+    }
+    assert ids.len() == l.shown.to_u64() && l.total.to_u64() == records.len() && l.shown <= l.total
+}

@@ -1,0 +1,206 @@
+namespace unmuze_core
+
+/// How long a read waits before it looks at the stop flag again.
+const LOOK_NS: u64 = 50_000_000
+
+/// A program that has ended may leave a child of its own holding the pipe. After this many looks
+/// its output counts as complete.
+const LINGER_LOOKS: u64 = 10
+
+/// The last part of what a program said on stderr. Its reason for failing is at the end.
+const STDERR_KEEP: u64 = 65_536
+
+/// A longer line is not a message for us.
+const LINE_LIMIT: u64 = 65_536
+
+@derive(Copy, Eq, Show)
+pub enum RunEnd {
+    Done { ok: bool }
+    Stopped
+    TimedOut
+    TooLarge
+    NotStarted
+}
+
+pub struct Ran {
+    pub end: RunEnd
+    pub out: std.bytes.Bytes
+    pub err: str
+}
+
+/// One bit for each running job. Only the state loop writes it, so a plain store is enough there.
+pub struct Stops {
+    bits: std.sync.Atomic<u64>
+}
+
+pub fn Stops.new() -> Stops {
+    Stops { bits: std.sync.Atomic.new(0u64) }
+}
+
+pub fn Stops.is_set(s: Stops, slot: u64) -> bool {
+    (s.bits.load(.Acquire) >> slot) & 1 == 1
+}
+
+pub fn Stops.set(s: Stops, slot: u64) {
+    let bit: u64 = 1
+    let _ = s.bits.fetch_or(bit << slot, .AcqRel)
+}
+
+pub fn Stops.clear(s: Stops, slot: u64) {
+    let bit: u64 = 1
+    let _ = s.bits.fetch_and(~(bit << slot), .AcqRel)
+}
+
+pub fn Stops.set_all(s: Stops) {
+    s.bits.store(std.u64.MAX, .Release)
+}
+
+/// Splits a program's output into lines. `\r` ends a line too: progress bars use it.
+pub struct Lines {
+    held: std.bytes.Bytes
+    /// The rest of a line that was too long is thrown away.
+    skipping: bool
+}
+
+pub fn Lines.new() -> Lines {
+    Lines { held: std.bytes.Bytes.new(), skipping: false }
+}
+
+pub fn Lines.feed(mut l: Lines, chunk: [u8], limit: u64, on_line: str -> () from { on_line }) {
+    let start: u64 = 0
+    for i in 0..chunk.len() {
+        if chunk[i] != '\n' && chunk[i] != '\r' { continue }
+        l.hold(chunk[start..i], limit)
+        if l.skipping {
+            l.skipping = false
+        } else if l.held.len() > 0 {
+            on_line(std.text.from_utf8_lossy(l.held.view_of()))
+        }
+        l.held.clear()
+        start = i + 1
+    }
+    l.hold(chunk[start..chunk.len()], limit)
+}
+
+pub fn Lines.finish(mut l: Lines, on_line: str -> () from { on_line }) {
+    if !l.skipping && l.held.len() > 0 { on_line(std.text.from_utf8_lossy(l.held.view_of())) }
+    l.held.clear()
+    l.skipping = false
+}
+
+fn Lines.hold(mut l: Lines, part: [u8], limit: u64) {
+    if l.skipping { return }
+    if l.held.len() + part.len() > limit {
+        l.held.clear()
+        l.skipping = true
+        return
+    }
+    l.held.push_bytes(part)
+}
+
+/// Keeps the last `keep` bytes of `b`, and lets it grow to twice that before it moves any.
+fn keep_tail(mut b: std.bytes.Bytes, keep: u64) {
+    if b.len() <= keep * 2 { return }
+    let tail = std.bytes.Bytes.with_capacity(keep * 2)
+    tail.push_bytes(b.view_of()[b.len() - keep..b.len()])
+    b = move tail
+}
+
+fn command_of(program: str, args: Vec<str>, cwd: str) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, cwd)
+    cmd
+}
+
+/// Runs a program and hands every piece of its output to `on_out`, which answers whether to go on.
+/// The program and all it starts are one group: they are gone when this returns, whatever happened.
+pub fn run_program(
+    program: str,
+    args: Vec<str>,
+    cwd: str,
+    limit_ns: u64,
+    stops: Stops,
+    slot: u64,
+    on_out: [u8] -> bool from { on_out },
+) -> Ran needs { std.sys.Process, std.sys.Clock } {
+    let said = std.bytes.Bytes.new()
+    let opts = std.sys.SpawnOptions { stdin: .Null, ..std.sys.SpawnOptions.piped() }
+    let started = try std.sys.spawn_io(command_of(program, args, cwd), opts)
+    let .Ok(child) = move started else {
+        return Ran { end: .NotStarted, out: move said, err: "" }
+    }
+    let deadline = std.sys.Clock.now().saturating_add(limit_ns)
+    let end = follow(mut child, deadline, stops, slot, mut said, on_out)
+    child.abort()
+    let err = std.text.from_utf8_lossy(said.view_of())
+    Ran { end, out: std.bytes.Bytes.new(), err }
+}
+
+fn follow(
+    mut child: std.sys.IoChild,
+    deadline: u64,
+    stops: Stops,
+    slot: u64,
+    mut said: std.bytes.Bytes,
+    on_out: [u8] -> bool from { on_out },
+) -> RunEnd needs { std.sys.Clock } {
+    let buf = std.bytes.Bytes.new()
+    let out_open = true
+    let err_open = true
+    let looks: u64 = 0
+    let exit: Option<std.sys.Exit> = .None
+    loop {
+        if stops.is_set(slot) { return .Stopped }
+        if std.sys.Clock.now() >= deadline { return .TimedOut }
+        if !out_open && !err_open {
+            let over = child.wait_within(LOOK_NS) catch { std.sys.IoError { .. } => return .Done { ok: false } }
+            if over is .Some(code) { return .Done { ok: code == std.sys.Exit.Code(0) } }
+            continue
+        }
+        let quiet = true
+        if out_open {
+            buf.clear()
+            match try child.read_stdout_within(mut buf, LOOK_NS) {
+                .Ok(n) => {
+                    if n == 0 { out_open = false } else {
+                        quiet = false
+                        if !on_out(buf.view_of()) { return .TooLarge }
+                    }
+                }
+                .Err(e) => if e.kind != std.sys.IoKind.TimedOut { out_open = false }
+            }
+        }
+        if err_open {
+            let wait: u64 = if out_open { 0 } else { LOOK_NS }
+            match try child.read_stderr_within(mut said, wait) {
+                .Ok(n) => if n == 0 { err_open = false } else { quiet = false }
+                .Err(e) => if e.kind != std.sys.IoKind.TimedOut { err_open = false }
+            }
+            keep_tail(mut said, STDERR_KEEP)
+        }
+        if !quiet { continue }
+        if exit is .None { exit = child.try_wait() catch { std.sys.IoError { .. } => .None } }
+        if exit is .Some(code) {
+            looks += 1
+            if looks >= LINGER_LOOKS { return .Done { ok: code == std.sys.Exit.Code(0) } }
+        }
+    }
+}
+
+/// Runs a program and keeps what it wrote, up to `max_out` bytes.
+pub fn capture_program(
+    program: str,
+    args: Vec<str>,
+    limit_ns: u64,
+    max_out: u64,
+    stops: Stops,
+    slot: u64,
+) -> Ran needs { std.sys.Process, std.sys.Clock } {
+    let out = std.bytes.Bytes.new()
+    let ran = run_program(program, args, "", limit_ns, stops, slot) { piece =>
+        out.push_bytes(piece)
+        out.len() <= max_out
+    }
+    Ran { out: move out, ..ran }
+}

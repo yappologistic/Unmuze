@@ -1,0 +1,123 @@
+namespace unmuze_core
+
+/// Runs the stand-in, which `cargo xtask test` builds first. It is there on every system, and a
+/// shell is not.
+fn play(part: str, limit_ns: u64, max_out: u64, stops: Stops) -> Ran needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let program = std.sys.Fs.resolve("build/${program_file("fake-tool")}") ?? ""
+    capture_program(program, ["--play", part.clone()], limit_ns, max_out, stops, 3)
+}
+
+fn program_file(name: str) -> str {
+    if std.os.target() is .Windows { "$name.exe" } else { name.clone() }
+}
+
+const FIVE_SECONDS: u64 = 5_000_000_000
+
+fn lines_of(out: std.bytes.Bytes) -> Vec<str> {
+    std.text.from_utf8_lossy(out.view_of()).lines()
+}
+
+test "a program's output and its end are kept" {
+    provide { std.sys.Host } {
+        let stops = Stops.new()
+        let good = play("talk", FIVE_SECONDS, 100, stops)
+        assert good.end == .Done { ok: true }
+        assert lines_of(good.out) == ["a", "b"]
+        assert good.err.trim() == "why"
+        let bad = play("bad", FIVE_SECONDS, 100, stops)
+        assert bad.end == .Done { ok: false }
+        assert capture_program("build/no-such-program", [], FIVE_SECONDS, 100, stops, 3).end == .NotStarted
+    }
+}
+
+test "output has a limit and stderr keeps its end" {
+    provide { std.sys.Host } {
+        let stops = Stops.new()
+        assert play("endless", FIVE_SECONDS, 10_000, stops).end == .TooLarge
+        let loud = play("loud", FIVE_SECONDS * 4, 100, stops)
+        assert loud.end == .Done { ok: true }
+        assert loud.err.trim().ends_with("last")
+        assert loud.err.len() <= STDERR_KEEP * 2
+    }
+}
+
+fn alive(pid: u64) -> bool needs { std.sys.Process } {
+    try {
+        std.sys.Process.kill(pid, 0)?
+        true
+    } catch { std.os.Errno { .. } => false }
+}
+
+/// Children that were killed stay in the table for a moment, until init has read their end.
+fn check_gone(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
+    for _ in 0..100 {
+        if !alive(pid) { return true }
+        std.sys.Clock.sleep(std.time.Duration { ns: 20_000_000 })
+    }
+    false
+}
+
+test "a child of the child that ignores a polite stop is gone too" {
+    provide { std.sys.Host } {
+        let stops = Stops.new()
+        let ran = play("family", SECOND, 1000, stops)
+        assert ran.end == .TimedOut
+        let pids = lines_of(ran.out)
+        assert pids.len() == 2
+        for p in pids { assert check_gone(std.num.parse_u64(p)?) }
+    }
+}
+
+test "a child that outlives its parent does not keep the job open" {
+    provide { std.sys.Host } {
+        let stops = Stops.new()
+        let from = std.sys.Clock.now()
+        let ran = play("orphan", FIVE_SECONDS * 4, 1000, stops)
+        assert ran.end == .Done { ok: true }
+        assert std.sys.Clock.now() - from < FIVE_SECONDS
+        let pids = lines_of(ran.out)
+        assert pids.len() == 2
+        assert check_gone(std.num.parse_u64(pids[1])?)
+    }
+}
+
+test "a stop flag ends its own job only" {
+    provide { std.sys.Host } {
+        let stops = Stops.new()
+        stops.set(2)
+        assert play("nothing", FIVE_SECONDS, 10, stops).end == .Done { ok: true }
+        stops.set(3)
+        assert play("family", FIVE_SECONDS, 1000, stops).end == .Stopped
+        stops.clear(3)
+        assert play("nothing", FIVE_SECONDS, 10, stops).end == .Done { ok: true }
+        assert stops.is_set(2)
+    }
+}
+
+fn split_in(data: [u8], step: u64, limit: u64) -> Vec<str> {
+    let l = Lines.new()
+    let got: Vec<str> = []
+    let at: u64 = 0
+    while at < data.len() {
+        let end = std.num.min(at + step, data.len())
+        l.feed(data[at..end], limit) { s => got.push(s.clone()) }
+        at = end
+    }
+    l.finish() { s => got.push(s.clone()) }
+    got
+}
+
+test "lines do not depend on how the output was cut" (seed: u64, mut t: std.Tape) {
+    let data = std.bytes.Bytes.new()
+    let picks = b"ab\n\r\xff\xc3\xa9"
+    for _ in 0..t.pick(60) { data.push_byte(picks[t.pick(picks.len())]) }
+    let whole = split_in(data.view_of(), 1000, 5)
+    let step = 1 + t.pick(7)
+    assert split_in(data.view_of(), step, 5) == whole
+    for s in whole { assert !s.is_empty() && !s.contains("\n") && !s.contains("\r") }
+}
+
+test "a line over the limit is dropped and the next one is kept" {
+    assert split_in(std.bytes.of_str("one\ntoo long\ntwo\n"), 2, 4) == ["one", "two"]
+    assert split_in(std.bytes.of_str("too long"), 3, 4) == []
+}

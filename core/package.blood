@@ -1,0 +1,8 @@
+Package {
+    name: "unmuze_core"
+    version: "0.6.0"
+    toolchain: "0.0.22"
+    entry: "unmuze_core.main"
+    // The core has no network. The window fetches for it, and the compiler holds it to that.
+    caps: [.Fs, .Process, .Env, .Stdio, .Clock, .Random, .Scheduler]
+}

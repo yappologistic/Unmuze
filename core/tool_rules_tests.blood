@@ -1,0 +1,57 @@
+namespace unmuze_core
+
+test "every pinned file is exact and comes from its project" {
+    let seen: u64 = 0
+    for id in [ToolId.YtDlp, ToolId.Ffmpeg] {
+        for os in ["windows", "macos", "linux"] {
+            for arch in ["x86_64", "aarch64"] {
+                let .Some(a) = tool_asset(id, os, arch) else { continue }
+                seen += 1
+                assert a.sha256.len() == 64 && std.text.ascii_lower_str(a.sha256) == a.sha256 && a.max_bytes > 10_000_000
+                assert a.url.ends_with("/${a.version}/${a.file_name}") && a.url.starts_with("https://github.com/")
+                assert a.executable.ends_with(".exe") == (os == "windows") && a.executable.starts_with(tool_name(id))
+            }
+        }
+    }
+    assert tool_asset(.YtDlp, "linux", "x86_64") is .Some(a) && a.url == "https://github.com/yt-dlp/yt-dlp/releases/download/2026.06.09/yt-dlp_linux"
+    assert tool_asset(.Ffmpeg, "linux", "x86_64") is .Some(b) && b.url == "https://github.com/shaka-project/static-ffmpeg-binaries/releases/download/n8.0.1-1/ffmpeg-linux-x64"
+    // FFmpeg for Windows on ARM is not built.
+    assert seen == 11 && tool_asset(.Ffmpeg, "windows", "aarch64") is .None
+    assert tool_asset(.YtDlp, "freebsd", "x86_64") is .None && tool_asset(.YtDlp, "linux", "riscv64") is .None
+}
+
+test "a version is found in what a tool prints" {
+    let rows: [(str, str); 6] = [
+        ("2026.06.09\n", "2026.06.09"),
+        ("ffmpeg version n8.0.1 Copyright (c) 2000-2025 the FFmpeg developers\nbuilt with gcc", "n8.0.1"),
+        ("ffmpeg version 6.1.1-3ubuntu5 Copyright (c)", "6.1.1-3ubuntu5"),
+        ("\r\n2026.06.09\r\nmore", "2026.06.09"), ("", ""), ("  \n ", ""),
+    ]
+    for r in rows { assert read_version(r.0) == r.1 }
+    assert read_version("x".repeat(500)).len() == 40
+}
+
+test "our copy comes before the one of the system" {
+    let ours = tool_view(.YtDlp, "linux", "x86_64", "2026.06.09", "2025.01.01")
+    assert ours.source == "managed" && ours.version == "2026.06.09" && ours.ready && ours.message == "Using managed yt-dlp 2026.06.09."
+    assert ours.bytes == 39_875_976 && ours.fraction == 1.0
+    let system = tool_view(.Ffmpeg, "linux", "x86_64", "", "6.1")
+    assert system.source == "system" && system.version == "6.1" && system.ready && system.message == "Using FFmpeg from your system PATH."
+    let none = tool_view(.Ffmpeg, "linux", "x86_64", "", "")
+    assert none.source == "missing" && !none.ready && none.message == "Not found on this computer." && none.fraction == 0.0
+    let nowhere = tool_view(.Ffmpeg, "windows", "aarch64", "", "")
+    assert nowhere.message.contains("Install it manually") && nowhere.bytes == 0
+}
+
+test "one line sums the tools up" {
+    let ready = tool_view(.YtDlp, "linux", "x86_64", "1", "")
+    let missing = tool_view(.Ffmpeg, "linux", "x86_64", "", "")
+    let other = tool_view(.YtDlp, "linux", "x86_64", "", "")
+    assert tools_message([ready.clone(), ready.clone()]) == "Both tools are ready"
+    assert tools_message([ready, missing.clone()]) == "FFmpeg is missing" && tools_message([other, missing]) == "yt-dlp and FFmpeg are missing"
+}
+
+test "an installation counts in megabytes" {
+    assert install_message(.Ffmpeg, 35_700_000, 83_886_080) == "Getting FFmpeg, 34 of 80 MB"
+    assert install_message(.YtDlp, 1_048_576, 0) == "Getting yt-dlp, 1 MB" && install_message(.YtDlp, 0, 10) == "Getting yt-dlp, 0 of 1 MB"
+}

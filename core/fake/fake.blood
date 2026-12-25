@@ -1,0 +1,168 @@
+/// A stand-in for yt-dlp and FFmpeg in the tests of the whole program. The first four letters of
+/// the video's id say how it behaves. It is never part of a release.
+namespace unmuze_fake
+
+fn say(text: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out("$text\n")
+}
+
+fn wait_ms(ms: i64) needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.Duration { ns: ms * 1_000_000 })
+}
+
+/// Leaves a file named after this process, so a test can see later whether it is still there.
+fn sign_in() needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if std.sys.Env.var("UNMUZE_FAKE_PIDS") is .Some(dir) {
+        let _ = try std.sys.write_text(std.path.join(dir, "${std.sys.Process.pid()}"), "")
+    }
+}
+
+/// Starts a copy of this program that sits, in the same group and with the same output.
+fn start_sitter() -> Result<std.sys.IoChild, std.sys.IoError> needs { std.sys.Process } {
+    let child = std.sys.command(std.sys.Process.self_path() ?? "")
+    std.sys.arg(mut child, "--sit")
+    try std.sys.spawn_io(child, std.sys.SpawnOptions { own_group: false, stdout: .Inherit, stderr: .Inherit, ..std.sys.SpawnOptions.piped() })
+}
+
+/// Small tasks for the tests of the part that runs programs.
+fn play(part: str) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
+    match part {
+        "talk" => {
+            say("a\nb")
+            std.sys.Stdio.eprintln("why")
+        }
+        "endless" => { while (try std.sys.Stdio.write_out("xxxxxxxxxxxxxxxxxxxxxxxx\n")).is_ok() {} }
+        "loud" => {
+            for _ in 0..40_000u64 { std.sys.Stdio.eprintln("line") }
+            std.sys.Stdio.eprintln("last")
+        }
+        "family" | "orphan" => {
+            let started = start_sitter()
+            say("${std.sys.Process.pid()}")
+            if move started is .Ok(c) {
+                say("${c.pid()}")
+                if part == "family" { sit() }
+                // Lets go of the child without ending it.
+                std.sys.Process.exit(0)
+                c.abort()
+            }
+        }
+        "bad" => return 3
+        _ => {}
+    }
+    0
+}
+
+/// Sits for half a minute and does not listen to a polite stop.
+fn sit() needs { std.sys.Clock, std.sys.Signals } {
+    let deaf = try std.sys.Signals.open([.Int, .Term, .Hup])
+    wait_ms(30_000)
+    if move deaf is .Ok(w) { let _ = try std.sys.Signals.close(move w) }
+}
+
+/// The part of a link after `mark`.
+fn after(link: str, mark: str) -> str {
+    let at = link.find(mark) catch { NotFound => return "" }
+    link[at + mark.len()..].clone()
+}
+
+fn kind_of(id: str) -> str {
+    if id.len() < 4 { "" } else { id[0..4].clone() }
+}
+
+fn describe(link: str) needs { std.sys.Stdio, std.sys.Clock } {
+    let list = after(link, "list=PL")
+    if !list.is_empty() {
+        let entries: Vec<str> = []
+        for i in 1..=12u64 {
+            let id = "${kind_of(list)}_item${100 + i}"
+            entries.push("{\"_type\":\"url\",\"id\":\"$id\",\"url\":\"https://www.youtube.com/watch?v=$id\",\"title\":\"Song $i\",\"duration\":61}")
+        }
+        return say("{\"_type\":\"playlist\",\"id\":\"PL$list\",\"title\":\"A list\",\"uploader\":\"Somebody\",\"entries\":[${std.text.join(entries, ",")}]}")
+    }
+    let id = after(link, "v=")
+    if kind_of(id) == "lazy" { wait_ms(30_000) }
+    say("{\"_type\":\"video\",\"id\":\"$id\",\"title\":\"Title of $id\",\"uploader\":\"Somebody\",\"duration\":61,\"formats\":[{\"format_id\":\"18\",\"ext\":\"mp4\",\"vcodec\":\"avc1\",\"acodec\":\"mp4a\",\"height\":360}]}")
+}
+
+fn load(steps: u64, pause: i64) needs { std.sys.Stdio, std.sys.Clock } {
+    say("unmuze-plan [{\"format_id\":\"18\",\"filesize\":1000}]")
+    for i in 0..=steps {
+        let status = if i == steps { "finished" } else { "downloading" }
+        say("unmuze-load {\"id\":\"18\",\"at\":{\"status\":\"$status\",\"downloaded_bytes\":${1000 * i / steps},\"total_bytes\":1000,\"speed\":500.0,\"eta\":1}}")
+        wait_ms(pause)
+    }
+}
+
+fn finish(ending: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let _ = try std.sys.write_text("media.$ending", "media")
+    say("unmuze-work {\"status\":\"started\",\"postprocessor\":\"ExtractAudio\"}")
+    say("unmuze-file \"media.$ending\"")
+}
+
+fn fetch(link: str, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
+    match kind_of(after(link, "v=")) {
+        "slow" => {
+            let _ = try std.sys.write_text("media.$ending.part", "half")
+            load(300, 100)
+        }
+        "fail" => {
+            let _ = try std.sys.write_text("media.$ending.part", "half")
+            std.sys.Stdio.eprintln("ERROR: [youtube] unable to download video data: HTTP Error 403: Forbidden")
+            return 1
+        }
+        "huge" => {
+            for i in 0..100_000u64 {
+                say("noise $i")
+                std.sys.Stdio.eprintln("WARNING: noise $i")
+            }
+            load(5, 1)
+        }
+        "utf8" => {
+            let _ = try std.sys.Stdio.write_out(b"unmuze-load \xff\xfe {\n\xc3\n\x00\n")
+            load(5, 1)
+        }
+        "void" => {
+            load(5, 1)
+            return 0
+        }
+        "subs" => {
+            load(5, 1)
+            let _ = try std.sys.write_text("media.en.srt", "words")
+            let _ = try std.sys.write_text("part 001 Intro.$ending", "one")
+        }
+        "deaf" => {
+            let _ = try std.sys.write_text("media.$ending.part", "half")
+            let started = start_sitter()
+            sit()
+            if move started is .Ok(c) { c.abort() }
+        }
+        _ => load(20, 20)
+    }
+    finish(ending)
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.contains("--version") || args.contains("-version") {
+            say("2026.06.09")
+            return 0
+        }
+        sign_in()
+        if args.contains("--sit") {
+            sit()
+            return 0
+        }
+        if args.len() == 2 && args[0] == "--play" { return play(args[1]) }
+        let link = args.get_view(args.len().saturating_sub(1)) ?? ""
+        if args.contains("--dump-single-json") {
+            describe(link)
+            return 0
+        }
+        let ending = "mp4"
+        for i in 1..args.len() { if args[i - 1] == "--audio-format" { ending = args[i].clone() } }
+        fetch(link, ending)
+    }
+}

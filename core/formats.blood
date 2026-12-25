@@ -1,0 +1,163 @@
+/// What a download can be saved as: the presets, and the exact formats a source offers.
+namespace unmuze_core
+
+/// A source can list hundreds of formats. The best ones stay.
+priv const MAX_FORMATS: u64 = 120
+
+priv const AUDIO_PRESETS: [(str, str, str); 6] = [
+    ("best", "Best", "Highest-quality MP3 for broad compatibility"),
+    ("balanced", "Balanced", "Smaller M4A for everyday listening"),
+    ("audio-mp3", "MP3", "Compatible audio file"),
+    ("audio-m4a", "M4A", "Efficient AAC audio file"),
+    ("audio-opus", "Opus", "Efficient modern audio file"),
+    ("audio-wav", "WAV", "Uncompressed audio file"),
+]
+
+priv const VIDEO_PRESETS: [(str, str, str); 5] = [
+    ("best", "Best", "Best available MP4 video"),
+    ("balanced", "Balanced", "MP4 up to 720p"),
+    ("video-mp4-best", "MP4 best", "Best available MP4 video"),
+    ("video-mp4-1080", "MP4 1080p", "MP4 up to 1080p"),
+    ("video-mp4-720", "MP4 720p", "MP4 up to 720p"),
+]
+
+/// The formats of one source, best first.
+@derive(std.Eq, std.Show)
+pub struct Formats {
+    pub audio: Vec<Choice>
+    pub video: Vec<Choice>
+}
+
+pub fn presets(mode: Mode) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    let rows: [(str, str, str)] = if mode == .Audio { AUDIO_PRESETS } else { VIDEO_PRESETS }
+    for r in rows { out.push(Choice { value: r.0.clone(), label: r.1.clone(), detail: r.2.clone() }) }
+    out
+}
+
+/// `preset` if this mode has it, otherwise "best".
+pub fn normal_preset(preset: str, mode: Mode) -> str {
+    if (presets(mode).any { c => c.value == preset }) { preset.clone() } else { "best" }
+}
+
+/// The ending of the finished file, without its dot.
+pub fn preset_extension(preset: str, mode: Mode) -> str {
+    if mode == .Video { return "mp4" }
+    match preset {
+        "balanced" | "audio-m4a" => "m4a"
+        "audio-opus" => "opus"
+        "audio-wav" => "wav"
+        _ => "mp3"
+    }
+}
+
+/// "MP3 · Best", "MP4 1080p", "MP4 · Format 137".
+pub fn format_label(mode: Mode, preset: str, format: Option<str>) -> str {
+    let kind = std.text.ascii_upper_str(preset_extension(preset, mode))
+    if format is .Some(id) { return "$kind · Format $id" }
+    let .Some(choice) = presets(mode).find { c => c.value == preset } else { return kind }
+    if std.text.ascii_upper_str(choice.label).starts_with(kind) { return choice.label.clone() }
+    "$kind · ${choice.label}"
+}
+
+priv fn joined(parts: [str], between: str) -> str {
+    let out = ""
+    for p in parts {
+        if p.trim().is_empty() { continue }
+        if !out.is_empty() { out.push(between) }
+        out.push(p.trim())
+    }
+    out
+}
+
+/// A text that says something: yt-dlp writes "none" and "unknown" for what is not there.
+priv fn known_text(f: std.json.DocNode, key: str) -> str {
+    let text = clip(text_of(f, key).trim(), 80, 200)
+    if text == "none" || text == "unknown" || text == "audio only" { "" } else { text.clone() }
+}
+
+/// Nothing in a format is less than 0 or more than a petabyte.
+priv fn positive(f: std.json.DocNode, key: str) -> f64 {
+    let x = number_of(f, key) ?? 0.0
+    if x > 0.0 && x < 1e15 { x } else { 0.0 }
+}
+
+priv fn rounded(x: f64) -> u64 {
+    (x + 0.5).to_u64()
+}
+
+priv fn rate_label(rate: f64, what: str) -> str {
+    if rounded(rate) == 0 { "" } else { "${rounded(rate)} kbps$what" }
+}
+
+priv fn codec_label(codec: str, what: str) -> str {
+    if codec.is_empty() { "" } else { "$what $codec" }
+}
+
+/// A missing codec is one yt-dlp could not find out, which is not the same as "none".
+priv fn format_kind(f: std.json.DocNode) -> Option<Mode> {
+    let video = text_of(f, "vcodec")
+    let audio = text_of(f, "acodec")
+    let sized = positive(f, "height") > 0.0 || positive(f, "width") > 0.0
+    if video != "none" && (!video.is_empty() || sized) { return .Some(.Video) }
+    if !audio.is_empty() && audio != "none" { return .Some(.Audio) }
+    .None
+}
+
+priv fn format_choice(f: std.json.DocNode, id: str, kind: Mode) -> Choice {
+    let note = known_text(f, "format_note")
+    let resolution = known_text(f, "resolution")
+    let ext = std.text.ascii_upper_str(known_text(f, "ext"))
+    let video = known_text(f, "vcodec")
+    let audio = known_text(f, "acodec")
+    let height = rounded(positive(f, "height"))
+    let rate = positive(f, "tbr")
+    let fps = ""
+    if positive(f, "fps") > 0.0 {
+        std.text.push_f64_trimmed(mut fps, positive(f, "fps"), 2)
+        fps.push(" fps")
+    }
+    let bytes = if positive(f, "filesize") > 0.0 { positive(f, "filesize") } else { positive(f, "filesize_approx") }
+    let label = if kind == .Audio {
+        let name = if !note.is_empty() { note.clone() } else if !audio.is_empty() { audio.clone() } else { "Audio" }
+        let codec = if audio == name { "" } else { audio.clone() }
+        joined([name, codec, ext, rate_label(rate, "")], " · ")
+    } else {
+        let name = if !note.is_empty() {
+            note.clone()
+        } else if !resolution.is_empty() {
+            resolution.clone()
+        } else if height > 0 {
+            "${height}p"
+        } else {
+            id.clone()
+        }
+        let size = if resolution == name { "" } else { resolution.clone() }
+        joined([name, size, ext, fps.clone(), rate_label(rate, "")], " · ")
+    }
+    let metrics = joined([
+        resolution, fps, rate_label(positive(f, "abr"), " audio"), rate_label(positive(f, "vbr"), " video"),
+        rate_label(rate, " total"), bytes_label(bytes),
+    ], " · ")
+    let codecs = joined([codec_label(video, "video"), codec_label(audio, "audio")], " · ")
+    Choice { value: id.clone(), label, detail: joined([metrics, codecs], ". ") }
+}
+
+/// The exact formats of an item, best first. yt-dlp lists the best one last.
+pub fn read_formats(item: std.json.DocNode) -> Formats {
+    let out = Formats { audio: [], video: [] }
+    let .Some(list) = item.get("formats") else { return out }
+    if !list.is_array() { return out }
+    let left = list.len()
+    while left > 0 && out.audio.len() + out.video.len() < MAX_FORMATS {
+        left -= 1
+        let .Some(f) = list.at(left) else { break }
+        let .Some(id) = clean_format_id(text_of(f, "format_id")) else { continue }
+        match format_kind(f) {
+            .Some(.Audio) => out.audio.push(format_choice(f, id, .Audio))
+            .Some(.Video) => out.video.push(format_choice(f, id, .Video))
+            .None => {}
+        }
+    }
+    out
+}
