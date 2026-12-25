@@ -14,7 +14,7 @@ use crate::theme;
 type Scene = (&'static str, fn(&mut State));
 
 /// The scenes of the window itself, and of Settings and Help.
-const OWN: [Scene; 22] = [
+const OWN: [Scene; 25] = [
     ("accent", |state| {
         look(state, |look| "accent".clone_into(&mut look.backdrop));
     }),
@@ -67,6 +67,19 @@ const OWN: [Scene; 22] = [
     ("settings-tools-missing", |state| {
         page(state, Page::Settings);
         put(state, Event::Tools(tools_missing()));
+    }),
+    ("tools-old", |state| {
+        page(state, Page::Download);
+        put(state, Event::Draft(fixtures::draft_empty()));
+        put(state, Event::Tools(tools_old()));
+    }),
+    ("settings-tools-old", |state| {
+        page(state, Page::Settings);
+        put(state, Event::Tools(tools_old()));
+    }),
+    ("settings-in-use", |state| {
+        page(state, Page::Settings);
+        put(state, Event::Queue(running(1)));
     }),
     ("settings-installing", |state| {
         page(state, Page::Settings);
@@ -255,6 +268,7 @@ fn tool(name: &str, purpose: &str, version: &str) -> Tool {
             47_907_608
         },
         fraction: if ready { 1.0 } else { 0.0 },
+        update: String::new(),
     }
 }
 
@@ -269,6 +283,19 @@ pub(crate) fn tools_ready() -> Tools {
         ],
         ..Tools::default()
     }
+}
+
+/// Tools of an earlier Unmuze, one of which has a newer version.
+pub(crate) fn tools_old() -> Tools {
+    let mut tools = tools_ready();
+    "yt-dlp 2026.12.12 can be installed".clone_into(&mut tools.message);
+    if let Some(tool) = tools.items.first_mut() {
+        "2026.06.09".clone_into(&mut tool.version);
+        "2026.12.12".clone_into(&mut tool.update);
+        "Using managed yt-dlp 2026.06.09. Version 2026.12.12 can take its place."
+            .clone_into(&mut tool.message);
+    }
+    tools
 }
 
 pub(crate) fn tools_missing() -> Tools {

@@ -181,6 +181,31 @@ mod keeping {
         assert_eq!(pages.sent, None);
     }
 
+    #[test]
+    fn the_newest_files_are_not_taken_from_a_part_of_the_library() {
+        let mut pages = Pages::default();
+        let newest = |pages: &Pages| pages.recent.first().map(|record| record.id.clone());
+        let all = fixtures::library(12, Grouping::None);
+        pages.on_event(&Event::Library(all.clone()));
+        let first = newest(&pages);
+        assert!(first.is_some());
+
+        let mut part = all.clone();
+        part.groups[0].records.drain(..6);
+        part.shown = 6;
+        pages.on_event(&Event::Library(part));
+        assert_eq!(newest(&pages), first, "filtered");
+
+        let mut turned = all;
+        turned.filter.grouping = Grouping::Platform;
+        turned.groups[0].records.reverse();
+        pages.on_event(&Event::Library(turned));
+        assert_eq!(newest(&pages), first, "in groups of another kind");
+
+        pages.on_event(&Event::Library(Library::default()));
+        assert_eq!(newest(&pages), None, "all is gone");
+    }
+
     /// Start was pressed on one thing with this title, and `next` was heard.
     fn after_start(next: &[Event]) -> Option<String> {
         let mut pages = Pages::default();

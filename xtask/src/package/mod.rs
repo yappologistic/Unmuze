@@ -34,8 +34,9 @@ fn build(root: &Path) -> Result<Programs> {
     cargo
         .args(["build", "--release", "--locked", "--package", "unmuze"])
         .env("MACOSX_DEPLOYMENT_TARGET", MACOS_FLOOR);
-    if let Some(flags) = smaller() {
-        cargo.env("RUSTFLAGS", flags);
+    if cfg!(target_os = "linux") {
+        // One copy of functions that came out the same. The other two linkers do it unasked.
+        cargo.env("RUSTFLAGS", "-Clink-arg=-Wl,--icf=all");
     }
     run(&mut cargo)?;
     let release = core::target(root).join("release");
@@ -47,17 +48,6 @@ fn build(root: &Path) -> Result<Programs> {
         }),
         core: release.join(core::PROGRAM),
     })
-}
-
-/// What Cargo.toml cannot say. A panic ends the program at once, so nothing ever reads the unwind
-/// tables, and they are 2 MB. Windows does not start a program without them. The linker of Linux
-/// also keeps one copy of functions that came out the same, as the others do by themselves.
-fn smaller() -> Option<&'static str> {
-    match std::env::consts::OS {
-        "linux" => Some("-Cforce-unwind-tables=no -Clink-arg=-Wl,--icf=all"),
-        "macos" => Some("-Cforce-unwind-tables=no"),
-        _ => None,
-    }
 }
 
 struct Programs {

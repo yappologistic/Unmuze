@@ -336,6 +336,13 @@ mod tests {
     }
 
     #[test]
+    fn a_section_of_a_long_playlist_fits() {
+        let long = "x".repeat(4_000_000);
+        let input = format!("{{\"ready\":{{\"version\":\"{long}\"}}}}\n");
+        assert_eq!(events(input.as_bytes()), [ready(&long)]);
+    }
+
+    #[test]
     fn a_long_line_is_dropped_whole() {
         let mut line = Vec::new();
         let mut input = BufReader::with_capacity(3, Cursor::new(b"123456789\nabcd\nab\n"));

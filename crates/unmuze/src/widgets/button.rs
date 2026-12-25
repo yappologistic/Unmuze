@@ -32,7 +32,7 @@ impl Kind {
         };
         match self {
             Self::Filled => of(look.main),
-            Self::Tonal => of(Role::SecondaryContainer),
+            Self::Tonal => (look.selected().0, scheme.primary, None),
             Self::Outlined => (ground, scheme.primary, Some(scheme.outline_variant)),
             Self::Text => (ground, scheme.primary, None),
             Self::Danger => of(Role::Error),
@@ -234,11 +234,10 @@ impl<'a> IconButton<'a> {
         let scheme = &look.scheme;
         let on = self.checked == Some(true) || self.expanded == Some(true);
         let (fill, ink, outline) = match self.kind {
-            _ if on => (
-                scheme.secondary_container,
-                scheme.on_secondary_container,
-                None,
-            ),
+            _ if on => {
+                let (fill, ink) = look.marked();
+                (fill, ink, None)
+            }
             Kind::Text => (self.ground, scheme.on_surface_variant, None),
             kind => kind.paint(look, self.ground),
         };

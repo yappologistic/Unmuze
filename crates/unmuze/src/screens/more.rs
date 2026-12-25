@@ -9,7 +9,7 @@ use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{IconButton, RING, line};
+use crate::widgets::{IconButton, RING, layer, line};
 
 /// Points between the edge of the menu and its lines.
 const AROUND: f32 = 4.0;
@@ -44,6 +44,12 @@ impl Action {
     }
 }
 
+/// The ground of a button with this ink that shows what it lies on, for a row that changes its
+/// colour under the pointer.
+pub(super) fn see_through(ink: Color) -> Color {
+    ink.alpha(0.0)
+}
+
 /// A button that is seen while the pointer or the keyboard is on its row. What it does stands in
 /// the row's menu too, which is always there.
 pub(super) fn on_hover(button: El) -> El {
@@ -64,7 +70,7 @@ pub(super) fn opens(
     row.key(key)
         .hover_group()
         .fill(fill)
-        .hover_fill(state::layer(fill, scheme.on_surface, state::HOVER))
+        .hover_fill(layer(fill, scheme.on_surface, state::HOVER))
         .focus_ring(RING[0], -RING[0], scheme.primary)
         .focusable(true)
         .description(says)
@@ -86,14 +92,13 @@ pub(super) fn more(
     look: &Look,
     key: &str,
     name: &str,
-    ground: Color,
     tab: i32,
     actions: Vec<Action>,
 ) -> El {
     let open = state.menu.as_deref() == Some(key);
     let toggled = key.to_owned();
     let button = IconButton::new(look, key, &icons::MORE_VERT, format!("More for {name}"))
-        .ground(ground)
+        .ground(see_through(look.scheme.on_surface_variant))
         .expanded(open)
         .on_press(move |state: &mut State| state.toggle_menu(&toggled))
         .el()

@@ -4,7 +4,7 @@ use rune::{Align, El, GridTrack, GrowthSpec, KeyEvent, Tx};
 use rusty_glass::material3::{shape, state};
 use unmuze_link::protocol::{Draft, Entry, Msg, Options, Playlist};
 
-use super::download::{SIDE, WIDEST, is_wide, link};
+use super::download::{NARROW, SIDE, WIDEST, is_wide, link};
 use super::names::{name, title};
 use super::options::{self, FOOT, folder, further, labelled, toggle};
 use super::pick::Share;
@@ -32,7 +32,7 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
             .gap(between)
             .child(head)
             .child(format(state, look, &draft.options))
-            .child(place(state, look, &draft.options))
+            .child(place(state, look, playlist, &draft.options))
             .child(further(state, look, &draft.options));
         // They stay in sight beside a long list, if all of them fit into the window.
         let stays = !state.pages.further && look.height >= TALL;
@@ -53,7 +53,7 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
             .gap(between)
             .child(head)
             .child(format(state, look, &draft.options))
-            .child(place(state, look, &draft.options))
+            .child(place(state, look, playlist, &draft.options))
             .child(further(state, look, &draft.options))
             .child(list)
     };
@@ -82,11 +82,15 @@ fn head(look: &Look, draft: &Draft, playlist: &Playlist) -> El {
         .items_center()
         .child(badge(
             &*draft.platform_label,
-            scheme.secondary_container,
-            scheme.on_secondary_container,
+            scheme.surface_container_highest,
+            scheme.on_surface_variant,
         ))
         .child(line(
-            count(playlist.entries.len()),
+            if playlist.duration.is_empty() {
+                count(playlist.entries.len())
+            } else {
+                format!("{} · {}", count(playlist.entries.len()), playlist.duration)
+            },
             type_scale::BODY_MEDIUM,
             quiet,
         ));
@@ -104,8 +108,8 @@ fn head(look: &Look, draft: &Draft, playlist: &Playlist) -> El {
         .size(56.0, 56.0)
         .center()
         .radius(shape::LARGE)
-        .fill(scheme.primary_container)
-        .child(rune::icon(&icons::PLAYLIST_PLAY, 28.0).color(scheme.on_primary_container));
+        .fill(look.selected().0)
+        .child(rune::icon(&icons::PLAYLIST_PLAY, 28.0).color(scheme.primary));
     card(look).child(
         rune::row()
             .w_full()
@@ -127,7 +131,7 @@ fn format(state: &State, look: &Look, options: &Options) -> El {
     );
     let modes = options::modes(look, options);
     let card = card(look);
-    if is_wide(look) {
+    if is_wide(look) || look.room(WIDEST) < NARROW {
         return card
             .children(modes)
             .child(labelled(look, "Quality", presets));
@@ -144,16 +148,22 @@ fn format(state: &State, look: &Look, options: &Options) -> El {
     )
 }
 
-fn place(state: &State, look: &Look, options: &Options) -> El {
+fn place(state: &State, look: &Look, playlist: &Playlist, options: &Options) -> El {
+    let where_to = if !options.playlist_folder {
+        "The items go straight into the folder above.".to_owned()
+    } else if playlist.folder.is_empty() {
+        "The items go into a folder named after the playlist.".to_owned()
+    } else {
+        format!(
+            "The items go into \u{201c}\u{2068}{}\u{2069}\u{201d}.",
+            playlist.folder
+        )
+    };
     card(look).child(folder(look, options)).child(toggle(
         state,
         look,
         "own-folder",
-        (
-            &icons::PLAYLIST_PLAY,
-            "A folder of its own",
-            "All items go into a folder with the playlist's name.",
-        ),
+        (&icons::PLAYLIST_PLAY, "A folder of its own", &where_to),
         options.playlist_folder,
         |on| Msg::SetPlaylistFolder { on },
     ))
@@ -256,7 +266,8 @@ fn all(look: &Look, playlist: &Playlist, share: Share) -> El {
         .press_on_return()
         .on_press(move |state: &mut State| state.send(share.press()))
         .child(check(look, on))
-        .child(line(&*count, type_scale::TITLE_SMALL, scheme.on_surface).grow(1.0))
+        .child(line(&*count, type_scale::TITLE_SMALL, scheme.on_surface))
+        // Not at the end: what says how far the downloads are floats there.
         .child(line(press, type_scale::LABEL_LARGE, scheme.primary));
     let bar = match on {
         Some(on) => bar.checked(on),

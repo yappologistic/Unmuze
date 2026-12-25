@@ -14,7 +14,7 @@ use crate::widgets::{Button, Kind, Row, badge, group, line, progress, words};
 pub(super) fn view(state: &State, look: &Look) -> El {
     let now = &*state.core.tools;
     let mut rows: Vec<El> = now.items.iter().map(|tool| tool_row(look, tool)).collect();
-    rows.push(tools_foot(look, now));
+    rows.push(tools_foot(look, now, state.core.queue.active > 0));
     part(look, 2, None, [group(rows)])
 }
 
@@ -32,7 +32,8 @@ fn tool_row(look: &Look, tool: &Tool) -> El {
     } else {
         format!("{} {}", tool.name, tool.version)
     };
-    let detail = if tool.ready || tool.message.is_empty() {
+    let fine = tool.ready && tool.update.is_empty();
+    let detail = if fine || tool.message.is_empty() {
         &tool.purpose
     } else {
         &tool.message
@@ -50,7 +51,9 @@ fn tool_row(look: &Look, tool: &Tool) -> El {
         .el()
 }
 
-fn tools_foot(look: &Look, now: &Tools) -> El {
+/// What both tools are doing, and the one thing to do about them. Ready ones can be fetched anew,
+/// but not while a download is `using` them.
+fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
     let title = match &now.problem {
         Some(problem) => problem.message.clone(),
         None if now.message.is_empty() => "Not looked at yet".to_owned(),
@@ -58,6 +61,9 @@ fn tools_foot(look: &Look, now: &Tools) -> El {
     };
     let detail = match &now.problem {
         Some(problem) => problem.suggestion.clone(),
+        None if now.ready && using => {
+            "In use. They can be replaced after the downloads.".to_owned()
+        }
         None => "Unmuze gets fixed versions and checks them before they run.".to_owned(),
     };
     let mut buttons = rune::row().gap(8.0).items_center();
@@ -69,10 +75,15 @@ fn tools_foot(look: &Look, now: &Tools) -> El {
                 .el(),
         );
     } else {
-        let (label, kind) = if now.ready {
-            ("Install again", Kind::Tonal)
-        } else {
+        let any = |has: fn(&Tool) -> bool| now.items.iter().any(has);
+        let (label, kind) = if !now.ready {
             ("Install", Kind::Filled)
+        } else if any(|tool| !tool.update.is_empty()) {
+            ("Update", Kind::Filled)
+        } else if any(|tool| tool.source == "managed") {
+            ("Reinstall", Kind::Outlined)
+        } else {
+            ("Install Unmuze's own", Kind::Outlined)
         };
         buttons = buttons
             .child(
@@ -86,7 +97,7 @@ fn tools_foot(look: &Look, now: &Tools) -> El {
                 Button::new(look, "tools/install", label)
                     .kind(kind)
                     .icon(&icons::DOWNLOAD)
-                    .disabled(now.checking)
+                    .disabled(now.checking || (now.ready && using))
                     .on_press(|state: &mut State| state.send(Msg::InstallTools))
                     .el(),
             );

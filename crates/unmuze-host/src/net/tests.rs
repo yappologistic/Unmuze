@@ -533,6 +533,35 @@ fn nobody_there() {
     assert!(error.contains("could not be reached"), "{error}");
 }
 
+/// What no server here can bring about.
+#[test]
+fn every_failure_has_its_words() {
+    use ureq::Error;
+    let io = |kind: ErrorKind| Error::Io(kind.into());
+    for (error, words) in [
+        (Error::HostNotFound, "a.b could not be found"),
+        (Error::Timeout(Timeout::Resolve), "a.b could not be found"),
+        (Error::ConnectionFailed, "a.b could not be reached"),
+        (Error::Timeout(Timeout::Connect), "a.b could not be reached"),
+        (
+            io(ErrorKind::NetworkUnreachable),
+            "a.b could not be reached",
+        ),
+        (Error::Timeout(Timeout::Global), "a.b stopped answering"),
+        (io(ErrorKind::TimedOut), "a.b stopped answering"),
+        (Error::LargeResponseHeader(9, 1), "makes no sense"),
+        (Error::BadUri(String::new()), "cannot be read"),
+        (Error::InvalidProxyUrl, "The proxy refused"),
+        (Error::Tls("x"), "to a.b is not secure"),
+        (io(ErrorKind::ConnectionReset), "to a.b broke off"),
+    ] {
+        let said = explain("https://a.b/c", &error);
+        assert!(said.contains(words), "{error:?}: {said}");
+    }
+    let refused = cannot_write(&ErrorKind::PermissionDenied.into());
+    assert!(refused.contains("may not write"), "{refused}");
+}
+
 /// A disk that fills up after `room` bytes.
 struct FullDisk {
     room: usize,

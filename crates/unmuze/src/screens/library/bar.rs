@@ -5,13 +5,13 @@ use rusty_glass::material3::{shape, state};
 use unmuze_link::protocol::{Choice, DateRange, Filter, Grouping, Library, Mode, Msg, Platform};
 
 use super::super::download::WIDEST;
-use super::super::more::{Action, more};
+use super::super::more::{Action, more, see_through};
 use crate::app::{Ask, State};
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
 use crate::widgets::{
-    Button, IconButton, Kind, RING, Segments, Select, TextField, foot_bar, line, top_width,
+    Button, IconButton, Kind, RING, Segments, Select, TextField, line, top_width,
 };
 
 /// The key of the search field.
@@ -48,12 +48,11 @@ pub(crate) fn ask_to_clear(state: &mut State) {
 /// From this width on, the filters have their symbols.
 const SIGNS: f32 = 760.0;
 
-/// The height of the bar, and points between its edge and what is in it.
-pub(super) const HIGH: f32 = 64.0;
-const PAD: f32 = 8.0;
+/// The height of the bar.
+pub(super) const HIGH: f32 = 56.0;
 
-/// The search, how it is laid out, and what is done with the whole library: glass that stays
-/// while the records scroll below it.
+/// The search, how the records are laid out, and what is done with all of them. It stays while
+/// they scroll below it.
 pub(super) fn find(state: &State, look: &Look) -> El {
     let scheme = &look.scheme;
     let fill = scheme.surface_container_high;
@@ -70,7 +69,7 @@ pub(super) fn find(state: &State, look: &Look) -> El {
         .placeholder("Title, creator or playlist")
         .icon(&icons::SEARCH)
         .fill(fill)
-        .height(HIGH - 2.0 * PAD)
+        .height(HIGH)
         .trailing(clear)
         .el(
             |state: &mut State| &mut state.pages.search.edit,
@@ -82,10 +81,10 @@ pub(super) fn find(state: &State, look: &Look) -> El {
             |_: &mut State, _| {},
         )
         .grow(1.0)
-        .radius(HIGH * 0.5 - PAD);
+        .radius(HIGH * 0.5);
     let view = |key: &'static str, icon, label: &'static str, tiles: bool| {
         IconButton::new(look, key, icon, label)
-            .ground(scheme.surface_container)
+            .ground(see_through(scheme.on_surface_variant))
             .checked(state.pages.tiles == tiles)
             .on_press(move |state: &mut State| state.pages.tiles = tiles)
             .el()
@@ -98,32 +97,22 @@ pub(super) fn find(state: &State, look: &Look) -> El {
         ),
         Action::new(&icons::DELETE, "Clear the library", ask_to_clear).danger(),
     ];
-    let width = top_width(state, look, WIDEST);
-    foot_bar(state, look, "library-bar", [width, HIGH], |_| {
-        rune::row()
-            .size(width, HIGH)
-            .pl(PAD)
-            .pr(PAD + 4.0)
-            .gap(12.0)
-            .items_center()
-            .child(field)
-            .child(
-                rune::row()
-                    .gap(4.0)
-                    .items_center()
-                    .child(view("as-list", &icons::FORMAT_LIST_BULLETED, "List", false))
-                    .child(view("as-tiles", &icons::GRID_VIEW, "Tiles", true))
-                    .child(more(
-                        state,
-                        look,
-                        "library/more",
-                        "the library",
-                        scheme.surface_container,
-                        0,
-                        whole,
-                    )),
-            )
-    })
+    rune::row()
+        .key("library-bar")
+        .w_full()
+        .max_w(top_width(state, look, WIDEST))
+        .h(HIGH)
+        .gap(12.0)
+        .items_center()
+        .child(field)
+        .child(
+            rune::row()
+                .gap(4.0)
+                .items_center()
+                .child(view("as-list", &icons::FORMAT_LIST_BULLETED, "List", false))
+                .child(view("as-tiles", &icons::GRID_VIEW, "Tiles", true))
+                .child(more(state, look, "library/more", "the library", 0, whole)),
+        )
 }
 
 fn choice(value: &str, label: &str) -> Choice {
@@ -146,6 +135,12 @@ const GROUPS: [(Grouping, &str, &str); 4] = [
     (Grouping::Date, "date", "By date"),
     (Grouping::Platform, "platform", "By source"),
     (Grouping::Playlist, "playlist", "By playlist"),
+];
+
+const SAVES: [(Option<bool>, &str, &str); 3] = [
+    (None, "all", "All saves"),
+    (Some(true), "playlists", "Playlists"),
+    (Some(false), "singles", "Singles"),
 ];
 
 const PLATFORMS: [(Platform, &str); 7] = [
@@ -173,9 +168,11 @@ fn table<T: Copy + PartialEq>(rows: &[(T, &str, &str)], now: T) -> (Vec<Choice>,
 
 pub(super) fn filters(state: &State, look: &Look, library: &Library) -> El {
     let now = &library.filter;
+    let saves = library.from_playlists > 0 || now.playlist.is_some();
     let wide = look.room(WIDEST) >= SIGNS;
-    // All in one line in the narrowest window too.
-    let menu = if wide { 148.0 } else { 130.0 };
+    // Without the choice of saves, all are in one line in the narrowest window too.
+    let signs = wide && !saves;
+    let menu = if signs { 148.0 } else { 130.0 };
     let mut bar = rune::row()
         .w_full()
         .flex_wrap()
@@ -188,7 +185,7 @@ pub(super) fn filters(state: &State, look: &Look, library: &Library) -> El {
         Some(Mode::Video) => 2,
     };
     let kinds = Segments::new(look, "kind", "Audio or video", kind).item("All");
-    let kinds = if wide {
+    let kinds = if signs {
         kinds
             .icon_item(&icons::MUSIC_NOTE, "Audio")
             .icon_item(&icons::MOVIE, "Video")
@@ -225,6 +222,19 @@ pub(super) fn filters(state: &State, look: &Look, library: &Library) -> El {
         );
     }
 
+    if saves {
+        let (saves, save) = table(&SAVES, now.playlist);
+        bar = bar.child(
+            Select::new(state, look, "saves", "Playlists or singles", &saves, &save)
+                .width(116.0)
+                .on_choose(|state: &mut State, value, _| {
+                    if let Some((playlist, ..)) = SAVES.iter().find(|(_, name, _)| *name == value) {
+                        filter(state, |filter| filter.playlist = *playlist);
+                    }
+                }),
+        );
+    }
+
     let (dates, date) = table(&DATES, now.dates);
     bar = bar.child(
         Select::new(state, look, "dates", "Saved", &dates, &date)
@@ -246,14 +256,53 @@ pub(super) fn filters(state: &State, look: &Look, library: &Library) -> El {
                 }
             }),
     );
-    if wide && library.shown == library.total {
-        bar = bar.child(rune::el().grow(1.0)).child(count(look, library));
+    let active = active(look, library);
+    let mut below = None;
+    if active.is_none() {
+        // Beside the menu that begins a second line there is room again.
+        if wide || saves {
+            bar = bar.child(counts(look, library));
+        } else {
+            below = gone(look, library);
+        }
     }
     rune::col()
         .w_full()
         .gap(12.0)
         .child(bar)
-        .children(active(look, library))
+        .children(active)
+        .children(below)
+}
+
+/// How many files are no longer where they were saved, shown or not.
+fn gone(look: &Look, library: &Library) -> Option<El> {
+    let said = match library.missing {
+        0 => return None,
+        1 => "1 file gone".into(),
+        missing => format!("{missing} files gone"),
+    };
+    let ink = look.scheme.error;
+    Some(
+        rune::row()
+            .key("gone")
+            .px(4.0)
+            .gap(6.0)
+            .items_center()
+            .child(rune::icon(&icons::ERROR_FILLED, 16.0).color(ink))
+            .child(line(said, type_scale::BODY_MEDIUM, ink)),
+    )
+}
+
+/// Both numbers at the end of a line, or in one of their own.
+fn counts(look: &Look, library: &Library) -> El {
+    rune::row()
+        .key("counts")
+        .grow(1.0)
+        .gap(8.0)
+        .items_center()
+        .justify_end()
+        .children(gone(look, library))
+        .child(count(look, library))
 }
 
 fn count(look: &Look, library: &Library) -> El {
@@ -302,6 +351,14 @@ fn active(look: &Look, library: &Library) -> Option<El> {
             filter(state, |filter| filter.platform = None);
         }));
     }
+    if let Some((_, _, label)) = SAVES
+        .iter()
+        .find(|(playlist, ..)| playlist.is_some() && *playlist == now.playlist)
+    {
+        chips.push(chip(look, "saves", label, |state: &mut State| {
+            filter(state, |filter| filter.playlist = None);
+        }));
+    }
     if let Some((_, _, label)) = DATES
         .iter()
         .find(|(dates, ..)| *dates == now.dates && now.dates != DateRange::All)
@@ -318,7 +375,7 @@ fn active(look: &Look, library: &Library) -> Option<El> {
         Button::new(look, "reset", "Reset all")
             .icon(&icons::FILTER_LIST_OFF)
             .kind(Kind::Text)
-            .ground(look.scheme.surface)
+            .ground(see_through(look.scheme.primary))
             .on_press(reset)
             .el()
     });
@@ -334,15 +391,14 @@ fn active(look: &Look, library: &Library) -> Option<El> {
             .transition(Transition::opacity().combined(Transition::offset(0.0, -6.0)))
             .children(chips)
             .children(all)
-            .child(rune::el().grow(1.0))
-            .child(count(look, library)),
+            .child(counts(look, library)),
     )
 }
 
 /// One filter that holds. A press takes it away.
 fn chip(look: &Look, key: &str, label: &str, press: impl Fn(&mut State) + 'static) -> El {
     let scheme = &look.scheme;
-    let (fill, ink) = (scheme.secondary_container, scheme.on_secondary_container);
+    let (fill, ink) = look.selected();
     rune::row()
         .key(format!("active/{key}"))
         .h(32.0)

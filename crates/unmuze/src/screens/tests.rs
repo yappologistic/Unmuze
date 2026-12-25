@@ -5,6 +5,8 @@ use unmuze_link::protocol::{
     DateRange, Draft, Event, Filter, Grouping, Mode, Msg, Progress, Status,
 };
 
+mod places;
+
 use super::fixtures;
 use crate::app::{Page, State};
 use crate::bridge::Bridge;
@@ -131,7 +133,8 @@ const SAYS: &[(&str, &[&str])] = &[
         "playlist",
         &[
             "Songs for a long train ride",
-            "12 items",
+            "12 items · 2:41:09",
+            "The items go into \u{201c}\u{2068}Songs for a long train ride\u{2069}\u{201d}.",
             "9 of 12 chosen",
             "Choose all",
             "A folder of its own",
@@ -178,7 +181,13 @@ const SAYS: &[(&str, &[&str])] = &[
     ("library-empty", &["Nothing saved yet", "Add a link"]),
     (
         "library",
-        &["12 downloads", "Open", "Any time", "File is gone"],
+        &[
+            "12 downloads",
+            "2 files gone",
+            "Open",
+            "Any time",
+            "File is gone",
+        ],
     ),
     ("library-one", &["1 download"]),
     ("library-groups", &["Today · 3", "Yesterday · 3"]),
@@ -188,6 +197,7 @@ const SAYS: &[(&str, &[&str])] = &[
         "library-filtered",
         &[
             "3 of 24 downloads",
+            "4 files gone",
             "harbour",
             "Audio",
             "Past week",
@@ -434,9 +444,50 @@ fn start_makes_room_for_the_next_link_and_says_where_the_last_one_went() {
 }
 
 #[test]
+fn a_playlist_without_a_folder_of_its_own_says_where_its_items_go() {
+    let mut runtime = open("playlist", (1120.0, 1400.0));
+    let mut draft = fixtures::draft_playlist(12, 4);
+    draft.options.playlist_folder = false;
+    hear(&mut runtime, Event::Draft(draft));
+    let texts = texts(&runtime);
+    let says = |start: &str| texts.iter().any(|text| text.starts_with(start));
+    assert!(says("The items go straight into"), "{texts:?}");
+    assert!(!says("The items go into"), "{texts:?}");
+}
+
+/// State goes from one child to the next where a row gains or loses one without a key.
+#[test]
+fn a_download_keeps_its_parts_apart_through_every_step() {
+    let steps = [
+        Status::Waiting,
+        Status::Checking,
+        Status::Downloading,
+        Status::Converting,
+        Status::Completed,
+        Status::Failed,
+        Status::Cancelled,
+        Status::Waiting,
+    ];
+    for size in SIZES {
+        let mut runtime = open("queue", size);
+        runtime.enable_key_warnings();
+        // Two of them, so that a card becomes a row and a row a card.
+        for (at, step) in steps.iter().enumerate() {
+            for other in [*step, steps[(at + 3) % steps.len()]] {
+                hear(&mut runtime, Event::Queue(fixtures::queue(&[other, *step])));
+                settle(&mut runtime);
+            }
+        }
+        let heard: Vec<_> = runtime.key_warnings().unwrap_or_default().to_vec();
+        assert!(heard.is_empty(), "{heard:#?}");
+    }
+}
+
+#[test]
 fn what_cannot_start_does_not_start() {
     for scene in ["playlist-none", "download-no-folder"] {
         let mut runtime = open(scene, (1120.0, 760.0));
+        assert!(by_key(&runtime, "start").unwrap().disabled, "{scene}");
         assert!(
             runtime.try_click("start").is_err() || sent(&runtime).is_empty(),
             "{scene}"
@@ -566,6 +617,34 @@ fn reset_empties_the_search_and_every_filter() {
     runtime.click("reset-all");
     assert_eq!(runtime.state.pages.search.text(), "");
     assert_eq!(sent(&runtime), [Msg::SetFilter(Filter::default())]);
+}
+
+#[test]
+fn what_came_from_playlists_can_be_shown_alone_where_there_is_any() {
+    let mut runtime = open("library", (1120.0, 900.0));
+    runtime.click("saves");
+    settle(&mut runtime);
+    runtime.click("saves/1");
+    let only = Filter {
+        playlist: Some(true),
+        ..Filter::default()
+    };
+    assert_eq!(sent(&runtime), [Msg::SetFilter(only.clone())]);
+
+    let mut library = fixtures::library(12, Grouping::None);
+    library.filter = only;
+    library.shown = 7;
+    hear(&mut runtime, Event::Library(library.clone()));
+    runtime.click("active/saves");
+    assert_eq!(sent(&runtime)[1..], [Msg::SetFilter(Filter::default())]);
+
+    library.filter = Filter::default();
+    library.from_playlists = 0;
+    hear(&mut runtime, Event::Library(library));
+    assert!(
+        by_key(&runtime, "saves").is_none(),
+        "nothing to choose from"
+    );
 }
 
 #[test]

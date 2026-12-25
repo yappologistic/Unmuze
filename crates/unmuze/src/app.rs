@@ -24,6 +24,10 @@ const LONG: Duration = Duration::from_secs(9);
 
 const NOTICE: WakeKey = WakeKey::new(1);
 const ACTIVITY: WakeKey = WakeKey::new(2);
+const SCALE: WakeKey = WakeKey::new(3);
+
+/// Without a press for this long, the person has found the size.
+const PAUSE: Duration = Duration::from_millis(600);
 
 /// The places of the window, in the order they are shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,6 +127,8 @@ pub(crate) struct State {
     saved: Option<Settings>,
     /// When it goes, on the window's clock.
     pub(crate) notice_until: f64,
+    /// The size the window still has while the person steps to another one, and until when.
+    old_scale: Option<(u32, f64)>,
     /// The first settings have come, and the window has gone to its first page. It does not go
     /// there again when the core is started again.
     arrived: bool,
@@ -156,6 +162,7 @@ impl State {
             undo: None,
             saved: None,
             notice_until: 0.0,
+            old_scale: None,
             arrived: false,
             foot: Cell::new(0.0),
             look: RefCell::new(Rc::new(look)),
@@ -211,6 +218,10 @@ impl State {
         }
         let place = |page| Page::ALL.iter().position(|one| *one == page);
         self.back = place(page) < place(self.page);
+        if page != self.page {
+            self.settle_scale();
+            self.settings.opened();
+        }
         self.page = page;
     }
 
@@ -227,6 +238,26 @@ impl State {
     /// saves it.
     pub(crate) fn change(&mut self, change: impl FnOnce(&mut Settings)) {
         self.try_out(change, true);
+    }
+
+    /// The size of everything as it is drawn, in percent.
+    pub(crate) fn scale(&self) -> u32 {
+        self.old_scale
+            .map_or_else(|| self.appearance().scale, |(old, _)| old)
+    }
+
+    /// Sets the size of everything. It is saved at once, and the window follows after a pause:
+    /// the button would run away from under the pointer between two presses.
+    pub(crate) fn step_scale(&mut self, to: u32, tx: &mut Tx) {
+        let until = tx.clock() + PAUSE.as_secs_f64();
+        self.old_scale = Some((self.scale(), until));
+        tx.wake_at_key(SCALE, until);
+        self.change(|settings| settings.appearance.scale = to);
+    }
+
+    /// Nobody steps any more. Says whether the window has another size now.
+    pub(crate) fn settle_scale(&mut self) -> bool {
+        self.old_scale.take().is_some()
     }
 
     /// Changes the settings as something is dragged. They are saved when it is let go.
@@ -329,6 +360,13 @@ impl State {
         }
     }
 
+    /// The core stopped. Nothing else is asked for now, and nothing would answer it.
+    pub(crate) fn died(&mut self, dead: Dead) {
+        self.menu = None;
+        self.ask = None;
+        self.dead = Some(dead);
+    }
+
     /// Starts the core again after it stopped. The settings stay until it has read them again, so
     /// that the window does not change its colours for a moment.
     pub(crate) fn restart(&mut self) {
@@ -388,16 +426,20 @@ impl State {
                 Incoming::Event(event) => changed |= self.apply(event, tx),
                 Incoming::Died { message, detail } => {
                     changed = true;
-                    self.menu = None;
-                    self.ask = None;
-                    self.dead = Some(Dead { message, detail });
+                    self.died(Dead { message, detail });
                 }
                 Incoming::Quit => tx.quit(),
             }
         }
+        changed |= self.bridge.as_ref().is_some_and(Bridge::picture_came);
         if self.notice_shown && clock >= self.notice_until {
             self.notice_shown = false;
             changed = true;
+        }
+        if self.old_scale.is_some_and(|(_, until)| clock >= until) {
+            changed |= self.settle_scale();
+            // The control may stand below the window now.
+            tx.scroll_into_view("scale");
         }
         if clock >= self.activity_until {
             changed |= self.activity.leave();

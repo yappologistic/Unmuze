@@ -27,7 +27,7 @@ pub(super) fn theme_tiles(look: &Look, appearance: &Appearance, now: &str) -> El
                 .child(half(window(&dark))),
         };
         let ink = if on {
-            look.scheme.on_secondary_container
+            look.marked().1
         } else {
             look.scheme.on_surface_variant
         };
@@ -79,9 +79,11 @@ fn half(window: El) -> El {
 
 /// The window as it would look: the places at the side, two cards and the main button.
 fn window(scheme: &Scheme) -> El {
+    // Half a tile is narrow in a small window: what stands in it gives way.
     let bar = |width: f32, height: f32, color| {
         rune::el()
-            .w(width)
+            .w_full()
+            .max_w(width)
             .h(height)
             .radius(height * 0.5)
             .fill(color)

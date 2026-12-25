@@ -5,7 +5,7 @@ use rusty_glass::components::{Button as GlassButton, Ground, Size};
 use rusty_glass::material3::{Role, shape, state};
 use unmuze_link::protocol::{Choice, Draft, Mode, Msg, Options};
 
-use super::download::WIDEST;
+use super::download::{NARROW, WIDEST};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
@@ -54,9 +54,19 @@ pub(super) fn modes(look: &Look, options: &Options) -> Option<El> {
     )
 }
 
-/// The height of one quality in the list.
+/// The height of one quality.
 pub(super) fn quality_height(look: &Look) -> f32 {
-    if look.compact { 40.0 } else { 46.0 }
+    if look.compact { 48.0 } else { 56.0 }
+}
+
+/// How many qualities stand beside each other: two where there are many and room for it, so that
+/// audio and video take about the same height.
+pub(super) fn abreast(look: &Look, qualities: usize) -> usize {
+    if qualities > 3 && look.room(WIDEST) >= NARROW {
+        2
+    } else {
+        1
+    }
 }
 
 /// Presets that each give another file, and which of them is chosen. For video the core has two
@@ -84,7 +94,8 @@ pub(super) fn offered(options: &Options) -> (Vec<Choice>, String) {
 pub(super) fn format(look: &Look, options: &Options) -> El {
     let exact = options.format.is_some();
     let (rows, now) = offered(options);
-    let last = rows.len().saturating_sub(1);
+    let across = abreast(look, rows.len());
+    let last = rows.len().div_ceil(across).saturating_sub(1);
     let list = rune::col()
         .key("presets")
         .w_full()
@@ -92,25 +103,53 @@ pub(super) fn format(look: &Look, options: &Options) -> El {
         .role("radiogroup")
         .label("Quality")
         .focus_group()
-        .children(rows.iter().enumerate().map(|(at, preset)| {
-            let on = !exact && preset.value == now;
-            quality(look, preset, on, at == 0, at == last)
+        .children(rows.chunks(across).enumerate().map(|(line, some)| {
+            let end = some.len() - 1;
+            // One that is left over takes the whole line.
+            rune::row()
+                .w_full()
+                .gap(2.0)
+                .children(some.iter().enumerate().map(|(at, preset)| {
+                    let on = !exact && preset.value == now;
+                    let [first, last] = [line == 0, line == last];
+                    let [left, right] = [at == 0, at == end];
+                    // Round where it is a corner of them all.
+                    let corners = [first && left, first && right, last && right, last && left];
+                    quality(look, preset, on, corners)
+                }))
         }));
     card(look).children(modes(look, options)).child(list)
 }
 
+/// The size of a file, which people compare, apart from what else its quality says: at the end of
+/// the first line nothing cuts it. "About" at the front is meant for the size too.
+fn apart(detail: &str) -> (&str, Option<String>) {
+    match detail.rsplit_once(" · ") {
+        Some((kind, size)) if ["KB", "MB", "GB"].iter().any(|unit| size.ends_with(unit)) => {
+            let about = if kind.starts_with("About ") {
+                "about "
+            } else {
+                ""
+            };
+            (kind, Some(format!("{about}{size}")))
+        }
+        _ => (detail, None),
+    }
+}
+
 /// One quality: its name and what one gets for it.
-fn quality(look: &Look, choice: &Choice, on: bool, first: bool, last: bool) -> El {
+fn quality(look: &Look, choice: &Choice, on: bool, corners: [bool; 4]) -> El {
     let scheme = &look.scheme;
-    let (fill, ink, quiet) = if on {
-        let ink = scheme.on_secondary_container;
-        (scheme.secondary_container, ink, ink)
+    let quiet = scheme.on_surface_variant;
+    let (fill, ink) = if on {
+        look.selected()
     } else {
-        let quiet = scheme.on_surface_variant;
-        (scheme.surface_container_high, scheme.on_surface, quiet)
+        (scheme.surface_container_high, scheme.on_surface)
     };
+    let mark = if on { scheme.primary } else { quiet };
     let value = choice.value.clone();
-    let [top, bottom] = [first, last].map(|outer| {
+    let (kind, size) = apart(&choice.detail);
+    let corners = corners.map(|outer| {
         if on || outer {
             shape::LARGE
         } else {
@@ -121,26 +160,27 @@ fn quality(look: &Look, choice: &Choice, on: bool, first: bool, last: bool) -> E
         .size(20.0, 20.0)
         .center()
         .radius(shape::full(20.0))
-        .border(2.0, quiet)
+        .border(2.0, mark)
         .a11y_hidden();
     if on {
         dot = dot.child(
             rune::el()
                 .size(10.0, 10.0)
                 .radius(5.0)
-                .fill(ink)
+                .fill(mark)
                 .transition(Transition::opacity().combined(Transition::scale(0.4))),
         );
     }
     rune::row()
         .key(format!("preset/{}", choice.value))
-        .w_full()
+        .w_frac(1.0)
+        .shrink()
         .min_w(0.0)
         .h(quality_height(look))
-        .px(16.0)
-        .gap(14.0)
+        .px(14.0)
+        .gap(12.0)
         .items_center()
-        .corners([top, top, bottom, bottom])
+        .corners(corners)
         .fill(fill)
         .hover_fill(state::layer(fill, ink, state::HOVER))
         .press_fill(state::layer(fill, ink, state::PRESSED))
@@ -157,12 +197,42 @@ fn quality(look: &Look, choice: &Choice, on: bool, first: bool, last: bool) -> E
             state.send(Msg::SetPreset { preset });
         })
         .child(dot)
-        .child(line(&*choice.label, type_scale::TITLE_SMALL, ink).w(88.0))
         .child(
-            line(&*choice.detail, type_scale::BODY_MEDIUM, quiet)
+            rune::col()
                 .min_w(0.0)
-                .grow(1.0),
+                .grow(1.0)
+                .child(
+                    rune::row()
+                        .w_full()
+                        .gap(8.0)
+                        .items_center()
+                        .child(
+                            line(&*choice.label, type_scale::TITLE_SMALL, ink)
+                                .min_w(0.0)
+                                .grow(1.0),
+                        )
+                        .children(
+                            size.map(|size| line(size, type_scale::BODY_SMALL, quiet).nowrap()),
+                        ),
+                )
+                .child(line(kind, type_scale::BODY_SMALL, quiet).help_when_truncated(kind)),
         )
+}
+
+/// What the extras are, or which of them are on. Short enough for the narrow column.
+fn hint(options: &Options) -> String {
+    let set = [
+        options.format.is_some().then_some("exact format"),
+        options.split_chapters.then_some("chapters"),
+        (options.subtitles && options.subtitles_available).then_some("subtitles"),
+    ];
+    let set: Vec<&str> = set.into_iter().flatten().collect();
+    match &*set {
+        [] if options.subtitles_available => "Chapters, subtitles".to_owned(),
+        [] => "Chapters, exact format".to_owned(),
+        [one] => format!("On: {one}"),
+        more => format!("{} are on", more.len()),
+    }
 }
 
 /// What few people change, folded away until it is asked for. It stays open for the next link.
@@ -170,17 +240,7 @@ pub(super) fn further(state: &State, look: &Look, options: &Options) -> El {
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
     let open = state.pages.further;
-    let set = [
-        options.format.is_some().then_some("exact format"),
-        options.split_chapters.then_some("chapters"),
-        (options.subtitles && options.subtitles_available).then_some("subtitles"),
-    ];
-    let set: Vec<&str> = set.into_iter().flatten().collect();
-    let detail = if set.is_empty() {
-        "Chapters, subtitles, exact format".to_owned()
-    } else {
-        format!("On: {}", set.join(", "))
-    };
+    let detail = hint(options);
     let fill = scheme.surface_container_low;
     let head = rune::row()
         .key("further")
@@ -294,7 +354,10 @@ pub(super) fn file(state: &State, look: &Look, options: &Options) -> El {
                 state.pages.file_name.left();
             }
         });
-    card(look).child(name.w_full()).child(folder(look, options))
+    card(look)
+        .key("file")
+        .child(name.w_full())
+        .child(folder(look, options))
 }
 
 /// The last part of a path, which is what people call a folder.
@@ -368,7 +431,7 @@ pub(super) fn toggle(
                 .min_w(0.0)
                 .grow(1.0)
                 .child(words(title, type_scale::BODY_LARGE, scheme.on_surface))
-                .child(words(detail, type_scale::BODY_SMALL, quiet)),
+                .child(words(detail, type_scale::BODY_SMALL, quiet).wrap_anywhere()),
         )
         .child(switch(
             state,
@@ -469,16 +532,50 @@ fn summary(options: &Options) -> String {
     }
 }
 
-/// The one thing to do, floating over the page: what comes out, where it goes, and the button.
-pub(super) fn foot(state: &State, look: &Look, draft: &Draft) -> El {
-    let options = &draft.options;
-    let to = format!("to {}", folder_name(&options.output_dir));
+/// What comes out, where it goes, and the name of the button.
+fn outcome(draft: &Draft) -> (String, String, &str) {
+    let to = format!("to {}", folder_name(&draft.options.output_dir));
     // Why it cannot start is said where it can be read, not on a button that is greyed out.
-    let (said, to, label) = match &draft.problem {
-        _ if draft.can_start => (summary(options), to, &*draft.start_label),
+    match &draft.problem {
+        _ if draft.can_start => (summary(&draft.options), to, &*draft.start_label),
         Some(problem) => ("No folder yet".into(), problem.message.clone(), "Download"),
         None => (draft.start_label.clone(), to, "Download"),
-    };
+    }
+}
+
+/// The one thing to do, at the end of a page that is seen whole.
+pub(super) fn act(look: &Look, draft: &Draft) -> El {
+    let scheme = &look.scheme;
+    let (said, to, label) = outcome(draft);
+    let button = Button::new(look, "start", label)
+        .kind(Kind::Filled)
+        .icon(&icons::DOWNLOAD)
+        .disabled(!draft.can_start)
+        .on_press(start)
+        .el();
+    rune::row()
+        .key("act")
+        .w_full()
+        .h(FOOT)
+        .pl(look.inset() + 4.0)
+        .pr(look.inset())
+        .gap(16.0)
+        .items_center()
+        .radius(look.corner())
+        .fill(scheme.surface_container_low)
+        .child(
+            rune::col()
+                .min_w(0.0)
+                .grow(1.0)
+                .child(line(said, type_scale::TITLE_SMALL, scheme.on_surface))
+                .child(line(to, type_scale::BODY_SMALL, scheme.on_surface_variant)),
+        )
+        .child(button)
+}
+
+/// The same, floating over a page that is longer than the window.
+pub(super) fn foot(state: &State, look: &Look, draft: &Draft) -> El {
+    let (said, to, label) = outcome(draft);
     // As wide as what is in it: the words, the button with its sign, and what is around them.
     let words = run(&said, 7.6).max(run(&to, 6.4)).max(88.0);
     let width = (words + run(label, 8.8) + 148.0).min(look.room(WIDEST).min(520.0));
@@ -559,7 +656,51 @@ mod tests {
             assert_eq!(offered(&options).1, row);
         }
         let audio = fixtures::draft_single(0, Mode::Audio).options;
-        assert_eq!(offered(&audio).0.len(), audio.presets.len());
+        assert_eq!(offered(&audio).0.len(), 5, "MP3 is what Best gives");
+    }
+
+    #[test]
+    fn the_hint_beside_more_options_is_short_and_names_no_extra_that_is_not_there() {
+        for at in 0..16 {
+            let on = |bit: u32| at & (1 << bit) != 0;
+            let options = Options {
+                format: on(0).then(|| "137".to_owned()),
+                split_chapters: on(1),
+                subtitles: on(2),
+                subtitles_available: on(3),
+                ..Options::default()
+            };
+            let hint = hint(&options);
+            assert!(hint.chars().count() <= 22, "{hint} is cut at 1120 wide");
+            assert!(on(3) || !hint.contains("subtitles"), "{hint}");
+        }
+    }
+
+    #[test]
+    fn the_size_of_a_file_stands_apart_where_it_is_known() {
+        for (detail, kind, size) in [
+            ("2160p · MP4 · 512 MB", "2160p · MP4", Some("512 MB")),
+            (
+                "720p · MP4 · about 1.2 GB",
+                "720p · MP4",
+                Some("about 1.2 GB"),
+            ),
+            (
+                "About 240 kbps · MP3 · 5.7 MB",
+                "About 240 kbps · MP3",
+                Some("about 5.7 MB"),
+            ),
+            (
+                "Uncompressed · about 900 KB",
+                "Uncompressed",
+                Some("about 900 KB"),
+            ),
+            ("129 kbps · M4A", "129 kbps · M4A", None),
+            ("MP3, plays everywhere", "MP3, plays everywhere", None),
+            ("", "", None),
+        ] {
+            assert_eq!(apart(detail), (kind, size.map(str::to_owned)));
+        }
     }
 
     #[test]

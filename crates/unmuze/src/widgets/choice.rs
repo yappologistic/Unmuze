@@ -5,7 +5,7 @@ use std::rc::Rc;
 use rune::{Align, El, GridTrack, Icon, IntoPressHandler, Live, Side, Transition, Tx, Vec2};
 use rusty_glass::Glass;
 use rusty_glass::components::{Ground, Switch};
-use rusty_glass::material3::{Elevation, Role, shape};
+use rusty_glass::material3::{Elevation, shape};
 use unmuze_link::protocol::Choice;
 
 use super::{RING, line, states};
@@ -30,9 +30,11 @@ pub(crate) fn switch<M>(
     on: bool,
     press: impl IntoPressHandler<M>,
 ) -> El {
-    Switch::new(key, label, on)
+    let switch = Switch::new(key, label, on)
         .on_press(press)
-        .on(&ground(state, look))
+        .on(&ground(state, look));
+    // It answers around itself, and takes no more room in a row than the other controls do.
+    rune::row().h(look.control()).items_center().child(switch)
 }
 
 /// The box of a row that can be chosen: on, off, or some of what is below it. The row answers, and
@@ -124,7 +126,7 @@ impl<'a> Segments<'a> {
         for (index, (icon, label)) in self.items.into_iter().enumerate() {
             let on = index == self.selected;
             let (fill, ink) = if on {
-                (scheme.secondary_container, scheme.on_secondary_container)
+                look.marked()
             } else {
                 (scheme.surface_container_highest, scheme.on_surface_variant)
             };
@@ -165,7 +167,7 @@ impl<'a> Segments<'a> {
 pub(crate) fn tile(look: &Look, on: bool) -> El {
     let scheme = &look.scheme;
     let (fill, ink) = if on {
-        (scheme.secondary_container, scheme.on_secondary_container)
+        look.marked()
     } else {
         (scheme.surface_container_high, scheme.on_surface)
     };
@@ -298,9 +300,11 @@ impl<'a> Select<'a> {
         let mut list = rune::col().w_full().role("listbox").focus_group();
         for (index, choice) in self.choices.iter().enumerate() {
             let on = self.selected == Some(index);
-            let chosen = scheme.fill(Role::SecondaryContainer);
             let (fill, ink, quiet) = if on {
-                (chosen.color, chosen.ink, chosen.ink)
+                {
+                    let (fill, ink) = look.selected();
+                    (fill, ink, scheme.on_surface_variant)
+                }
             } else {
                 (surface, scheme.on_surface, scheme.on_surface_variant)
             };
@@ -315,7 +319,7 @@ impl<'a> Select<'a> {
                 both = both.child(line(&*choice.detail, type_scale::BODY_SMALL, quiet));
             }
             let sign = if on {
-                rune::icon(&icons::CHECK, 18.0).color(ink)
+                rune::icon(&icons::CHECK, 18.0).color(scheme.primary)
             } else {
                 rune::el().size(18.0, 18.0)
             };

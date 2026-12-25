@@ -32,6 +32,8 @@ struct Kept {
     image: Image,
     used: u64,
     asked: Instant,
+    /// The page was drawn without it, and has to be drawn again when it is there.
+    awaited: bool,
 }
 
 impl Thumbs {
@@ -95,10 +97,22 @@ impl Thumbs {
                 image: image.clone(),
                 used: self.calls,
                 asked: Instant::now(),
+                awaited: true,
             },
         );
         self.tidy();
         Some(image)
+    }
+
+    /// Whether a picture came since the last call that a page was drawn without.
+    pub(crate) fn arrived(&mut self) -> bool {
+        let mut any = false;
+        for kept in self.kept.values_mut().filter(|kept| kept.awaited) {
+            // Also true for one that failed, which leaves the page as it is.
+            kept.awaited = !kept.image.is_ready();
+            any |= !kept.awaited && kept.image.error().is_none();
+        }
+        any
     }
 
     /// Lets go of the pictures drawn longest ago.
@@ -162,6 +176,28 @@ mod tests {
         assert_ne!(get(129.0).unwrap().id(), first.id());
     }
 
+    #[test]
+    fn each_picture_that_comes_is_told_of_once() {
+        let mut thumbs = thumbs();
+        assert!(!thumbs.arrived());
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let slow = thumbs
+            .get_with("https://slow", 64.0, move || {
+                wait.recv().map_err(|error| error.to_string())?;
+                Ok(PNG.to_vec())
+            })
+            .unwrap();
+        let bad = thumbs
+            .get_with("https://bad", 64.0, || Err("no".into()))
+            .unwrap();
+        assert!(bad.wait().is_err());
+        // One that failed changes nothing, and the other one is still on its way.
+        assert!(!thumbs.arrived());
+        go.send(()).unwrap();
+        assert_eq!(slow.wait(), Ok([1, 1]));
+        assert!(thumbs.arrived() && !thumbs.arrived());
+    }
+
     /// The head of a picture 5000 pixels a side, which Rune alone would allow. It is refused
     /// before any of it is unpacked.
     #[test]
@@ -210,6 +246,35 @@ mod tests {
                 .contains_key(&unmuze_host::sha256(format!("64 https://{n}").as_bytes()))
         };
         assert!(has(0) && !has(1) && has(2) && has(MAX_KEPT));
+    }
+
+    #[test]
+    fn large_pictures_leave_before_there_are_many() {
+        let mut thumbs = thumbs();
+        let side = 2048_u32;
+        for used in 1..=5_u8 {
+            let pixels = vec![0; side as usize * side as usize * 4];
+            let image = thumbs.cache.rgba(side, side, pixels);
+            assert_eq!(image.wait(), Ok([side, side]));
+            // With a smaller copy of itself, which Rune keeps beside it.
+            assert!(image.decoded_bytes() > MAX_KEPT_BYTES / 3);
+            let asked = Instant::now();
+            let kept = Kept {
+                image,
+                used: used.into(),
+                asked,
+                awaited: false,
+            };
+            thumbs.kept.insert([used; 32], kept);
+        }
+        thumbs.calls = 5;
+        thumbs.get_with("https://a", 64.0, || Err("no".into()));
+        let bytes: usize = thumbs.kept.values().map(|k| k.image.decoded_bytes()).sum();
+        // The one that was just asked for has not come yet.
+        assert!(bytes <= MAX_KEPT_BYTES, "{bytes}");
+        let has = |used: u8| thumbs.kept.contains_key(&[used; 32]);
+        assert!(!has(3) && has(4) && has(5));
+        assert_eq!(thumbs.kept.len(), 3);
     }
 
     #[test]

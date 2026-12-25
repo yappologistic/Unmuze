@@ -1,8 +1,7 @@
 //! The window: the page, and what floats over it.
 
-use rune::{Cx, El, HelpLook, KeyEvent, Transition, Tx};
-use rusty_glass::components::Snackbar;
-use rusty_glass::material3::{shape, state as states};
+use rune::{Color, Cx, El, HelpLook, KeyEvent, LiveRegion, Transition, Tx};
+use rusty_glass::material3::{Elevation, shape, state as states};
 use unmuze_link::protocol::{Msg, NoticeAction};
 
 use crate::activity::activity;
@@ -14,13 +13,13 @@ use crate::navigation::{hint, navigation};
 use crate::screens;
 use crate::theme::{self, Around, Look};
 use crate::type_scale;
-use crate::widgets::{self, Button, EDGE, Kind, words};
+use crate::widgets::{self, Button, EDGE, Kind, line, words};
 
 /// Points that a page moves as it comes.
 const NEXT: f32 = 28.0;
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
-    cx.zoom(theme::zoom(state.appearance().scale));
+    cx.zoom(theme::zoom(state.scale()));
     let look = &*state.look_around(&Around::of(cx));
     let scheme = &look.scheme;
     state.glass.set_env(look.env);
@@ -88,38 +87,15 @@ fn whole(key: &str) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
 }
 
-/// The last message, above everything else at the foot.
+/// The last message, above everything else at the foot
+/// (<https://m3.material.io/components/snackbar>).
 fn message(state: &State, look: &Look) -> El {
-    let notice = &state.notice;
-    let mut group = state.glass.group("message");
-    let mut line = notice.message.clone();
-    if !notice.suggestion.is_empty() {
-        line.push(' ');
-        line.push_str(&notice.suggestion);
-    }
-    let room = look.width - 2.0 * EDGE;
-    let mut bar = Snackbar::new(&look.scheme, "message", line, state.notice_shown)
-        .width(room.clamp(200.0, 440.0))
-        .dismiss("Dismiss", |state: &mut State| state.notice_shown = false);
-    if let Some(action) = notice.action.clone() {
-        let label = match &action {
-            NoticeAction::OpenFile { .. } => "Open",
-            NoticeAction::ShowQueue => "Show queue",
-            NoticeAction::ShowTools => "Show tools",
-        };
-        bar = bar.action(label, move |state: &mut State, tx: &mut Tx| {
-            state.act(&action, tx);
-        });
-    }
-    if state.can_undo() {
-        bar = bar.action("Undo", State::undo);
-    }
-    let bar = bar.el(&mut group);
     let (left, below) = if look.has_rail() {
         (EDGE + look.rail(), 0.0)
     } else {
         (0.0, look.bar() + EDGE)
     };
+    // The region is there before a message is, or a screen reader would miss the first.
     rune::row()
         .pin(
             Some(left),
@@ -128,7 +104,85 @@ fn message(state: &State, look: &Look) -> El {
             Some(below + state.foot.get() + EDGE),
         )
         .justify_center()
-        .child(group.el(rune::row().child(bar)))
+        .role("status")
+        .live_region(LiveRegion::Polite)
+        .children(state.notice_shown.then(|| snackbar(state, look)))
+}
+
+fn snackbar(state: &State, look: &Look) -> El {
+    let scheme = &look.scheme;
+    let (fill, ink) = (scheme.inverse_surface, scheme.inverse_on_surface);
+    let notice = &state.notice;
+    let mut text = notice.message.clone();
+    if !notice.suggestion.is_empty() {
+        text.push(' ');
+        text.push_str(&notice.suggestion);
+    }
+    let button = |key: &str, label: &str, ink: Color| {
+        rune::row()
+            .key(format!("message/{key}"))
+            .h(40.0)
+            .min_w(40.0)
+            .center()
+            .radius(20.0)
+            .fill(fill)
+            .hover_fill(states::layer(fill, ink, states::HOVER))
+            .press_fill(states::layer(fill, ink, states::PRESSED))
+            .motion(look.motion.fast_effects)
+            .focus_ring(widgets::RING[0], -widgets::RING[0], ink)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .press_on_return()
+    };
+    let action = |label: &str| {
+        let ink = scheme.inverse_primary;
+        button("action", label, ink)
+            .px(12.0)
+            .child(line(label, type_scale::LABEL_LARGE, ink))
+    };
+    let first = if state.can_undo() {
+        Some(action("Undo").on_press(State::undo))
+    } else {
+        notice.action.clone().map(|what| {
+            let label = match &what {
+                NoticeAction::OpenFile { .. } => "Open",
+                NoticeAction::ShowQueue => "Show queue",
+                NoticeAction::ShowTools => "Show tools",
+            };
+            action(label).on_press(move |state: &mut State, tx: &mut Tx| state.act(&what, tx))
+        })
+    };
+    let dismiss = button("dismiss", "Dismiss", ink)
+        .on_press(|state: &mut State| state.notice_shown = false)
+        .child(rune::icon(&icons::CLOSE, 20.0).color(ink));
+    let mut bar = rune::row()
+        .key("message")
+        .w((look.width - 2.0 * EDGE).clamp(200.0, 440.0))
+        .min_h(48.0)
+        .pl(16.0)
+        .pr(4.0)
+        .py(4.0)
+        .gap(4.0)
+        .items_center()
+        .radius(shape::MEDIUM)
+        .fill(fill)
+        .raise()
+        .transition(Transition::opacity().combined(Transition::offset(0.0, 16.0)))
+        .motion(look.motion.fast_spatial)
+        .child(
+            words(text, type_scale::BODY_MEDIUM, ink)
+                .max_lines(2)
+                .py(6.0)
+                .min_w(0.0)
+                .grow(1.0),
+        )
+        .children(first)
+        .child(dismiss);
+    for shadow in Elevation::Level2.shadows(scheme.shadow) {
+        bar = bar.box_shadow(shadow);
+    }
+    bar
 }
 
 /// What a link that is dragged over the window falls on.

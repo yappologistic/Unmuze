@@ -1,0 +1,169 @@
+/// What each preset would fetch from one source, for the rows a person chooses from. The picks
+/// follow the format selectors in `ytdlp.blood`, the rates those of yt-dlp's conversion.
+namespace unmuze_core
+
+/// One format of a source, with what the picks look at.
+@derive(std.Eq)
+priv struct Offer {
+    ext: str
+    codec: str
+    has_video: bool
+    has_audio: bool
+    height: f64
+    /// "1080p", or empty.
+    size_name: str
+    /// Kilobits in a second, 0 when it is not known.
+    rate: f64
+    bytes: f64
+    exact: bool
+    /// Bytes in a second once it is unpacked.
+    unpacked: f64
+}
+
+/// The presets of a mode with details that hold for this source. Where too little is known, the
+/// general words stay.
+pub fn preset_rows(item: std.json.DocNode, mode: Mode, duration: Option<u64>) -> Vec<Choice> {
+    let offers = read_offers(item)
+    let seconds = std.num.min(duration ?? 0, 10_000_000).to_f64()
+    let out = presets(mode)
+    if mode == .Audio {
+        for row in mut out {
+            let detail = audio_detail(offers, row.value, seconds)
+            if !detail.is_empty() { row.detail = detail }
+        }
+        return out
+    }
+    // Rows with the same detail count as the same file. Where two files would get the same one,
+    // the later row keeps its general words.
+    let files: Vec<Vec<Offer>> = []
+    for i in 0..out.len() {
+        let picked = pick_video(offers, height_limit(out[i].value))
+        let detail = video_detail(picked, seconds)
+        let taken = false
+        for k in 0..i { if out[k].detail == detail && files[k] != picked { taken = true } }
+        if !detail.is_empty() && !taken { out[i].detail = detail }
+        files.push(picked)
+    }
+    out
+}
+
+/// Best first, like the exact formats.
+priv fn read_offers(item: std.json.DocNode) -> Vec<Offer> {
+    let out: Vec<Offer> = []
+    let .Some(list) = item.get("formats") else { return out }
+    if !list.is_array() { return out }
+    let left = list.len()
+    while left > 0 && out.len() < MAX_FORMATS {
+        left -= 1
+        let .Some(f) = list.at(left) else { break }
+        // A codec yt-dlp does not know may be there. Only "none" says that it is not.
+        let has_video = text_of(f, "vcodec") != "none"
+        let has_audio = text_of(f, "acodec") != "none"
+        if !has_video && !has_audio { continue }
+        let exact = positive(f, "filesize") > 0.0
+        let rate = if !has_video && positive(f, "abr") > 0.0 { positive(f, "abr") } else { positive(f, "tbr") }
+        let channels = if positive(f, "audio_channels") > 0.0 { positive(f, "audio_channels") } else { 2.0 }
+        let samples = if positive(f, "asr") > 0.0 { positive(f, "asr") } else { 44_100.0 }
+        out.push(Offer {
+            ext: std.text.ascii_lower_str(clip(known_text(f, "ext"), 5, 20)),
+            codec: known_text(f, "acodec"),
+            has_video,
+            has_audio,
+            height: positive(f, "height"),
+            size_name: size_name(f),
+            // No site streams a gigabit in a second.
+            rate: if rate < 1e6 { rate } else { 0.0 },
+            bytes: if exact { positive(f, "filesize") } else { positive(f, "filesize_approx") },
+            exact,
+            unpacked: samples * channels * 2.0,
+        })
+    }
+    out
+}
+
+/// What people call it: the site's own "1080p", or the shorter side.
+priv fn size_name(f: std.json.DocNode) -> str {
+    let note = known_text(f, "format_note")
+    let end: u64 = 0
+    while end < note.len() && std.text.is_ascii_digit(note.byte(end)) { end += 1 }
+    if end >= 3 && end <= 4 && end < note.len() && note.byte(end) == 'p' { return note[0..=end].clone() }
+    let height = positive(f, "height")
+    let width = positive(f, "width")
+    let short = if width > 0.0 && width < height { width } else { height }
+    if short < 1.0 || short > 20_000.0 { "" } else { "${rounded(short)}p" }
+}
+
+priv fn height_limit(preset: str) -> f64 {
+    match preset {
+        "balanced" | "video-mp4-720" => 720.0
+        "video-mp4-1080" => 1080.0
+        _ => 1e15
+    }
+}
+
+priv fn video_detail(picked: Vec<Offer>, seconds: f64) -> str {
+    if picked.is_empty() || picked[0].size_name.is_empty() { return "" }
+    let name = picked[0].size_name.clone()
+    let kind = if picked.len() == 2 { "MP4" } else { std.text.ascii_upper_str(picked[0].ext) }
+    let bytes = 0.0
+    let exact = true
+    for p in picked {
+        let own = bytes_of(p, seconds)
+        if own == 0.0 { return joined([name, kind], " · ") }
+        bytes += own
+        if !p.exact { exact = false }
+    }
+    joined([name, kind, size_label(bytes, exact)], " · ")
+}
+
+/// One format, or a picture and its sound.
+priv fn pick_video(offers: Vec<Offer>, limit: f64) -> Vec<Offer> {
+    for mp4 in [true, false] {
+        let video = offers.find { o => o.has_video && fits(o, limit) && (!mp4 || o.ext == "mp4") }
+        let audio = offers.find { o => !o.has_video && (!mp4 || o.ext == "m4a") }
+        if video is .Some(v) && audio is .Some(a) {
+            return if v.has_audio { [v.clone()] } else { [v.clone(), a.clone()] }
+        }
+        let both = offers.find { o => o.has_video && o.has_audio && fits(o, limit) && (!mp4 || o.ext == "mp4") }
+        if both is .Some(b) { return [b.clone()] }
+    }
+    []
+}
+
+/// With a limit, a format of unknown height is passed over.
+priv fn fits(o: Offer, limit: f64) -> bool {
+    limit >= 1e15 || (o.height > 0.0 && o.height <= limit)
+}
+
+priv fn bytes_of(o: Offer, seconds: f64) -> f64 {
+    if o.bytes > 0.0 { o.bytes } else { o.rate * 125.0 * seconds }
+}
+
+priv fn size_label(bytes: f64, exact: bool) -> str {
+    let label = bytes_label(bytes)
+    if exact || label.is_empty() { label } else { "about $label" }
+}
+
+/// Sound that is in the wanted codec already is only moved to its new file. Any other is converted.
+priv fn audio_detail(offers: Vec<Offer>, preset: str, seconds: f64) -> str {
+    let source = offers.find { o => !o.has_video }
+    if source is .None { source = offers.find { o => o.has_audio } }
+    let .Some(o) = source else { return "" }
+    let ending = preset_extension(preset, .Audio)
+    if ending == "wav" { return joined(["Uncompressed", size_label(o.unpacked * seconds, false)], " · ") }
+    let kind = if ending == "opus" { "Opus" } else { std.text.ascii_upper_str(ending) }
+    if o.codec.is_empty() { return "" }
+    let codec = std.text.ascii_lower_str(o.codec)
+    let kept = (ending == "m4a" && (codec.starts_with("mp4a.40") || codec.starts_with("aac"))) || codec.starts_with(ending)
+    if kept && !o.has_video {
+        return joined([rate_label(o.rate, ""), kind, size_label(bytes_of(o, seconds), o.exact)], " · ")
+    }
+    if kept { return "$kind, unchanged from the source" }
+    // Of music. Silence and speech get smaller.
+    let rate = match ending {
+        "mp3" => 240.0
+        "opus" => 96.0
+        _ => if preset == "balanced" { 240.0 } else { 360.0 }
+    }
+    joined(["About ${rate_label(rate, "")}", kind, bytes_label(rate * 125.0 * seconds)], " · ")
+}

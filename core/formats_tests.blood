@@ -2,7 +2,7 @@ namespace unmuze_core
 
 priv fn formats_of(list: str) -> Formats fails { std.json.Bad } {
     let doc = std.json.Doc.parse("{\"formats\":$list}")?
-    read_formats(doc.root())
+    read_formats(doc.root(), .Some(200))
 }
 
 test "both modes offer their presets" {

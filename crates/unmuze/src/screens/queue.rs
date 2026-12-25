@@ -6,8 +6,8 @@ use rune::{Align, Cx, El, GrowthSpec, Transition};
 use rusty_glass::material3::{MotionScheme, shape};
 use unmuze_link::protocol::{Download, Msg, Queue, Status};
 
-use super::download::WIDEST;
-use super::more::{Action, more, on_hover, opens};
+use super::download::{NARROW, WIDEST};
+use super::more::{Action, more, on_hover, opens, see_through};
 use super::names::{facts, name, title};
 use super::running::{Run, is_active, is_measured, is_running};
 use super::wave::{Swing, going, wave};
@@ -110,7 +110,6 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
             .centred()
             .el(empty(
                 look,
-                &icons::FORMAT_LIST_BULLETED,
                 "Nothing in the queue",
                 "Downloads show up here while they run.",
                 action,
@@ -250,7 +249,9 @@ fn now(state: &State, look: &Look, item: &Download) -> El {
                 .child(title)
                 .child(facts(about, type_scale::BODY_MEDIUM, quiet)),
         )
-        .child(buttons(state, look, item));
+        // The cross itself ends where the wave below it does, and not the room around it.
+        .child(buttons(state, look, item).mr(-CROSS).mt(-CROSS))
+        .key("words");
     let label = format!("Progress of {}", item.title);
     let message = line(&*item.message, type_scale::LABEL_LARGE, scheme.primary);
     let run = state.pages.runs.get(&item.id);
@@ -260,7 +261,8 @@ fn now(state: &State, look: &Look, item: &Download) -> El {
                 .font(type_scale::DISPLAY_SMALL_EMPHASIZED.features("tnum"))
                 .color(scheme.on_surface)
                 .size(112.0, FIGURES)
-                .live_text(&run.percent);
+                .live_text(&run.percent)
+                .key("percent");
             let rate = rune::text(run.rate.get().to_string())
                 .font(type_scale::BODY_MEDIUM.features("tnum"))
                 .color(quiet)
@@ -270,6 +272,7 @@ fn now(state: &State, look: &Look, item: &Download) -> El {
                 .shrink()
                 .live_text(&run.rate);
             let beside = rune::row()
+                .key("beside")
                 .min_w(0.0)
                 .grow(1.0)
                 .pb(6.0)
@@ -285,15 +288,15 @@ fn now(state: &State, look: &Look, item: &Download) -> El {
             )
         }
         None => (
-            rune::row().child(message.pb(4.0)),
+            rune::row().child(message.key("message").pb(4.0)),
             going(look, &label, Swing::Wide),
         ),
     };
     let progress = rune::col()
         .w_full()
         .gap(8.0)
-        .child(said.w_full().h(FIGURES).items_end())
-        .child(bar);
+        .child(said.key("figures").w_full().h(FIGURES).items_end())
+        .child(bar.key("bar"));
     rune::row()
         .key(key_of(&item.id))
         .w_full()
@@ -304,23 +307,24 @@ fn now(state: &State, look: &Look, item: &Download) -> El {
         .fill(ground)
         .role("listitem")
         .label(item.title.clone())
-        .child(thumbnail(state, look, &item.thumbnail, cover, item.mode))
+        .child(thumbnail(state, look, &item.thumbnail, cover, item.mode).key("picture"))
         .child(
             rune::col()
+                .key("said")
                 .min_w(0.0)
                 .min_h(cover[1])
                 .grow(1.0)
                 .gap(8.0)
                 .justify_between()
                 .child(head)
-                .child(progress),
+                .child(progress.key("progress")),
         )
 }
 
 /// From this width on, there is room for a larger picture beside what runs now.
 const WIDE: f32 = 760.0;
-/// Below this one there is hardly any.
-const NARROW: f32 = 560.0;
+/// Points from the edge of a button with a cross to the cross.
+const CROSS: f32 = 14.0;
 /// The height of the large figures.
 const FIGURES: f32 = 44.0;
 
@@ -328,7 +332,7 @@ fn heading(look: &Look, part: Part, count: usize, first: bool) -> El {
     let end = (part == Part::Finished).then(|| {
         Button::new(look, "clear-finished", "Clear finished")
             .kind(Kind::Text)
-            .ground(look.scheme.surface)
+            .ground(see_through(look.scheme.primary))
             .on_press(|state: &mut State| state.send(Msg::ClearFinished))
             .el()
     });
@@ -363,23 +367,32 @@ fn row(state: &State, look: &Look, item: &Download) -> El {
             .child(
                 rune::text(&*item.message)
                     .font(type_scale::BODY_SMALL)
-                    .color(scheme.primary)
+                    .color(quiet)
                     .nowrap(),
             )
             .child(about.shrink())
     } else {
         about
     };
+    // What comes and goes has a key, so that nothing else takes on its movement.
+    let title = name(&item.title, type_scale::BODY_LARGE, scheme.on_surface);
     let mut said = rune::col()
+        .key("said")
         .min_w(0.0)
         .grow(1.0)
         .gap(2.0)
-        .child(name(&item.title, type_scale::BODY_LARGE, scheme.on_surface))
-        .child(about);
+        .child(title.key("title"))
+        .child(about.key(if done { "saved" } else { "about" }));
     said = match run {
-        Some(run) if is_running(item.status) => said.child(moving(look, item, run)),
+        Some(run) if is_running(item.status) => said.child(moving(look, item, run).key("progress")),
         _ if done || is_active(item.status) => said,
-        _ => said.child(outcome(look, item)),
+        _ => said.child(outcome(look, item).key("outcome")),
+    };
+    // What is over lies on the page itself, and what still runs stands out from it.
+    let fill = if is_active(item.status) {
+        scheme.surface_container_low
+    } else {
+        see_through(scheme.on_surface)
     };
     let key = key_of(&item.id);
     let row = rune::row()
@@ -389,22 +402,15 @@ fn row(state: &State, look: &Look, item: &Download) -> El {
         .py(if look.compact { 8.0 } else { 12.0 })
         .gap(16.0)
         .items_center()
-        .fill(scheme.surface_container_low)
+        .fill(fill)
         .role("listitem")
         .label(item.title.clone())
-        .child(thumbnail(
-            state,
-            look,
-            &item.thumbnail,
-            picture(look),
-            item.mode,
-        ))
+        .child(thumbnail(state, look, &item.thumbnail, picture(look), item.mode).key("picture"))
         .child(said)
-        .child(buttons(state, look, item));
+        .child(buttons(state, look, item).key("buttons"));
     if item.path.is_some() {
         let id = item.id.clone();
         let open = move |state: &mut State| state.send(Msg::OpenFile { id: id.clone() });
-        let fill = scheme.surface_container_low;
         opens(row, look, fill, &key, "Return opens the file", open)
     } else {
         row
@@ -432,12 +438,18 @@ fn moving(look: &Look, item: &Download, run: &Run) -> El {
     } else {
         going(look, &label, Swing::Small)
     };
+    let message = line(&*item.message, type_scale::BODY_SMALL, scheme.primary)
+        .grow(1.0)
+        .key("message");
+    // Where there is no room, the figures alone say that it downloads.
+    let said = !measured || look.room(WIDEST) >= NARROW;
     let mut below = rune::row()
         .w_full()
         .h(16.0)
         .gap(8.0)
         .items_center()
-        .child(line(&*item.message, type_scale::BODY_SMALL, scheme.primary).grow(1.0));
+        .justify_end()
+        .children(said.then_some(message));
     if measured {
         // Wide enough for the longest, so that the words beside it stay where they are.
         below = below.child(
@@ -446,15 +458,16 @@ fn moving(look: &Look, item: &Download, run: &Run) -> El {
                 .color(quiet)
                 .size(200.0, 16.0)
                 .align(Align::End)
-                .live_text(&run.facts),
+                .live_text(&run.facts)
+                .key("facts"),
         );
     }
     rune::col()
         .w_full()
         .mt(4.0)
         .gap(4.0)
-        .child(bar)
-        .child(below)
+        .child(bar.key("bar"))
+        .child(below.key("below"))
 }
 
 /// How it ended, why, and what to do about it.
@@ -512,9 +525,11 @@ fn buttons(state: &State, look: &Look, item: &Download) -> El {
     if item.path.is_some() {
         let open = Button::new(look, key("open"), "Open")
             .kind(Kind::Text)
+            .ground(see_through(look.scheme.primary))
             .on_press(send(|id| Msg::OpenFile { id }))
             .el();
         let folder = IconButton::new(look, key("folder"), &icons::FOLDER_OPEN, "Show in folder")
+            .ground(see_through(look.scheme.on_surface_variant))
             .on_press(send(|id| Msg::OpenFolder { id }))
             .el();
         row = row.child(on_hover(open)).child(on_hover(folder));
@@ -551,15 +566,7 @@ fn buttons(state: &State, look: &Look, item: &Download) -> El {
         "Remove from list",
         send(|id| Msg::Remove { id }),
     ));
-    row.child(more(
-        state,
-        look,
-        &key("more"),
-        &item.title,
-        look.scheme.surface_container_low,
-        0,
-        actions,
-    ))
+    row.child(more(state, look, &key("more"), &item.title, 0, actions))
 }
 
 #[cfg(test)]
