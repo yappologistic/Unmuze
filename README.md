@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/hero.webp" alt="Two windows of Unmuze: a song that is ready to be saved in the light theme, and the library with its covers in the dark theme behind it." width="900">
+  <img src="assets/hero.webp" alt="Two windows of Unmuze: a song that is ready to be saved in the light theme, and the queue with running downloads in the dark theme behind it." width="900">
 </p>
 
 ## What it does

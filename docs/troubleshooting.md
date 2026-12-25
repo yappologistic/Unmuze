@@ -1,11 +1,14 @@
 # Troubleshooting
 
-**A link that worked before fails.** Sites change all the time. Look for a new version of Unmuze in
-Settings: it brings newer tools.
+**A link that worked before fails.** Sites change all the time, and yt-dlp follows. Look for a new
+version of Unmuze in Settings: it knows a newer yt-dlp. Then press **Update** in Settings, Tools.
+A yt-dlp from your system is updated by your system, or press **Install Unmuze's own** there.
 
 **"yt-dlp is missing" or "FFmpeg is missing".** Open Settings, Tools, and press **Install**. If that
 fails, check that you can open github.com. You can also install both with your system's package
 manager; Unmuze finds them on the `PATH`.
+
+**A tool is damaged.** **Reinstall** in Settings, Tools fetches both anew.
 
 **A tool failed its check.** The download did not match the checksum that Unmuze knows, so it was
 thrown away. Try again later. A proxy or a virus scanner that changes files has the same effect.
