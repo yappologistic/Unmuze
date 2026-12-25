@@ -34,7 +34,7 @@ priv fn default_appearance() -> Appearance {
         accent: ACCENT,
         style: "content",
         contrast: "standard",
-        glass: 50,
+        glass: 25,
         motion: "system",
         density: "comfortable",
         scale: 100,

@@ -316,7 +316,7 @@ pub(crate) fn appearance() -> Appearance {
         accent: ACCENT.to_owned(),
         style: "content".to_owned(),
         contrast: "standard".to_owned(),
-        glass: 50,
+        glass: 25,
         motion: "system".to_owned(),
         density: "comfortable".to_owned(),
         scale: 100,

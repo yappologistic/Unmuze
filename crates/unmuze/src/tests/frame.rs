@@ -334,3 +334,65 @@ fn the_field_at_the_top_opens_what_finds_everything() {
         assert!(window.state.palette.is_some(), "{size:?}");
     }
 }
+
+fn scene_named(name: &str) -> fn(&mut State) {
+    let scene = scenes::ALL.iter().find(|(own, _)| *own == name);
+    scene.expect("a scene").1
+}
+
+/// Nothing that scrolls is seen cut in half below the glass, and the end of a page is not faded.
+#[test]
+fn a_page_fades_away_under_the_glass_and_nowhere_else() {
+    for scene in ["library", "settings", "help", "queue"] {
+        let mut window = window((480.0, 700.0), false, scene_named(scene));
+        rest(&mut window);
+        for _ in 0..20 {
+            window.wheel(240.0, 300.0, -500.0);
+            rest(&mut window);
+        }
+        let [_, y, _, height] = rect(&window, "under-glass");
+        let [_, top, _, high] = window.state.look().page();
+        assert!((y + height - top - high).abs() < 0.5, "{scene}");
+        let last = window
+            .elements()
+            .iter()
+            .filter(|el| el.text.is_some() && el.visible[2] > 0.0 && el.visible[3] > 0.0)
+            .filter(|el| el.scrolled[1] > 0.0)
+            .map(|el| el.visible[1] + el.visible[3])
+            .fold(0.0, f32::max);
+        assert!(
+            last > y - 60.0 && last <= y + 0.5,
+            "{scene}: {last} and {y}"
+        );
+    }
+    // The foot of a page is not faded, and at the side the places cover nothing.
+    for (scene, size) in [("download-audio", (480.0, 700.0)), ("library", SIZES[0])] {
+        let window = window(size, false, scene_named(scene));
+        assert_eq!(window.find("under-glass"), None, "{scene}");
+    }
+}
+
+/// Both programs have the defaults written down, since the window opens before the core speaks.
+#[test]
+fn the_window_starts_with_the_look_of_a_new_installation() {
+    let core = include_str!("../../../../core/settings.blood");
+    let from = core.split("fn default_appearance()").nth(1).unwrap();
+    let from = from.split("\n}").next().unwrap();
+    let own = crate::theme::appearance();
+    for (name, value) in [
+        ("glass", own.glass.to_string()),
+        ("scale", own.scale.to_string()),
+        ("labels", own.labels.to_string()),
+        ("style", format!("{:?}", own.style)),
+        ("contrast", format!("{:?}", own.contrast)),
+        ("motion", format!("{:?}", own.motion)),
+        ("density", format!("{:?}", own.density)),
+        ("start_page", format!("{:?}", own.start_page)),
+        ("backdrop", format!("{:?}", own.backdrop)),
+        ("navigation", format!("{:?}", own.navigation)),
+    ] {
+        let line = format!("\n        {name}: {value},");
+        assert!(from.contains(&line), "{line}");
+    }
+    assert!(core.contains(&format!("\"{}\"", own.accent)));
+}

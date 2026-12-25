@@ -254,7 +254,7 @@ fn glass(state: &State, look: &Look, now: u32) -> El {
     let detail = match now {
         0..=10 => "Solid",
         11..=35 => "Frosted",
-        36..=65 => "Clear, as it was designed",
+        36..=65 => "Clear",
         _ => "As clear as it can be read",
     };
     let both = rune::col()

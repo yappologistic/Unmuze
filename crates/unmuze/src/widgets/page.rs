@@ -2,10 +2,11 @@
 //! what scrolls is docked, and a hairline comes under the head once something has gone there.
 
 use rune::{El, ScrollSpec};
+use rusty_glass::{Edge, scroll_edge};
 
 use super::{hairline, line};
 use crate::app::State;
-use crate::theme::{Look, MARGIN};
+use crate::theme::{Look, MARGIN, corner};
 use crate::type_scale;
 
 /// Points between the edge of the page and what floats at it.
@@ -200,10 +201,21 @@ impl<'a> Frame<'a> {
                     .grow(1.0)
                     .min_h(0.0)
                     .children(side)
-                    .child(scroll),
+                    .child(scroll)
+                    .children((below > 0.0).then(|| under_glass(look))),
             )
             .children(foot)
     }
+}
+
+/// Lets what scrolls below the places at the foot fade away, so that no line of it is seen behind
+/// their names or cut in half under them.
+fn under_glass(look: &Look) -> El {
+    // The fade begins where the last line of a page ends when all of it is scrolled.
+    let height = END + look.bar() + EDGE;
+    scroll_edge(Edge::Bottom, look.sheet(), height, EDGE)
+        .key("under-glass")
+        .radius(corner::SHEET)
 }
 
 /// The head of every page, always at the same place: what it is, a few words beside it, and what

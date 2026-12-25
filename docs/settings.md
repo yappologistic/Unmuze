@@ -9,7 +9,7 @@ section that is open once something in it was changed. A section that was put ba
 | Accent | ready-made colours, or six hex digits | `#2f7fc8` |
 | Colours | Clear: greys, and the accent on small things. Calm: a softer accent. Grey: no accent. Vivid, Playful: colour over the whole window | Clear |
 | Background | Plain: one colour. Cover: faint light from the cover of what is open. Accent: from the accent | Plain |
-| Glass | from solid to very clear | 50 % |
+| Glass | from solid over frosted to very clear | 25 %, frosted |
 | Contrast | Standard, Medium, High | Standard |
 | Pages | At the side, At the bottom | At the side |
 | Names of the pages | on, off | on |
