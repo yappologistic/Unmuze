@@ -38,9 +38,9 @@ fn tool_row(look: &Look, tool: &Tool) -> El {
         &tool.message
     };
     let sign = if tool.ready {
-        rune::icon(&icons::CHECK_CIRCLE, 20.0).color(scheme.on_surface_variant)
+        rune::icon(&icons::CIRCLE_CHECK, 20.0).color(scheme.on_surface_variant)
     } else {
-        rune::icon(&icons::ERROR, 20.0).color(scheme.error)
+        rune::icon(&icons::CIRCLE_ALERT, 20.0).color(scheme.error)
     };
     Row::new(look, format!("tool/{}", tool.name), name)
         .detail(&**detail)
@@ -161,9 +161,9 @@ fn update_row(look: &Look, now: &Update) -> El {
         UpdateStage::Failed => Some(check("Try again")),
         UpdateStage::Available => {
             let (label, icon) = if now.can_install {
-                ("Install", &icons::SYSTEM_UPDATE_ALT)
+                ("Install", &icons::MONITOR_DOWN)
             } else {
-                ("Open the page", &icons::OPEN_IN_NEW)
+                ("Open the page", &icons::EXTERNAL_LINK)
             };
             Some(
                 Button::new(look, "update/install", label)
@@ -177,7 +177,7 @@ fn update_row(look: &Look, now: &Update) -> El {
         UpdateStage::Installed => Some(
             Button::new(look, "update/restart", "Restart")
                 .kind(Kind::Filled)
-                .icon(&icons::RESTART_ALT)
+                .icon(&icons::ROTATE_CCW)
                 .on_press(|state: &mut State, tx: &mut Tx| {
                     if let Some(bridge) = &state.bridge {
                         bridge.relaunch(tx);

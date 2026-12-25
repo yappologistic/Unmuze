@@ -85,7 +85,7 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     if queue.items.is_empty() {
         let action = Button::new(look, "to-download", "Add a link")
             .kind(Kind::Filled)
-            .icon(&icons::ADD)
+            .icon(&icons::PLUS)
             .on_press(|state: &mut State| state.go(Page::Download))
             .el();
         return frame.centred().el(placeholder(
@@ -213,9 +213,9 @@ fn second(look: &Look, item: &Download) -> Vec<El> {
     let font = type_scale::SECOND;
     let columns = look.room(WIDEST) >= COLUMNS;
     let (sign, ink) = match item.status {
-        Status::Completed => (Some(&icons::CHECK_CIRCLE), quiet),
-        Status::Failed => (Some(&icons::ERROR), scheme.error),
-        Status::Cancelled => (Some(&icons::CANCEL), quiet),
+        Status::Completed => (Some(&icons::CIRCLE_CHECK), quiet),
+        Status::Failed => (Some(&icons::CIRCLE_ALERT), scheme.error),
+        Status::Cancelled => (Some(&icons::CIRCLE_X), quiet),
         _ => (None, quiet),
     };
     let over = !is_active(item.status);
@@ -332,7 +332,7 @@ fn buttons(state: &State, look: &Look, item: &Download) -> El {
         } else {
             ("cancel", "Cancel", |id| Msg::Cancel { id })
         };
-        let button = IconButton::new(look, key(name), &icons::CLOSE, label)
+        let button = IconButton::new(look, key(name), &icons::X, label)
             .ground(quiet)
             .on_press(send(msg))
             .el();
@@ -356,7 +356,7 @@ fn buttons(state: &State, look: &Look, item: &Download) -> El {
         deeds = deeds.child(on_hover(open)).child(on_hover(folder));
         // For fingers, which hover over nothing.
         actions.push(Action::new(
-            &icons::OPEN_IN_NEW,
+            &icons::EXTERNAL_LINK,
             "Open",
             send(|id| Msg::OpenFile { id }),
         ));
@@ -366,7 +366,7 @@ fn buttons(state: &State, look: &Look, item: &Download) -> El {
             send(|id| Msg::OpenFolder { id }),
         ));
         actions.push(Action::new(
-            &icons::CONTENT_COPY,
+            &icons::COPY,
             "Copy path",
             send(|id| Msg::CopyPath { id }),
         ));
@@ -385,7 +385,7 @@ fn buttons(state: &State, look: &Look, item: &Download) -> El {
         send(|id| Msg::CopySource { id }),
     ));
     actions.push(Action::new(
-        &icons::CLOSE,
+        &icons::X,
         "Remove from list",
         send(|id| Msg::Remove { id }),
     ));

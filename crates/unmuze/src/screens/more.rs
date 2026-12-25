@@ -89,7 +89,7 @@ pub(super) fn more(
 ) -> El {
     let open = state.menu.as_deref() == Some(key);
     let toggled = key.to_owned();
-    let button = IconButton::new(look, key, &icons::MORE_VERT, format!("More for {name}"))
+    let button = IconButton::new(look, key, &icons::ELLIPSIS, format!("More for {name}"))
         .ground(see_through(look.scheme.on_surface_variant))
         .expanded(open)
         .on_press(move |state: &mut State| state.toggle_menu(&toggled))

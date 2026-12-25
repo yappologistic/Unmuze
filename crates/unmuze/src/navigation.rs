@@ -29,10 +29,10 @@ const COUNT: f32 = 5.0;
 fn icon(page: Page) -> &'static Icon {
     match page {
         Page::Download => &icons::DOWNLOAD,
-        Page::Queue => &icons::FORMAT_LIST_BULLETED,
-        Page::Library => &icons::VIDEO_LIBRARY,
+        Page::Queue => &icons::LIST,
+        Page::Library => &icons::LIBRARY,
         Page::Settings => &icons::SETTINGS,
-        Page::Help => &icons::HELP,
+        Page::Help => &icons::CIRCLE_QUESTION_MARK,
     }
 }
 

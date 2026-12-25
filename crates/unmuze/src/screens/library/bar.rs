@@ -68,7 +68,7 @@ fn gone(look: &Look, library: &Library) -> Option<El> {
             .mr(12.0)
             .gap(6.0)
             .items_center()
-            .child(rune::icon(&icons::ERROR, 16.0).color(ink))
+            .child(rune::icon(&icons::CIRCLE_ALERT, 16.0).color(ink))
             .child(line(said, type_scale::SECOND, ink)),
     )
 }
@@ -90,11 +90,11 @@ pub(super) fn whole(state: &State, look: &Look, library: &Library) -> El {
     };
     let whole = vec![
         Action::new(
-            &icons::REFRESH,
+            &icons::REFRESH_CW,
             "Look for the files again",
             |state: &mut State| state.send(Msg::RefreshLibrary),
         ),
-        Action::new(&icons::DELETE, "Clear the library", ask_to_clear).danger(),
+        Action::new(&icons::TRASH_2, "Clear the library", ask_to_clear).danger(),
     ];
     rune::row()
         .gap(4.0)
@@ -104,15 +104,15 @@ pub(super) fn whole(state: &State, look: &Look, library: &Library) -> El {
         } else {
             gone(look, library)
         })
-        .child(view("as-list", &icons::FORMAT_LIST_BULLETED, "List", false))
-        .child(view("as-tiles", &icons::GRID_VIEW, "Tiles", true))
+        .child(view("as-list", &icons::LIST, "List", false))
+        .child(view("as-tiles", &icons::LAYOUT_GRID, "Tiles", true))
         .child(more(state, look, "library/more", "the library", 0, whole))
 }
 
 /// The kind, the search, and what else is asked for.
 pub(super) fn find(state: &State, look: &Look, library: &Library) -> El {
     let clear = (!state.pages.search.text().is_empty()).then(|| {
-        IconButton::new(look, "clear-search", &icons::CLOSE, "Clear the search")
+        IconButton::new(look, "clear-search", &icons::X, "Clear the search")
             .ground(see_through(look.scheme.on_surface_variant))
             .on_press(|state: &mut State| {
                 state.pages.search.put("");
@@ -228,7 +228,7 @@ fn menu(state: &State, look: &Look, library: &Library) -> El {
     let open = state.menu.as_deref() == Some(MENU);
     let toggle = |state: &mut State| state.toggle_menu(MENU);
     let button = if look.room(WIDEST) < NARROW {
-        IconButton::new(look, MENU, &icons::TUNE, "Filter")
+        IconButton::new(look, MENU, &icons::SLIDERS_HORIZONTAL, "Filter")
             .kind(Kind::Outlined)
             .expanded(open)
             .on_press(toggle)
@@ -237,7 +237,7 @@ fn menu(state: &State, look: &Look, library: &Library) -> El {
         Button::new(look, MENU, "Filter")
             .kind(Kind::Outlined)
             .ground(see_through(look.scheme.on_surface))
-            .icon(&icons::TUNE)
+            .icon(&icons::SLIDERS_HORIZONTAL)
             .on_press(toggle)
             .el()
             .expanded(open)
@@ -444,5 +444,5 @@ fn chip(look: &Look, key: &str, label: &str, clear: fn(&mut Filter)) -> El {
         .press_on_return()
         .on_press(move |state: &mut State| filter(state, clear))
         .child(line(label, type_scale::SECOND, ink))
-        .child(rune::icon(&icons::CLOSE, 16.0).color(ink))
+        .child(rune::icon(&icons::X, 16.0).color(ink))
 }

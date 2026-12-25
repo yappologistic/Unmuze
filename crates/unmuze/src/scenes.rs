@@ -1,5 +1,8 @@
 //! Every state of the window with made-up content, for pictures and tests.
 
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
 use rune::Pixels;
 use unmuze_link::protocol::{
     Appearance, Choice, Download, Event, Mode, Notice, NoticeAction, PlatformDefault,
@@ -16,7 +19,7 @@ use crate::theme;
 type Scene = (&'static str, fn(&mut State));
 
 /// The scenes of the window itself, and of Settings and Help.
-const OWN: [Scene; 33] = [
+const OWN: [Scene; 34] = [
     ("palette", |state| {
         fixtures::get("library").unwrap_or(|_| ())(state);
         state.palette = Some(Palette::default());
@@ -148,6 +151,11 @@ const OWN: [Scene; 33] = [
         page(state, Page::Download);
         put(state, Event::Draft(fixtures::draft_empty()));
         put(state, Event::Tools(tools_missing()));
+    }),
+    ("setup-installing", |state| {
+        page(state, Page::Download);
+        put(state, Event::Draft(fixtures::draft_empty()));
+        put(state, Event::Tools(tools_installing()));
     }),
     ("stopped", |state| {
         page(state, Page::Help);
@@ -387,24 +395,83 @@ fn update() -> Update {
 }
 
 /// Pixels of a made-up picture, 16 by 9.
-const WIDE: u32 = 320;
-const HIGH: u32 = 180;
+const WIDE: u16 = 320;
+const HIGH: u16 = 180;
+/// As many different ones there are. Each is kept, and a long playlist goes through them again.
+const MOST: u16 = 30;
 
-/// A made-up picture for one of the addresses of [`fixtures::PICTURE`].
-pub(crate) fn picture(url: &str) -> Option<Pixels> {
-    let at: u32 = url.strip_prefix(fixtures::PICTURE)?.parse().ok()?;
-    let mut rgba = Vec::with_capacity(usize::try_from(WIDE * HIGH * 4).ok()?);
-    let wave = |v: u32| u8::try_from((v % 510).min(510 - v % 510)).unwrap_or(255);
-    for y in 0..HIGH {
-        for x in 0..WIDE {
-            let ring = (x.abs_diff(WIDE / 2).pow(2) + y.abs_diff(HIGH * 2 / 3).pow(2)) / 160;
-            rgba.extend([
-                wave(at * 97 + x / 2 + ring),
-                wave(at * 61 + y),
-                wave(at * 151 + x / 3 + 120),
-                255,
-            ]);
-        }
+/// The sky above and at the horizon, the sun, and the hills from far to near.
+const VIEWS: [[u32; 6]; 6] = [
+    [
+        0x2b_3a55, 0xe8_a87c, 0xff_e3b8, 0x9a_6a6a, 0x5c_4658, 0x2c_2a3c,
+    ],
+    [
+        0x8f_b8c9, 0xe9_efe6, 0xff_ffff, 0x9d_b8ac, 0x5f_8a7b, 0x2f_5249,
+    ],
+    [
+        0x1c_2433, 0x4a_6076, 0xf2_ead3, 0x3b_4d5f, 0x28_3646, 0x16_1e2a,
+    ],
+    [
+        0xd9_c7a8, 0xf3_e7d0, 0xff_f8ea, 0xc7_9f73, 0x9b_6b48, 0x5d_3f30,
+    ],
+    [
+        0x5b_5a86, 0xd8_a7b1, 0xff_e6d5, 0x8d_7198, 0x5a_4c78, 0x32_2d50,
+    ],
+    [
+        0x3f_6f7c, 0xbf_d8c8, 0xff_f3c9, 0x6f_9a8f, 0x3e_6a68, 0x1e_3d42,
+    ],
+];
+
+fn parts(rgb: u32) -> [f32; 3] {
+    let [_, parts @ ..] = rgb.to_be_bytes();
+    parts.map(f32::from)
+}
+
+fn mix(mut one: [f32; 3], other: [f32; 3], share: f32) -> [f32; 3] {
+    for (one, other) in one.iter_mut().zip(other) {
+        *one += (other - *one) * share;
     }
-    Some(Pixels::from_rgba(WIDE, HIGH, rgba))
+    one
+}
+
+/// A made-up picture for one of the addresses of [`fixtures::PICTURE`]: hills below a sun.
+pub(crate) fn picture(url: &str) -> Option<Pixels> {
+    /// Every scene has the same few, and the tests open hundreds of scenes.
+    static DRAWN: Mutex<BTreeMap<u16, Pixels>> = Mutex::new(BTreeMap::new());
+
+    let at: u16 = url.strip_prefix(fixtures::PICTURE)?.parse().ok()?;
+    let at = at % MOST;
+    let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(picture) = drawn.get(&at) {
+        return Some(picture.clone());
+    }
+    let picture = draw(at)?;
+    drawn.insert(at, picture.clone());
+    Some(picture)
+}
+
+fn draw(at: u16) -> Option<Pixels> {
+    let [above, horizon, sun, hills @ ..] = VIEWS.get(usize::from(at) % VIEWS.len())?.map(parts);
+    let turn = f32::from(at % 97) * 1.7;
+    let [sun_x, sun_y] = [90.0 + turn.sin().abs() * 140.0, 62.0 + turn.cos() * 18.0];
+    let mut rgba = Vec::with_capacity(usize::from(WIDE) * usize::from(HIGH) * 4);
+    for (y, x) in (0..HIGH).flat_map(|y| (0..WIDE).map(move |x| (f32::from(y), f32::from(x)))) {
+        let mut color = mix(above, horizon, (y / 130.0).min(1.0));
+        let away = (x - sun_x).hypot(y - sun_y);
+        color = mix(color, sun, (1.0 - away / 110.0).max(0.0) * 0.35);
+        color = mix(color, sun, (19.0 - away).clamp(0.0, 1.0));
+        for (far, hill) in [0.0_f32, 1.0, 2.0].into_iter().zip(hills) {
+            let along = x * (0.011 + far * 0.004) + turn * (1.0 + far);
+            let top = 104.0 + far * 24.0 + along.sin() * 15.0 + (along * 2.3).sin() * 5.0;
+            color = mix(color, hill, (y - top).clamp(0.0, 1.0));
+        }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "from 0 to 255"
+        )]
+        rgba.extend(color.map(|part| part as u8));
+        rgba.push(255);
+    }
+    Some(Pixels::from_rgba(u32::from(WIDE), u32::from(HIGH), rgba))
 }

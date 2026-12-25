@@ -18,6 +18,8 @@ mod table;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
+
 use unmuze_link::protocol::{Download, Draft, DraftStage, Event, Grouping, Library, Queue, Record};
 
 use self::field::Field;
@@ -26,7 +28,7 @@ use self::pick::Anchor;
 use self::running::Runs;
 
 /// How many files the Download page shows again.
-const RECENT: usize = 3;
+const RECENT: usize = 5;
 
 /// What went into the queue last, for the line that says so on the page it came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +84,7 @@ impl Pages {
     }
 
     /// Keeps the newest files. A library that is filtered or grouped by something else than the
-    /// date does not begin with them, and says nothing here but that all is gone.
+    /// date does not begin with them, and says nothing here but which of them are gone.
     fn lately(&mut self, library: &Library) {
         let by_date = matches!(library.filter.grouping, Grouping::None | Grouping::Date);
         if library.total == 0 {
@@ -94,6 +96,14 @@ impl Pages {
                 .take(RECENT)
                 .cloned()
                 .collect();
+        } else {
+            let shown = library.groups.iter().flat_map(|group| &group.records);
+            let there: BTreeSet<_> = shown
+                .chain(&library.hidden)
+                .filter(|record| !record.missing)
+                .map(|record| &record.id)
+                .collect();
+            self.recent.retain(|record| there.contains(&record.id));
         }
     }
 
@@ -191,10 +201,18 @@ mod keeping {
         assert!(first.is_some());
 
         let mut part = all.clone();
-        part.groups[0].records.drain(..6);
+        part.hidden = part.groups[0].records.drain(..6).collect();
         part.shown = 6;
-        pages.on_event(&Event::Library(part));
+        pages.on_event(&Event::Library(part.clone()));
         assert_eq!(newest(&pages), first, "filtered");
+        part.hidden.remove(0);
+        part.total = 11;
+        pages.on_event(&Event::Library(part));
+        assert!(
+            newest(&pages).is_some() && newest(&pages) != first,
+            "removed"
+        );
+        pages.on_event(&Event::Library(all.clone()));
 
         let mut turned = all;
         turned.filter.grouping = Grouping::Platform;

@@ -2,9 +2,8 @@
 //! what scrolls is docked, and a hairline comes under the head once something has gone there.
 
 use rune::{El, ScrollSpec};
-use rusty_glass::components::Ground;
 
-use super::{hairline, line, renewal, setup};
+use super::{hairline, line};
 use crate::app::State;
 use crate::theme::{Look, MARGIN};
 use crate::type_scale;
@@ -26,6 +25,7 @@ pub(crate) struct Frame<'a> {
     key: &'static str,
     title: String,
     detail: String,
+    head: Option<El>,
     actions: Option<El>,
     bar: Option<El>,
     side: Option<(f32, El)>,
@@ -48,6 +48,7 @@ impl<'a> Frame<'a> {
             key,
             title: title.into(),
             detail: String::new(),
+            head: None,
             actions: None,
             bar: None,
             side: None,
@@ -66,6 +67,12 @@ impl<'a> Frame<'a> {
     /// A count or a few quiet words beside the title.
     pub(crate) fn detail(mut self, words: impl Into<String>) -> Self {
         self.detail = words.into();
+        self
+    }
+
+    /// What stands in the head in place of a title.
+    pub(crate) fn head(mut self, el: El) -> Self {
+        self.head = Some(el);
         self
     }
 
@@ -108,8 +115,11 @@ impl<'a> Frame<'a> {
                 .gap(look.gap())
                 .items_center()
         };
-        let head =
-            (!self.title.is_empty()).then(|| head(look, self.title, self.detail, self.actions));
+        let head = match self.head {
+            Some(own) => Some(across().key("head").h(HEAD).child(own)),
+            None if self.title.is_empty() => None,
+            None => Some(head(look, self.title, self.detail, self.actions)),
+        };
         let bar = self
             .bar
             .map(|bar| across().key("controls").h(CONTROLS).child(bar));
@@ -142,11 +152,7 @@ impl<'a> Frame<'a> {
             .filter(|(there, _)| *there)
             .fold(height - 1.0, |left, (_, points)| left - points);
 
-        let mut column = rune::col().w_full().min_w(0.0).children(
-            (self.key == "download")
-                .then(|| setup(state, look).or_else(|| renewal(state, look)))
-                .flatten(),
-        );
+        let mut column = rune::col().w_full().min_w(0.0);
         column = if self.centred {
             column.min_h((seen - above - below - END).max(0.0)).child(
                 rune::col()
@@ -223,25 +229,4 @@ fn head(look: &Look, title: String, detail: String, actions: Option<El>) -> El {
                 .children(detail),
         )
         .children(actions)
-}
-
-/// A bar of glass that floats over a list, `width` by `height`. `fill` gets the ground, for what
-/// stands on it: `ground.ink()` for words, and the framework's `Button::on(ground)`.
-pub(crate) fn foot_bar(
-    state: &State,
-    look: &Look,
-    key: &str,
-    [width, height]: [f32; 2],
-    fill: impl FnOnce(&Ground<'_>) -> El,
-) -> El {
-    let mut group = state.glass.group(key);
-    let glass = look.glass();
-    let piece = group
-        .piece(key, glass)
-        .size(width, height)
-        .radius((height * 0.5).min(32.0));
-    let ground = Ground::new(&look.scheme, &state.glass, glass, &piece.ink());
-    let content = fill(&ground);
-    let piece = piece.child(content).el();
-    group.el(rune::row().child(piece))
 }

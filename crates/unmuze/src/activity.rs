@@ -210,8 +210,8 @@ fn running(state: &State, look: &Look) -> Option<El> {
     let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
     let desk = look.desk();
     let sign = match now.phase {
-        Phase::Over { failed: 0 } => Some((&icons::CHECK_CIRCLE, quiet)),
-        Phase::Over { .. } => Some((&icons::ERROR, scheme.error)),
+        Phase::Over { failed: 0 } => Some((&icons::CIRCLE_CHECK, quiet)),
+        Phase::Over { .. } => Some((&icons::CIRCLE_ALERT, scheme.error)),
         Phase::Running(_) | Phase::Away => None,
     };
     let button = rune::row()

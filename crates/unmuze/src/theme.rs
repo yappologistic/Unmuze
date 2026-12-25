@@ -60,7 +60,7 @@ const ACCENTED: [f64; 2] = [44.0, 66.0];
 const READABLE: f32 = 4.5;
 
 /// The contrast of two colours, from 1 to 21.
-fn ratio(one: Color, other: Color) -> f32 {
+pub(crate) fn ratio(one: Color, other: Color) -> f32 {
     let (one, other) = (one.luminance() + 0.05, other.luminance() + 0.05);
     one.max(other) / one.min(other)
 }
@@ -212,11 +212,6 @@ impl Look {
         (width - 2.0 * MARGIN).clamp(0.0, widest)
     }
 
-    /// A setting has room for its control at its end, and not only below its name.
-    pub(crate) fn is_wide(&self) -> bool {
-        self.room(f32::INFINITY) >= 500.0
-    }
-
     /// The height of a button, a field in a row and a chip.
     pub(crate) fn control(&self) -> f32 {
         if self.compact { 28.0 } else { 32.0 }
@@ -227,12 +222,12 @@ impl Look {
         if self.compact { 32.0 } else { 36.0 }
     }
 
-    /// The least height of a row with two lines of text, and of one with one.
+    /// The least height of a row with two lines of text.
     pub(crate) fn row(&self) -> f32 {
         if self.compact { 44.0 } else { 52.0 }
     }
 
-    #[expect(dead_code, reason = "no list has rows of one line yet")]
+    /// The same with one line.
     pub(crate) fn row_line(&self) -> f32 {
         if self.compact { 30.0 } else { 36.0 }
     }
@@ -242,20 +237,9 @@ impl Look {
         if self.compact { 8.0 } else { 12.0 }
     }
 
-    /// Points between the edge of a filled box and what is in it.
-    pub(crate) fn inset(&self) -> f32 {
-        if self.compact { 12.0 } else { 16.0 }
-    }
-
     /// Points between two parts of a page.
     pub(crate) fn between(&self) -> f32 {
         if self.compact { 16.0 } else { 24.0 }
-    }
-
-    /// The corner of a filled box in the page.
-    #[expect(clippy::unused_self, reason = "read like the other sizes")]
-    pub(crate) fn corner(&self) -> f32 {
-        corner::MENU
     }
 }
 
@@ -703,6 +687,43 @@ mod tests {
             }
             for color in [look.desk(), look.sheet(), look.raised(), look.main.0] {
                 assert!(grey(color), "{theme}: {color:?}");
+            }
+        }
+    }
+
+    /// White, black and greys have a hue too, which nobody chose.
+    #[test]
+    fn an_accent_without_colour_gives_none_to_the_window() {
+        let grey = |c: Color| (c.r - c.g).abs() < 0.002 && (c.g - c.b).abs() < 0.002;
+        for accent in ["#ffffff", "#000000", "#808080", "#7f8081"] {
+            for dark in [false, true] {
+                let typed = Appearance {
+                    accent: accent.to_owned(),
+                    ..appearance()
+                };
+                assert!(grey(scheme(&typed, 0.0, dark).primary), "{accent} {dark}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_calm_accent_has_less_colour_and_keeps_some() {
+        for (accent, _) in ACCENTS {
+            for dark in [false, true] {
+                let chroma = |style: &str| {
+                    let chosen = Appearance {
+                        accent: accent.to_owned(),
+                        style: style.to_owned(),
+                        ..appearance()
+                    };
+                    Hct::of(scheme(&chosen, 0.0, dark).primary).chroma
+                };
+                let (calm, clear) = (chroma("tonalSpot"), chroma("content"));
+                assert!(
+                    calm <= 27.0 && calm <= clear + 0.5,
+                    "{accent}: {calm} of {clear}"
+                );
+                assert!(calm > 8.0 || clear < 12.0, "{accent}: {calm} of {clear}");
             }
         }
     }

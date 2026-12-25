@@ -2,39 +2,29 @@
 //! without them. For most people it is the first thing Unmuze says.
 
 use rune::El;
-use rusty_glass::material3::shape;
 use unmuze_link::protocol::{Msg, Tool, Tools};
 
-use super::{Button, Kind, line, progress, words};
+use super::{Button, Kind, hairline, line, progress, words};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
 
-/// A card with both tools and the one button that helps, or nothing when they are there.
+/// Both tools and the one button that helps, or nothing when they are there.
 pub(crate) fn setup(state: &State, look: &Look) -> Option<El> {
     let tools = &*state.core.tools;
     if !tools.checked || tools.ready {
         return None;
     }
     let scheme = &look.scheme;
+    let quiet = scheme.on_surface_variant;
     let (title, detail) = greeting(tools, state.core.library.total == 0);
     let head = rune::col()
         .w_full()
         .gap(4.0)
-        .child(
-            words(
-                title,
-                type_scale::HEADLINE_SMALL_EMPHASIZED,
-                scheme.on_surface,
-            )
-            .role("heading"),
-        )
-        .child(words(
-            detail,
-            type_scale::BODY_MEDIUM,
-            scheme.on_surface_variant,
-        ));
+        .mb(16.0)
+        .child(words(title, type_scale::TITLE, scheme.on_surface).role("heading"))
+        .child(words(detail, type_scale::TEXT, quiet));
     let button = if tools.installing {
         Button::new(look, "setup/cancel", "Cancel")
             .kind(Kind::Outlined)
@@ -46,36 +36,26 @@ pub(crate) fn setup(state: &State, look: &Look) -> Option<El> {
             .busy(tools.checking)
             .on_press(|state: &mut State| state.send(Msg::InstallTools))
     };
+    let promise = "They stay in Unmuze's own folder and change nothing else on this computer.";
     let foot = rune::row()
         .w_full()
+        .mt(16.0)
         .items_center()
-        .gap(16.0)
-        .child(
-            words(
-                "They stay in Unmuze's own folder and change nothing else on this computer.",
-                type_scale::BODY_SMALL,
-                scheme.on_surface_variant,
-            )
-            .grow(1.0),
-        )
+        .gap(24.0)
+        .child(words(promise, type_scale::META, quiet).grow(1.0))
         .child(button.el());
+    let parts = tools.items.iter().flat_map(|tool| {
+        let part = part(look, tools, tool);
+        [part, hairline(look)]
+    });
     Some(
         rune::col()
             .key("setup")
             .w_full()
-            .padding(look.inset())
-            .gap(16.0)
-            .mb(look.between())
-            .radius(shape::EXTRA_LARGE)
-            .fill(scheme.surface_container_low)
             .role("status")
             .child(head)
-            .child(
-                rune::row()
-                    .w_full()
-                    .gap(8.0)
-                    .children(tools.items.iter().map(|tool| part(look, tools, tool))),
-            )
+            .child(hairline(look))
+            .children(parts)
             .child(foot),
     )
 }
@@ -109,7 +89,7 @@ pub(crate) fn renewal(state: &State, look: &Look) -> Option<El> {
         .w_full()
         .gap(16.0)
         .items_center()
-        .child(words(said, type_scale::BODY_MEDIUM, scheme.on_surface_variant).grow(1.0))
+        .child(words(said, type_scale::TEXT, scheme.on_surface_variant).grow(1.0))
         .child(button.el());
     let bar = tools
         .installing
@@ -118,13 +98,9 @@ pub(crate) fn renewal(state: &State, look: &Look) -> Option<El> {
         rune::col()
             .key("renewal")
             .w_full()
-            .pl(look.inset())
-            .pr(12.0)
-            .py(8.0)
             .gap(8.0)
-            .radius(shape::LARGE_INCREASED)
-            .fill(scheme.surface_container_low)
             .role("status")
+            .child(hairline(look).mb(4.0))
             .child(row)
             .children(bar),
     )
@@ -174,40 +150,27 @@ fn part(look: &Look, tools: &Tools, tool: &Tool) -> El {
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
     let end = if tool.ready {
-        rune::icon(&icons::CHECK_CIRCLE_FILLED, 20.0).color(scheme.primary)
+        rune::icon(&icons::CHECK, 18.0).color(quiet)
+    } else if tools.installing {
+        progress(look, &tool.name, tool.fraction).w(96.0)
     } else if tool.bytes > 0 {
-        line(size(tool.bytes), type_scale::LABEL_MEDIUM, quiet)
+        line(size(tool.bytes), type_scale::TEXT, quiet)
     } else {
         rune::el()
     };
-    let bar = (tools.installing && !tool.ready).then(|| progress(look, &tool.name, tool.fraction));
-    rune::col()
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
-        .px(16.0)
-        .py(12.0)
-        .gap(4.0)
-        .radius(shape::LARGE)
-        .fill(scheme.surface_container_high)
+    rune::row()
+        .key(format!("setup/{}", tool.name))
+        .w_full()
+        .min_h(if look.compact { 40.0 } else { 48.0 })
+        .gap(12.0)
+        .items_center()
+        .child(line(&*tool.name, type_scale::LABEL, scheme.on_surface).w(72.0))
         .child(
-            rune::row()
-                .w_full()
-                .h(20.0)
-                .gap(8.0)
-                .items_center()
-                .child(
-                    line(
-                        &*tool.name,
-                        type_scale::TITLE_SMALL_EMPHASIZED,
-                        scheme.on_surface,
-                    )
-                    .grow(1.0),
-                )
-                .child(end),
+            words(&*tool.purpose, type_scale::TEXT, quiet)
+                .min_w(0.0)
+                .grow(1.0),
         )
-        .child(words(&*tool.purpose, type_scale::BODY_SMALL, quiet))
-        .children(bar.map(|bar| bar.mt(8.0)))
+        .child(end)
 }
 
 #[cfg(test)]

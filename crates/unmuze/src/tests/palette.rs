@@ -1,5 +1,7 @@
 //! The field that finds everything.
 
+use unmuze_link::protocol::{Filter, Library, Mode};
+
 use super::*;
 
 /// Opens the palette over a full library, with `words` in its field.
@@ -60,4 +62,53 @@ fn only_the_palette_gets_keys_while_it_is_open() {
     // And the keys of the window work again.
     press(&mut window, Key::Command('2'), true);
     assert_eq!(window.state.page, Page::Queue);
+}
+
+#[test]
+fn a_search_for_a_new_version_shows_its_answer() {
+    let mut window = searching("look for a new version");
+    press(&mut window, Key::Enter, false);
+    assert!(sent(&window).contains(&Msg::CheckUpdate));
+    assert_eq!(window.state.page, Page::Settings);
+    assert_eq!(*window.state.settings.section(), Section::Updates);
+}
+
+#[test]
+fn a_search_from_the_palette_goes_through_the_whole_library() {
+    let mut window = searching("");
+    window.update(|state, tx| {
+        let mut library = Library::clone(&state.core.library);
+        library.filter.mode = Some(Mode::Video);
+        library.filter.grouping = Grouping::Platform;
+        state.apply(Event::Library(library), tx);
+    });
+    for letter in "zzz".chars() {
+        press(&mut window, Key::Text(letter.into()), false);
+    }
+    press(&mut window, Key::Enter, false);
+    let filter = Filter {
+        query: "zzz".to_owned(),
+        grouping: Grouping::Platform,
+        ..Filter::default()
+    };
+    assert!(sent(&window).contains(&Msg::SetFilter(filter)));
+}
+
+#[test]
+fn nothing_opens_over_a_question_or_a_core_that_stopped() {
+    let mut window = window((1120.0, 3000.0), false, settings);
+    reset(&mut window, 1);
+    rest(&mut window);
+    press(&mut window, Key::Command('k'), true);
+    assert!(window.state.palette.is_none() && window.state.ask.is_some());
+
+    let mut window = self::window(SIZES[0], false, |state| {
+        fixtures::get("library").expect("a scene")(state);
+        state.dead = Some(Dead {
+            message: "It is gone.".to_owned(),
+            detail: String::new(),
+        });
+    });
+    press(&mut window, Key::Command('k'), true);
+    assert!(window.state.palette.is_none());
 }

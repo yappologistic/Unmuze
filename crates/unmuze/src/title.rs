@@ -35,7 +35,7 @@ fn bar(look: &Look, insets: ChromeInsets) -> El {
         } else {
             "Unfold the side"
         };
-        IconButton::new(look, "fold", &icons::DOCK_TO_RIGHT, does)
+        IconButton::new(look, "fold", &icons::PANEL_LEFT, does)
             .ground(look.desk())
             .on_press(|state: &mut State, tx: &mut Tx| {
                 // Short, and all of the window on one curve: the page grows by what the side loses.
