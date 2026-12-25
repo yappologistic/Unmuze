@@ -1,0 +1,24 @@
+[package]
+name = "unmuze"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rune.workspace = true
+rusty-glass.workspace = true
+unmuze-host.workspace = true
+unmuze-link.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[features]
+# Draws scenes with made-up content to a file: --snap out.png --scene queue. Never in a package.
+snap = ["rune/tooling"]
+
+[lints]
+workspace = true

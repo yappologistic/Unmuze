@@ -1,0 +1,272 @@
+//! The pages of the window.
+
+pub(crate) mod download;
+pub(crate) mod field;
+#[cfg(any(test, feature = "snap"))]
+pub(crate) mod fixtures;
+pub(crate) mod help;
+pub(crate) mod library;
+mod more;
+mod names;
+mod options;
+mod pick;
+mod playlist;
+pub(crate) mod queue;
+mod running;
+pub(crate) mod settings;
+#[cfg(test)]
+mod tests;
+mod wave;
+
+use unmuze_link::protocol::{Download, Draft, DraftStage, Event, Grouping, Library, Queue, Record};
+
+use self::field::Field;
+use self::library::pick::Picked;
+use self::pick::Anchor;
+use self::running::Runs;
+
+/// How many files the Download page shows again.
+const RECENT: usize = 3;
+
+/// What went into the queue last, for the line that says so on the page it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Sent {
+    title: String,
+    /// Items of a playlist, or 0 for one thing alone.
+    items: u32,
+    /// Its downloads, as soon as the queue has them.
+    ids: Vec<String>,
+}
+
+/// What the Download, Queue and Library pages keep for themselves.
+#[derive(Debug, Default)]
+pub(crate) struct Pages {
+    pub(crate) link: Field,
+    pub(crate) file_name: Field,
+    pub(crate) search: Field,
+    anchor: Anchor,
+    runs: Runs,
+    /// Start was pressed, and the core has not emptied the page yet.
+    starting: Option<Sent>,
+    sent: Option<Sent>,
+    /// The newest files of the library, for the page where the next link goes.
+    recent: Vec<Record>,
+    /// "More options" is open.
+    further: bool,
+    picked: Picked,
+    /// The library shows tiles in place of rows.
+    tiles: bool,
+}
+
+impl Pages {
+    /// Takes in what the core said. False when only values moved that their rows are bound to, so
+    /// that no page has to be built again.
+    pub(crate) fn on_event(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Draft(draft) => self.draft(draft),
+            Event::Queue(queue) => self.queue(queue),
+            // The core is a new one, and knows nothing of what the last one was asked.
+            Event::Ready { .. } => {
+                self.starting = None;
+                self.sent = None;
+            }
+            Event::Progress(step) => return self.runs.step(step),
+            Event::Library(library) => {
+                self.search.answered(&library.filter.query);
+                self.picked.answered(library);
+                self.lately(library);
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Keeps the newest files. A library that is filtered or grouped by something else than the
+    /// date does not begin with them, and says nothing here but that all is gone.
+    fn lately(&mut self, library: &Library) {
+        let by_date = matches!(library.filter.grouping, Grouping::None | Grouping::Date);
+        if library.total == 0 {
+            self.recent.clear();
+        } else if by_date && library.shown == library.total {
+            let records = library.groups.iter().flat_map(|group| &group.records);
+            self.recent = records
+                .filter(|record| !record.missing)
+                .take(RECENT)
+                .cloned()
+                .collect();
+        }
+    }
+
+    fn queue(&mut self, queue: &Queue) {
+        let active = |item: &&Download| running::is_active(item.status);
+        if let Some(sent) = self.starting.as_mut().or(self.sent.as_mut())
+            && sent.ids.is_empty()
+        {
+            let fresh = |item: &&Download| self.runs.get(&item.id).is_none();
+            let items = queue.items.iter().filter(active).filter(fresh);
+            sent.ids = items.map(|item| item.id.clone()).collect();
+        }
+        // It is told of only while it waits or runs. Then it is among the newest files.
+        self.sent = self.sent.take().filter(|sent| {
+            queue
+                .items
+                .iter()
+                .filter(active)
+                .any(|item| sent.ids.is_empty() || sent.ids.contains(&item.id))
+        });
+        self.runs.queue(queue);
+    }
+
+    /// Shows a link in the field. The core is told by whoever puts it there.
+    pub(crate) fn put_link(&mut self, link: &str) {
+        self.starting = None;
+        self.link.put(link);
+    }
+
+    fn draft(&mut self, draft: &Draft) {
+        self.link.answered(&draft.url);
+        self.file_name.answered(&draft.options.file_name);
+        match draft.stage {
+            DraftStage::Empty if draft.url.is_empty() => {
+                if let Some(sent) = self.starting.take() {
+                    self.sent = Some(sent);
+                }
+            }
+            // Start was refused, or the next link is on its way.
+            _ => {
+                self.starting = None;
+                self.sent = None;
+            }
+        }
+        if draft.stage != DraftStage::Playlist {
+            self.anchor.forget();
+        }
+    }
+
+    /// Start is pressed with this on the page.
+    fn start(&mut self, draft: &Draft) {
+        self.starting = match (&draft.playlist, &draft.media) {
+            (Some(playlist), _) => Some(Sent {
+                title: playlist.title.clone(),
+                items: playlist.selected,
+                ids: Vec::new(),
+            }),
+            (None, Some(media)) => Some(Sent {
+                title: media.title.clone(),
+                items: 0,
+                ids: Vec::new(),
+            }),
+            (None, None) => None,
+        };
+    }
+}
+
+#[cfg(test)]
+mod keeping {
+    use unmuze_link::protocol::{Mode, Progress, Status};
+
+    use super::*;
+
+    #[test]
+    fn what_went_into_the_queue_is_told_until_the_next_link() {
+        let mut pages = Pages::default();
+        let draft = fixtures::draft_playlist(12, 4);
+        pages.on_event(&Event::Draft(draft.clone()));
+        pages.start(&draft);
+        assert_eq!(pages.sent, None, "not before the core took it");
+        pages.on_event(&Event::Draft(fixtures::draft_empty()));
+        assert_eq!(pages.sent.as_ref().map(|sent| sent.items), Some(9));
+        assert_eq!(pages.link.text(), "");
+        pages.on_event(&Event::Draft(fixtures::draft_typed()));
+        assert_eq!(pages.sent, None);
+    }
+
+    /// Start was pressed on one thing with this title, and `next` was heard.
+    fn after_start(next: &[Event]) -> Option<String> {
+        let mut pages = Pages::default();
+        let draft = fixtures::draft_single(0, Mode::Audio);
+        pages.on_event(&Event::Draft(draft.clone()));
+        // Something else runs already.
+        pages.on_event(&Event::Queue(fixtures::queue(&[Status::Downloading])));
+        pages.start(&draft);
+        for event in next {
+            pages.on_event(event);
+        }
+        pages.sent.map(|sent| sent.title)
+    }
+
+    #[test]
+    fn it_is_told_of_only_while_it_waits_or_runs() {
+        let queue = |own| {
+            let mut queue = fixtures::queue(&[Status::Downloading, own]);
+            queue.active = 1 + u32::from(own == Status::Waiting);
+            Event::Queue(queue)
+        };
+        let empty = || Event::Draft(fixtures::draft_empty());
+        let title = Some("Glass Harbour".to_owned());
+        for start in [
+            [empty(), queue(Status::Waiting)],
+            [queue(Status::Waiting), empty()],
+        ] {
+            assert_eq!(after_start(&start), title);
+            let mut all = start.to_vec();
+            all.push(queue(Status::Completed));
+            assert_eq!(after_start(&all), None, "the other one still runs");
+        }
+    }
+
+    #[test]
+    fn a_start_that_came_to_nothing_is_forgotten() {
+        let empty = || Event::Draft(fixtures::draft_empty());
+        let refused = Event::Draft(fixtures::draft_no_folder());
+        assert_eq!(after_start(&[refused, empty()]), None);
+        let version = String::new();
+        assert_eq!(after_start(&[Event::Ready { version }, empty()]), None);
+
+        let mut pages = Pages::default();
+        pages.start(&fixtures::draft_single(0, Mode::Audio));
+        pages.put_link("");
+        pages.on_event(&empty());
+        assert_eq!(pages.sent, None, "the link was cleared by hand");
+    }
+
+    #[test]
+    fn an_emptied_page_does_not_claim_that_something_was_sent() {
+        let mut pages = Pages::default();
+        pages.on_event(&Event::Draft(fixtures::draft_single(0, Mode::Audio)));
+        pages.on_event(&Event::Draft(fixtures::draft_empty()));
+        assert_eq!(pages.sent, None);
+    }
+
+    #[test]
+    fn a_step_of_a_download_builds_no_page() {
+        let mut pages = Pages::default();
+        assert!(pages.on_event(&Event::Queue(fixtures::queue_mixed())));
+        let step = Progress {
+            id: "d0".into(),
+            status: Status::Downloading,
+            message: "Downloading".into(),
+            fraction: 0.7,
+            speed: "2.6 MB/s".into(),
+            eta: "0:09 left".into(),
+            total: 0.5,
+        };
+        assert!(!pages.on_event(&Event::Progress(step)));
+    }
+
+    #[test]
+    fn an_answer_to_an_old_link_does_not_replace_a_newer_one() {
+        let mut pages = Pages::default();
+        pages.link.edit.focused = true;
+        for text in ["https://a", "https://ab"] {
+            text.clone_into(&mut pages.link.edit.text);
+            assert!(pages.link.typed().is_some());
+        }
+        let late = Draft {
+            url: "https://a".into(),
+            ..Draft::default()
+        };
+        pages.on_event(&Event::Draft(late));
+        assert_eq!(pages.link.text(), "https://ab");
+    }
+}

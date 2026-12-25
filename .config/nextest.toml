@@ -1,0 +1,4 @@
+[profile.default]
+# A test that waits for a process that never answers fails here, and says which one it was.
+slow-timeout = { period = "30s", terminate-after = 4 }
+fail-fast = false
