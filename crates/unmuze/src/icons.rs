@@ -25,20 +25,15 @@ pub(crate) static SPINNER: Icon = Icon {
     body: r#"<path d="M12 3.500a8.500 8.500 0 1 1-8.500 8.500" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
-/// A cat that sits and waits, for a page with nothing in it. Drawn for this window.
-pub(crate) static CAT: Icon = Icon {
-    name: "CAT",
+/// The mark of the app in one line, for a page with nothing in it: a U of glass with light in its
+/// foot.
+pub(crate) static MARK: Icon = Icon {
+    name: "MARK",
     view: 128.0,
     body: concat!(
         r#"<g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">"#,
-        // The head and what is in the face.
-        r#"<path d="M40 40 37 15l19 13q8-2 16 0l19-13-3 25q6 10 0 20-8 12-24 12T40 60q-6-10 0-20Z"/>"#,
-        r#"<path d="M49 48q4 5 9 0M70 48q5 5 9 0M61 56h6l-3 3.500ZM64 60q-2 4-6 3M64 60q2 4 6 3"/>"#,
-        r#"<path d="m31 52-12-3M31 58l-12 2M97 52l12-3M97 58l12 2"/>"#,
-        // The collar, the body with its paws, and the tail.
-        r#"<path d="M46 71q18 9 36 0M64 76v4"/>"#,
-        r#"<path d="M45 76q-9 20-4 34 1 4 6 4h34q5 0 6-4 5-14-4-34M56 114v-14M72 114v-14"/>"#,
-        r#"<path d="M88 112q24 0 23-19-1-13-12-11"/>"#,
+        r#"<path d="M24 25h31v40a9 9 0 0 0 18 0V25h31v40a40 40 0 0 1-80 0Z"/>"#,
+        r#"<path d="M94 65a30 30 0 0 1-30 30"/>"#,
         "</g>"
     ),
 };

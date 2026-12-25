@@ -13,7 +13,7 @@ use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
-    Button, Frame, IconButton, Kind, TextField, badge, hairline, line, mascot, renewal, section,
+    Button, Frame, IconButton, Kind, TextField, badge, hairline, line, mark, renewal, section,
     setup, skeleton, thumbnail, words,
 };
 
@@ -148,7 +148,7 @@ fn start(state: &State, look: &Look, draft: &Draft) -> El {
         .gap(12.0)
         .mb(16.0)
         .items_center()
-        .child(mascot(look, 32.0))
+        .child(mark(look, 32.0))
         .child(
             words(
                 "Paste a link to save it",

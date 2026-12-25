@@ -19,7 +19,7 @@ pub(crate) use page::{EDGE, Frame, HEAD};
 pub(crate) use row::{Row, list_row, part, section};
 pub(crate) use setup::{renewal, setup};
 pub(crate) use show::{
-    COMMAND, badge, hairline, keycap, live_progress, mascot, placeholder, progress, skeleton,
+    COMMAND, badge, hairline, keycap, live_progress, mark, placeholder, progress, skeleton,
     spinner, thumbnail, working,
 };
 pub(crate) use switch::switch;
