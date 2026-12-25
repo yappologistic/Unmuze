@@ -5,27 +5,29 @@ namespace unmuze_core
 priv const MAX_FORMATS: u64 = 120
 
 priv const AUDIO_PRESETS: [(str, str, str); 6] = [
-    ("best", "Best", "Highest-quality MP3 for broad compatibility"),
-    ("balanced", "Balanced", "Smaller M4A for everyday listening"),
-    ("audio-mp3", "MP3", "Compatible audio file"),
-    ("audio-m4a", "M4A", "Efficient AAC audio file"),
-    ("audio-opus", "Opus", "Efficient modern audio file"),
-    ("audio-wav", "WAV", "Uncompressed audio file"),
+    ("best", "Best", "MP3, plays everywhere"),
+    ("balanced", "Balanced", "M4A, smaller file"),
+    ("audio-mp3", "MP3", "MP3, plays everywhere"),
+    ("audio-m4a", "M4A", "M4A, best quality"),
+    ("audio-opus", "Opus", "Opus, best for its size"),
+    ("audio-wav", "WAV", "WAV, uncompressed"),
 ]
 
 priv const VIDEO_PRESETS: [(str, str, str); 5] = [
-    ("best", "Best", "Best available MP4 video"),
-    ("balanced", "Balanced", "MP4 up to 720p"),
-    ("video-mp4-best", "MP4 best", "Best available MP4 video"),
-    ("video-mp4-1080", "MP4 1080p", "MP4 up to 1080p"),
-    ("video-mp4-720", "MP4 720p", "MP4 up to 720p"),
+    ("best", "Best", "The highest there is"),
+    ("balanced", "Balanced", "Up to 720p, smaller file"),
+    ("video-mp4-best", "MP4 best", "The highest there is"),
+    ("video-mp4-1080", "MP4 1080p", "Up to 1080p"),
+    ("video-mp4-720", "MP4 720p", "Up to 720p, smaller file"),
 ]
 
-/// The formats of one source, best first.
+/// The formats of one source, best first, and its presets.
 @derive(std.Eq, std.Show)
 pub struct Formats {
     pub audio: Vec<Choice>
     pub video: Vec<Choice>
+    pub audio_presets: Vec<Choice>
+    pub video_presets: Vec<Choice>
 }
 
 pub fn presets(mode: Mode) -> Vec<Choice> {
@@ -144,8 +146,13 @@ priv fn format_choice(f: std.json.DocNode, id: str, kind: Mode) -> Choice {
 }
 
 /// The exact formats of an item, best first. yt-dlp lists the best one last.
-pub fn read_formats(item: std.json.DocNode) -> Formats {
-    let out = Formats { audio: [], video: [] }
+pub fn read_formats(item: std.json.DocNode, duration: Option<u64>) -> Formats {
+    let out = Formats {
+        audio: [],
+        video: [],
+        audio_presets: preset_rows(item, .Audio, duration),
+        video_presets: preset_rows(item, .Video, duration),
+    }
     let .Some(list) = item.get("formats") else { return out }
     if !list.is_array() { return out }
     let left = list.len()

@@ -7,7 +7,7 @@ use rusty_glass::material3::shape;
 use unmuze_link::protocol::{Library, Msg, Record};
 
 use super::download::{WIDEST, over};
-use super::more::{Action, more, on_hover, opens};
+use super::more::{Action, more, on_hover, opens, see_through};
 use super::names::{facts, name};
 use super::queue::picture;
 use crate::app::{Ask, Page, State};
@@ -91,7 +91,6 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
             .centred()
             .el(empty(
                 look,
-                &icons::VIDEO_LIBRARY,
                 "Nothing saved yet",
                 "Finished downloads are kept here.",
                 action,
@@ -103,7 +102,6 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
             .el();
         empty(
             look,
-            &icons::SEARCH,
             "No match",
             "Try fewer words or another filter.",
             action,
@@ -113,7 +111,7 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     };
     Frame::new(state, look, "library", "")
         .widest(WIDEST)
-        .top(bar::HIGH, bar::find(state, look))
+        .head(bar::HIGH, bar::find(state, look))
         .el(rune::col()
             .w_full()
             .gap(look.gap())
@@ -325,8 +323,8 @@ fn row(state: &State, look: &Look, record: &Record) -> El {
                         .group_opacity(1.0, 0.0)
                         .child(date),
                 )
-                .child(on_hover(deeds.open()))
-                .child(on_hover(deeds.folder()))
+                .child(on_hover(deeds.open(see_through(look.scheme.primary))))
+                .child(on_hover(deeds.folder(see_through(quiet))))
         })
     };
     let row = rune::row()
@@ -397,8 +395,8 @@ fn tile(state: &State, look: &Look, record: &Record, across: usize) -> El {
             rune::row()
                 .pin(None, Some(8.0), Some(8.0), None)
                 .gap(4.0)
-                .child(on_hover(deeds.open()))
-                .child(on_hover(deeds.folder())),
+                .child(on_hover(deeds.open(deeds.fill)))
+                .child(on_hover(deeds.folder(deeds.fill))),
         );
     }
     let said = rune::col()
@@ -453,10 +451,10 @@ impl<'a> Deeds<'a> {
     /// Also the quiet ink on what the record lies on.
     fn new(state: &State, look: &'a Look, record: &'a Record) -> (Self, Color) {
         let scheme = &look.scheme;
-        let (fill, quiet) = if state.pages.picked.is(&record.id) {
-            (scheme.secondary_container, scheme.on_secondary_container)
+        let fill = if state.pages.picked.is(&record.id) {
+            look.selected().0
         } else {
-            (scheme.surface_container_low, scheme.on_surface_variant)
+            scheme.surface_container_low
         };
         let stop = state.pages.picked.stops(&state.core.library, &record.id);
         let deeds = Self {
@@ -465,7 +463,7 @@ impl<'a> Deeds<'a> {
             fill,
             stop,
         };
-        (deeds, quiet)
+        (deeds, scheme.on_surface_variant)
     }
 
     fn key(&self, name: &str) -> String {
@@ -489,23 +487,23 @@ impl<'a> Deeds<'a> {
         if self.stop { 0 } else { -1 }
     }
 
-    fn open(&self) -> El {
+    fn open(&self, ground: Color) -> El {
         Button::new(self.look, self.key("open"), "Open")
             .kind(Kind::Text)
-            .ground(self.fill)
+            .ground(ground)
             .on_press(self.send(|id| Msg::OpenFile { id }))
             .el()
             .tab_index(self.tab())
     }
 
-    fn folder(&self) -> El {
+    fn folder(&self, ground: Color) -> El {
         IconButton::new(
             self.look,
             self.key("folder"),
             &icons::FOLDER_OPEN,
             "Show in folder",
         )
-        .ground(self.fill)
+        .ground(ground)
         .on_press(self.send(|id| Msg::OpenFolder { id }))
         .el()
         .tab_index(self.tab())
@@ -563,7 +561,6 @@ impl<'a> Deeds<'a> {
             self.look,
             &self.key("more"),
             &self.record.title,
-            self.fill,
             self.tab(),
             actions,
         )

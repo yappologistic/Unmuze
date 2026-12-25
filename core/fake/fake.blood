@@ -147,7 +147,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.contains("--version") || args.contains("-version") {
-            say("2026.06.09")
+            say("2026.12.12")
             return 0
         }
         sign_in()

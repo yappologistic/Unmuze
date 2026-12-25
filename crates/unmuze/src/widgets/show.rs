@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use rune::{Color, El, Icon, ImageCache, Live, LoopSpec, Pixels, SurfaceFit};
+use rune::{Color, El, ImageCache, Live, LoopSpec, Pixels, SurfaceFit};
 use rusty_glass::material3::shape;
 use unmuze_link::protocol::Mode;
 
@@ -48,13 +48,7 @@ pub(crate) fn badge(label: impl Into<String>, fill: Color, ink: Color) -> El {
 }
 
 /// What a page shows with nothing in it: why, and what to do.
-pub(crate) fn empty(
-    look: &Look,
-    icon: &'static Icon,
-    title: &str,
-    body: &str,
-    action: impl Into<Option<El>>,
-) -> El {
+pub(crate) fn empty(look: &Look, title: &str, body: &str, action: impl Into<Option<El>>) -> El {
     let scheme = &look.scheme;
     rune::col()
         .w_full()
@@ -63,15 +57,7 @@ pub(crate) fn empty(
         .gap(8.0)
         .px(24.0)
         .py(48.0)
-        .child(
-            rune::row()
-                .size(80.0, 80.0)
-                .center()
-                .radius(shape::EXTRA_LARGE)
-                .mb(12.0)
-                .fill(scheme.primary_container)
-                .child(rune::icon(icon, 36.0).color(scheme.on_primary_container)),
-        )
+        .child(rune::icon(&icons::CAT, 128.0).color(scheme.primary).mb(4.0))
         .child(
             words(title, type_scale::TITLE_LARGE, scheme.on_surface)
                 .align(rune::Align::Center)

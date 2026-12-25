@@ -57,6 +57,11 @@ pub fn save_text(path: str, text: str) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
+fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let listed = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return [] }
+    [e.name.clone() for e in listed]
+}
+
 pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
     is_kind(path, .File)
 }

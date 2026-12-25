@@ -292,10 +292,13 @@ fn scale(look: &Look, now: u32) -> El {
         IconButton::new(look, key, icon, label)
             .kind(Kind::Tonal)
             .disabled(!(80..=150).contains(&to))
-            .on_press(move |state: &mut State| {
-                state.change(|settings| settings.appearance.scale = to);
-            })
+            .on_press(move |state: &mut State, tx: &mut Tx| state.step_scale(to, tx))
             .el()
+    };
+    let left = |state: &mut State, inside: bool, tx: &mut Tx| {
+        if inside || !state.settle_scale() {
+            tx.live_only();
+        }
     };
     let words = rune::row()
         .w(64.0)
@@ -307,7 +310,10 @@ fn scale(look: &Look, now: u32) -> El {
         ))
         .role("status");
     rune::row()
+        .key("scale")
         .items_center()
+        .on_hover_change(left)
+        .on_focus_within_change(left)
         .child(step(
             "scale/less",
             &icons::REMOVE,

@@ -30,6 +30,65 @@ test "a program's output and its end are kept" {
     }
 }
 
+test "a new tool takes the old one's place only when it starts" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        let .Some(asset) = tool_asset(.YtDlp, this_os(), "x86_64") else { return }
+        let home = path_in(dir, "yt-dlp")
+        let own = path_in(home, asset.version)
+        // Windows starts nothing whose name does not end like a program's.
+        let temp = path_in(own, "part-1-${asset.executable}")
+        std.sys.Fs.make_dir_all(own)?
+        std.sys.Fs.make_dir_all(path_in(home, "2020.01.01"))?
+        std.sys.write_text(tool_path(dir, asset), "old")?
+        // A checksum does not say that it runs here.
+        std.sys.write_text(temp, "no program")?
+        assert set_up_tool(asset, dir, temp, Stops.new()) is .Some(_)
+        assert std.sys.Fs.read_text(tool_path(dir, asset))? == "old" && !std.sys.Fs.exists(temp)?
+        assert names_in(home).len() == 2
+
+        std.sys.Fs.copy_file("build/${program_file("fake-tool")}", temp)?
+        std.sys.write_text(path_in(own, "part-0"), "the rest of a broken download")?
+        assert set_up_tool(asset, dir, temp, Stops.new()) is .None
+        assert version_of(tool_path(dir, asset), Stops.new()) == "2026.12.12"
+        assert names_in(home) == [asset.version] && names_in(own) == [asset.executable]
+    }
+}
+
+fn this_os() -> str {
+    if std.os.target() is .Windows { "windows" } else { "linux" }
+}
+
+fn place_of(dir: str, asset: Asset, version: str) -> str {
+    tool_path(dir, Asset { version: version.clone(), ..asset.clone() })
+}
+
+test "a tool of an earlier Unmuze is found until the new one is there" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        let os = this_os()
+        let .Some(asset) = tool_asset(.YtDlp, os, "x86_64") else { return }
+        // The latest one is broken, and one folder is of a fetch that did not end.
+        for version in ["2025.01.01", "2026.06.09", "2026.07.01", asset.version.clone()] { std.sys.Fs.make_dir_all(folder_of(place_of(dir, asset, version)))? }
+        for version in ["2025.01.01", "2026.06.09"] { std.sys.Fs.copy_file("build/${program_file("fake-tool")}", place_of(dir, asset, version))? }
+        std.sys.write_text(place_of(dir, asset, "2026.07.01"), "no program")?
+        let old = find_tools(dir, os, "x86_64", "", Stops.new())
+        assert old[0].path == place_of(dir, asset, "2026.06.09") && old[0].old && !old[0].managed.is_empty()
+        assert old[1].path == "" && old[1].managed == ""
+
+        let temp = path_in(folder_of(tool_path(dir, asset)), "part-1-${asset.executable}")
+        std.sys.Fs.copy_file("build/${program_file("fake-tool")}", temp)?
+        assert set_up_tool(asset, dir, temp, Stops.new()) is .None
+        let new = find_tools(dir, os, "x86_64", "", Stops.new())
+        assert new[0].path == tool_path(dir, asset) && !new[0].old
+        assert names_in(path_in(dir, "yt-dlp")) == [asset.version]
+    }
+}
+
 test "output has a limit and stderr keeps its end" {
     provide { std.sys.Host } {
         let stops = Stops.new()

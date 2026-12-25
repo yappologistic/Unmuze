@@ -4,7 +4,7 @@
 use rune::{El, Icon, Transition};
 use rusty_glass::Selection;
 use rusty_glass::components::Ground;
-use rusty_glass::material3::{Role, shape, state as states};
+use rusty_glass::material3::{shape, state as states};
 
 use crate::app::{Page, State};
 use crate::icons;
@@ -80,7 +80,7 @@ pub(crate) fn navigation(state: &State, look: &Look) -> El {
         .size(width, height)
         .radius(corner + AROUND);
     let ground = Ground::new(&look.scheme, &state.glass, look.glass(), &piece.ink());
-    let (fill, ink) = ground.chosen(Role::SecondaryContainer);
+    let (fill, ink) = look.open_place();
     let selected = Page::ALL.iter().position(|page| *page == state.page);
     let mut marks = Selection::new(&state.glass, "places", selected, ground.ink())
         .label("Pages")

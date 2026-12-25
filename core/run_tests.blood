@@ -1,5 +1,5 @@
 /// Tests of the built program, `build/unmuze-core`, with `build/fake-tool` as yt-dlp and FFmpeg.
-/// `cargo xtask core` builds both.
+/// `cargo xtask test` builds both.
 namespace unmuze_core
 
 /// The program with its folders, and everything it has said.
@@ -108,11 +108,6 @@ fn check_no_programs(home: str) -> bool needs { std.sys.Fs, std.sys.Process, std
         if !check_gone(std.num.parse_u64(name) ?? 0) { return false }
     }
     true
-}
-
-fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
-    let listed = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return [] }
-    [e.name.clone() for e in listed]
 }
 
 fn Running.download(mut r: Running, link: str) -> bool needs { std.sys.Clock } {

@@ -19,7 +19,7 @@ pub struct Asset {
     pub max_bytes: u64
 }
 
-priv const YT_DLP_VERSION: str = "2026.06.09"
+priv const YT_DLP_VERSION: str = "2026.12.12"
 priv const FFMPEG_VERSION: str = "n8.0.1-1"
 priv const YT_DLP_BASE: str = "https://github.com/yt-dlp/yt-dlp/releases/download/"
 priv const FFMPEG_BASE: str = "https://github.com/shaka-project/static-ffmpeg-binaries/releases/download/"
@@ -33,12 +33,12 @@ priv struct Pin {
 }
 
 priv const YT_DLP_PINS: [Pin; 6] = [
-    Pin { os: "windows", arch: "x86_64", file: "yt-dlp.exe", bytes: 18_202_192, sha256: "3a48cb955d55c8821b60ccbdbbc6f61bc958f2f3d3b7ad5eaf3d83a543293a27" },
-    Pin { os: "windows", arch: "aarch64", file: "yt-dlp_arm64.exe", bytes: 22_204_855, sha256: "847583f91bb6d26479c1dc9643c2f4b8857a90b40d619da97b0cfabccb9138d0" },
-    Pin { os: "macos", arch: "x86_64", file: "yt-dlp_macos", bytes: 36_478_448, sha256: "b82c3626952e6c14eaf654cc565866775ffd0b9ffb7021628ac59b42c2f4f244" },
-    Pin { os: "macos", arch: "aarch64", file: "yt-dlp_macos", bytes: 36_478_448, sha256: "b82c3626952e6c14eaf654cc565866775ffd0b9ffb7021628ac59b42c2f4f244" },
-    Pin { os: "linux", arch: "x86_64", file: "yt-dlp_linux", bytes: 39_875_976, sha256: "bf8aac79b72287a6d2043074415132558b43743a8f9461a22b0141e90f16ce66" },
-    Pin { os: "linux", arch: "aarch64", file: "yt-dlp_linux_aarch64", bytes: 39_628_336, sha256: "cabd246445bdfde0eda0dfe68bbe90354be83f3fdbbf077df11a2ea55f41cdbd" },
+    Pin { os: "windows", arch: "x86_64", file: "yt-dlp.exe", bytes: 23_676_803, sha256: "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6" },
+    Pin { os: "windows", arch: "aarch64", file: "yt-dlp_arm64.exe", bytes: 22_899_179, sha256: "3d672ebda85418e572033f6239c9f93f1c93b0db4f85460a84e62333e3e2a229" },
+    Pin { os: "macos", arch: "x86_64", file: "yt-dlp_macos", bytes: 37_929_376, sha256: "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619" },
+    Pin { os: "macos", arch: "aarch64", file: "yt-dlp_macos", bytes: 37_929_376, sha256: "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619" },
+    Pin { os: "linux", arch: "x86_64", file: "yt-dlp_linux", bytes: 41_443_808, sha256: "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a" },
+    Pin { os: "linux", arch: "aarch64", file: "yt-dlp_linux_aarch64", bytes: 40_853_744, sha256: "13bfe554bc33a4c476a57f95484ddc3003a67d57381002ce2193005b84cbb81a" },
 ]
 
 priv const FFMPEG_PINS: [Pin; 5] = [
@@ -89,7 +89,7 @@ pub fn version_args() -> Vec<str> {
     ["--version", "-version"]
 }
 
-/// The version in what a tool printed: "2026.06.09", or "n8.0.1-1" out of FFmpeg's sentence.
+/// The version in what a tool printed: "2026.12.12", or "n8.0.1-1" out of FFmpeg's sentence.
 pub fn read_version(output: str) -> str {
     let first = output.trim().split("\n")[0].trim()
     let words = first.split(" ").filter { w => !w.is_empty() }
@@ -98,12 +98,15 @@ pub fn read_version(output: str) -> str {
     clip(word, 40, 40)
 }
 
-/// One row about a tool. `managed` and `system` are the versions found, empty for none.
-pub fn tool_view(id: ToolId, os: str, arch: str, managed: str, system: str) -> Tool {
+/// One row about a tool. `managed` and `system` are the versions found, empty for none. `old` means
+/// that ours is of an earlier Unmuze.
+pub fn tool_view(id: ToolId, os: str, arch: str, managed: str, system: str, old: bool) -> Tool {
     let label = tool_label(id)
     let asset = tool_asset(id, os, arch)
     let source = if !managed.is_empty() { "managed" } else if !system.is_empty() { "system" } else { "missing" }
+    let update = if old && asset is .Some(a) { a.version.clone() } else { "" }
     let message = match source {
+        "managed" if !update.is_empty() => "Using managed $label $managed. Version $update can take its place."
         "managed" => "Using managed $label $managed."
         "system" => "Using $label from your system PATH."
         _ if asset is .Some(_) => "Not found on this computer."
@@ -121,13 +124,17 @@ pub fn tool_view(id: ToolId, os: str, arch: str, managed: str, system: str) -> T
         message,
         bytes: if asset is .Some(a) { a.max_bytes } else { 0 },
         fraction: if source == "missing" { 0.0 } else { 1.0 },
+        update,
     }
 }
 
 /// One line about all tools.
 pub fn tools_message(items: Vec<Tool>) -> str {
     let missing = items.filter { t => !t.ready }
-    if missing.is_empty() { return "Both tools are ready" }
+    if missing.is_empty() {
+        for t in items { if !t.update.is_empty() { return "${t.name} ${t.update} can be installed" } }
+        return "Both tools are ready"
+    }
     if missing.len() == 1 { return "${missing[0].name} is missing" }
     "${missing[0].name} and ${missing[1].name} are missing"
 }

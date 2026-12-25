@@ -28,7 +28,7 @@ test "each audio preset has its format and quality" {
         ("audio-opus", "opus", "0"), ("audio-wav", "wav", "0"),
     ]
     for r in rows {
-        let args = download_args(recipe(.Audio, r.0), "", "2026.06.09")
+        let args = download_args(recipe(.Audio, r.0), "", "2026.12.12")
         assert args.contains("-x") && has_pair(args, "--audio-format", r.1) && has_pair(args, "--audio-quality", r.2)
         assert has_pair(args, "-f", "bestaudio/best") && !args.contains("--ffmpeg-location")
     }
@@ -36,7 +36,7 @@ test "each audio preset has its format and quality" {
 
 test "each video preset has its height and ends up as MP4" {
     for r in [("best", ""), ("video-mp4-best", ""), ("video-mp4-1080", "[height<=1080]"), ("video-mp4-720", "[height<=720]"), ("balanced", "[height<=720]")] {
-        let args = download_args(recipe(.Video, r.0), "/tools/ffmpeg", "2026.06.09")
+        let args = download_args(recipe(.Video, r.0), "/tools/ffmpeg", "2026.12.12")
         let at = args.index_of("-f")?
         assert args[at + 1].contains("[ext=mp4]") && args[at + 1].contains(r.1) && args[at + 1].contains("height") == !r.1.is_empty()
         assert has_pair(args, "--merge-output-format", "mp4") && has_pair(args, "--ffmpeg-location", "/tools/ffmpeg")
@@ -46,31 +46,31 @@ test "each video preset has its height and ends up as MP4" {
 
 test "an exact format is asked for by its name, if it is a name" {
     let r = Recipe { format: .Some("251"), ..recipe(.Audio, "audio-mp3") }
-    assert has_pair(download_args(r, "", "2026.06.09"), "-f", "251/bestaudio/best")
+    assert has_pair(download_args(r, "", "2026.12.12"), "-f", "251/bestaudio/best")
     let v = Recipe { format: .Some("137"), ..recipe(.Video, "best") }
-    assert has_pair(download_args(v, "", "2026.06.09"), "-f", "137+bestaudio/137/best")
+    assert has_pair(download_args(v, "", "2026.12.12"), "-f", "137+bestaudio/137/best")
     let bad = Recipe { format: .Some("137+bestaudio"), ..recipe(.Audio, "best") }
-    assert has_pair(download_args(bad, "", "2026.06.09"), "-f", "bestaudio/best")
+    assert has_pair(download_args(bad, "", "2026.12.12"), "-f", "bestaudio/best")
     assert clean_format_id(" ba-1.2_audio ") == .Some("ba-1.2_audio")
     for id in ["", "a b", "137+1", "best[height>1]", "a/b", "é", "a".repeat(81)] { assert clean_format_id(id) is .None }
 }
 
 test "the switches of a download follow its recipe" {
-    let none = download_args(recipe(.Video, "best"), "", "2026.06.09")
+    let none = download_args(recipe(.Video, "best"), "", "2026.12.12")
     for flag in ["--embed-metadata", "--embed-thumbnail", "--split-chapters", "--write-subs"] { assert !none.contains(flag) }
     let all = Recipe { split_chapters: true, subtitles: true, subtitle_language: "en.*", embed_metadata: true, embed_thumbnail: true, ..recipe(.Video, "best") }
-    let args = download_args(all, "", "2026.06.09")
+    let args = download_args(all, "", "2026.12.12")
     for flag in ["--embed-metadata", "--embed-thumbnail", "--split-chapters", "--write-subs", "--write-auto-subs"] { assert args.contains(flag) }
     assert has_pair(args, "--sub-langs", "en.*") && has_pair(args, "--convert-subs", "srt")
     assert has_pair(args, "--parse-metadata", "%(uploader|)s:%(meta_artist)s")
     // Sound has no subtitles, and WAV has no picture.
-    let sound = download_args(Recipe { mode: .Audio, preset: "audio-wav", ..all }, "", "2026.06.09")
+    let sound = download_args(Recipe { mode: .Audio, preset: "audio-wav", ..all }, "", "2026.12.12")
     assert !sound.contains("--write-subs") && !sound.contains("--embed-thumbnail") && sound.contains("--embed-metadata")
 }
 
 test "every download reports on one stream and stays in its folder" {
     for mode in [Mode.Audio, Mode.Video] {
-        let args = download_args(recipe(mode, "best"), "", "2026.06.09")
+        let args = download_args(recipe(mode, "best"), "", "2026.12.12")
         // Without the second one, the lines about converting go to standard error and are lost.
         for flag in ["--ignore-config", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
         assert has_pair(args, "-o", "media.%(ext)s") && has_pair(args, "--playlist-items", "1")
@@ -92,7 +92,7 @@ test "a link is never an option, and nothing typed reaches a template" (seed: u6
     let url = t.utf8(40)
     let typed = t.utf8(40)
     let r = Recipe { url: url.clone(), format: .Some(typed.clone()), subtitles: true, subtitle_language: typed, ..recipe(if t.bool() { .Audio } else { .Video }, t.utf8(10)) }
-    let args = download_args(r, "", "2026.06.09")
+    let args = download_args(r, "", "2026.12.12")
     assert args[args.len() - 1] == url && args[args.len() - 2] == "--"
     let first = args.index_of("--")?
     assert first <= args.len() - 2
@@ -103,10 +103,10 @@ test "a link is never an option, and nothing typed reaches a template" (seed: u6
 
 test "a look-up asks for the whole list or for one item" {
     let one = Link { url: "https://youtu.be/abc", platform: .YouTube, playlist: false, video: "" }
-    let args = inspect_args(one, "/f", "2026.06.09")
+    let args = inspect_args(one, "/f", "2026.12.12")
     assert args.contains("--no-playlist") && !args.contains("--yes-playlist") && args.contains("--dump-single-json")
     assert has_pair(args, "--", "https://youtu.be/abc") && has_pair(args, "--ffmpeg-location", "/f")
-    let list = inspect_args(Link { playlist: true, ..one }, "", "2026.06.09")
+    let list = inspect_args(Link { playlist: true, ..one }, "", "2026.12.12")
     assert list.contains("--yes-playlist") && list.contains("--flat-playlist") && has_pair(list, "--playlist-end", "5000")
 }
 

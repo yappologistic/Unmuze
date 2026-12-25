@@ -111,9 +111,8 @@ impl Activity {
     }
 
     fn set(&mut self, fraction: f64) {
-        #[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
-        let share = fraction.clamp(0.0, 1.0) as f32;
-        self.share.set(if share.is_finite() { share } else { 0.0 });
+        let share = share(fraction);
+        self.share.set(share);
         self.turned.bump();
         if let Phase::Running(many) = self.phase {
             self.words.set(running(many, share));
@@ -141,12 +140,25 @@ pub(crate) fn is_active(status: Status) -> bool {
     )
 }
 
-fn running(many: u32, share: f32) -> String {
-    let percent = (share * 100.0).floor();
-    if many == 1 {
-        format!("1 download · {percent}%")
+#[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
+pub(crate) fn share(fraction: f64) -> f32 {
+    if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0) as f32
     } else {
-        format!("{many} downloads · {percent}%")
+        0.0
+    }
+}
+
+pub(crate) fn percent(share: f32) -> String {
+    format!("{:.0}%", share * 100.0)
+}
+
+fn running(many: u32, share: f32) -> String {
+    let percent = percent(share);
+    if many == 1 {
+        format!("1 download · {percent}")
+    } else {
+        format!("{many} downloads · {percent}")
     }
 }
 
@@ -294,6 +306,12 @@ mod tests {
         ]));
         activity.on_event(&queue(&[("old", Status::Failed), ("a", Status::Failed)]));
         assert_eq!(activity.phase, Phase::Over { failed: 1 });
+
+        // It stays in the queue, and the next downloads have nothing to do with it.
+        let next = |status| queue(&[("a", Status::Failed), ("b", status)]);
+        activity.on_event(&next(Status::Downloading));
+        activity.on_event(&next(Status::Completed));
+        assert_eq!(activity.phase, Phase::Over { failed: 0 });
     }
 
     #[test]
@@ -304,5 +322,16 @@ mod tests {
         activity.on_event(&queue(&[("b", Status::Waiting)]));
         assert_eq!(activity.on_event(&queue(&[("b", Status::Cancelled)])), None);
         assert_eq!(activity.phase, Phase::Away);
+    }
+
+    #[test]
+    fn a_share_is_always_a_share_and_says_its_own_number() {
+        for (from, to) in [(-1.0, 0.0), (7.0, 1.0), (f64::NAN, 0.0), (0.25, 0.25)] {
+            assert!((share(from) - to).abs() < 1e-6, "{from}");
+        }
+        for whole in 0..=100_u32 {
+            let said = percent(share(f64::from(whole) / 100.0));
+            assert_eq!(said, format!("{whole}%"));
+        }
     }
 }

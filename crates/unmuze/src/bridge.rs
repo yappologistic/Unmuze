@@ -196,6 +196,13 @@ impl Bridge {
             .borrow_mut()
             .get(url, size, scale)
     }
+
+    /// Whether a picture came that a page was drawn without.
+    pub(crate) fn picture_came(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.thumbs.borrow_mut().arrived())
+    }
 }
 
 impl Drop for Bridge {

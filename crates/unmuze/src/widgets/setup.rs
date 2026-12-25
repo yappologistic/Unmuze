@@ -80,6 +80,56 @@ pub(crate) fn setup(state: &State, look: &Look) -> Option<El> {
     )
 }
 
+/// A line about a newer version of a tool that works, or nothing. It waits until nothing runs and
+/// no link is open: it is never in the way.
+pub(crate) fn renewal(state: &State, look: &Look) -> Option<El> {
+    let tools = &*state.core.tools;
+    let old = tools.items.iter().any(|tool| !tool.update.is_empty());
+    let free = tools.installing || state.core.queue.active == 0;
+    if !tools.ready || !old || !free || !state.core.draft.url.is_empty() {
+        return None;
+    }
+    let scheme = &look.scheme;
+    let button = if tools.installing {
+        Button::new(look, "renewal/cancel", "Cancel")
+            .kind(Kind::Text)
+            .on_press(|state: &mut State| state.send(Msg::CancelInstall))
+    } else {
+        Button::new(look, "renewal/install", "Update")
+            .kind(Kind::Tonal)
+            .busy(tools.checking)
+            .on_press(|state: &mut State| state.send(Msg::InstallTools))
+    };
+    // The older version still works, so nothing else on this page would say that it went wrong.
+    let said = match &tools.problem {
+        Some(problem) if !tools.installing => format!("{} {}", problem.message, problem.suggestion),
+        _ => tools.message.clone(),
+    };
+    let row = rune::row()
+        .w_full()
+        .gap(16.0)
+        .items_center()
+        .child(words(said, type_scale::BODY_MEDIUM, scheme.on_surface_variant).grow(1.0))
+        .child(button.el());
+    let bar = tools
+        .installing
+        .then(|| progress(look, "Getting the new version", tools.fraction));
+    Some(
+        rune::col()
+            .key("renewal")
+            .w_full()
+            .pl(look.inset())
+            .pr(12.0)
+            .py(8.0)
+            .gap(8.0)
+            .radius(shape::LARGE_INCREASED)
+            .fill(scheme.surface_container_low)
+            .role("status")
+            .child(row)
+            .children(bar),
+    )
+}
+
 fn greeting(tools: &Tools, first: bool) -> (&str, &str) {
     if tools.installing {
         return ("Getting ready", &tools.message);

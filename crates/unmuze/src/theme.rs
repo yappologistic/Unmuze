@@ -1,7 +1,7 @@
 //! From the saved appearance to colours, sizes and motion.
 
 use rune::{Color, Cx};
-use rusty_glass::material3::{MotionScheme, Role, Scheme, Seed, Style, WindowClass, shape};
+use rusty_glass::material3::{MotionScheme, Role, Scheme, Seed, Style, WindowClass, shape, state};
 use rusty_glass::{Env, Glass};
 use unmuze_link::protocol::Appearance;
 
@@ -24,6 +24,15 @@ pub(crate) const ACCENTS: [(&str, &str); 8] = [
 
 /// Heights below which a rail with five places has no room.
 const RAIL_HEIGHT: f32 = 460.0;
+
+/// The contrast that text has to have.
+const READABLE: f32 = 4.5;
+
+/// The contrast of two colours, from 1 to 21.
+fn ratio(one: Color, other: Color) -> f32 {
+    let (one, other) = (one.luminance() + 0.05, other.luminance() + 0.05);
+    one.max(other) / one.min(other)
+}
 
 /// What a view has to know to draw itself. Made once for every run of the view.
 #[derive(Clone, Debug)]
@@ -51,6 +60,53 @@ impl Look {
     /// outline where nothing lies below it.
     pub(crate) fn glass(&self) -> Glass {
         Glass::regular(self.scheme.surface_container_high, self.scheme.on_surface)
+    }
+
+    /// The surface under what is chosen in the content, and the ink on it. A tint is enough there:
+    /// the strong tone is kept for the page that is open and for the main button. The primary
+    /// colour and the quiet ink can be read on it as well.
+    pub(crate) fn selected(&self) -> (Color, Color) {
+        let scheme = &self.scheme;
+        // In the dark the primary colour is pale, and a tint of it would be grey.
+        let (tint, most) = if scheme.dark {
+            (scheme.primary_container, 38)
+        } else {
+            (scheme.primary, 16)
+        };
+        let on = |percent: u8| {
+            let share = f32::from(percent) / 100.0;
+            state::layer(scheme.surface_container_low, tint, share)
+        };
+        let seen = |fill: &Color| {
+            [scheme.primary, scheme.on_surface_variant]
+                .iter()
+                .all(|ink| ratio(*fill, *ink) >= READABLE)
+        };
+        let fill = (8..=most).rev().map(on).find(seen);
+        (fill.unwrap_or_else(|| on(8)), scheme.on_surface)
+    }
+
+    /// The same where only the surface tells what is chosen, as in a row of words, with a coloured
+    /// ink. A tint would be lost among the darker greys of high contrast.
+    pub(crate) fn marked(&self) -> (Color, Color) {
+        if self.env.increased_contrast {
+            self.open_place()
+        } else {
+            (self.selected().0, self.scheme.primary)
+        }
+    }
+
+    /// The surface under the page that is open, and the ink that can be read best on it.
+    pub(crate) fn open_place(&self) -> (Color, Color) {
+        let scheme = &self.scheme;
+        let fill = scheme.secondary_container;
+        let (own, plain) = (scheme.on_secondary_container, scheme.on_surface);
+        let ink = if ratio(fill, plain) > ratio(fill, own) {
+            plain
+        } else {
+            own
+        };
+        (fill, ink)
     }
 
     /// Places stand at the side of the window, and not at its foot.
@@ -338,26 +394,97 @@ mod tests {
         assert_ne!(base, scheme(&appearance(), 0.0, true));
     }
 
-    #[test]
-    fn the_main_button_can_be_read_with_every_accent() {
-        let light = |color: Color| color.luminance() + 0.05;
-        for (accent, name) in ACCENTS {
-            for theme in ["light", "dark"] {
-                for style in ["content", "tonalSpot", "vibrant", "expressive", "neutral"] {
-                    let chosen = Appearance {
+    /// How the window looks with each accent, style, contrast and theme. Any colour can be typed
+    /// as the accent, so there are some that nobody would offer.
+    fn every_look() -> impl Iterator<Item = (String, Look)> {
+        let typed = ["#ffff00", "#00ff00", "#ffffff", "#000000"];
+        let accents = ACCENTS.map(|(hex, _)| hex).into_iter().chain(typed);
+        accents.flat_map(|accent| {
+            ["content", "tonalSpot", "vibrant", "expressive", "neutral"]
+                .into_iter()
+                .flat_map(move |style| {
+                    ["standard", "medium", "high"].map(|contrast| Appearance {
                         accent: accent.to_owned(),
                         style: style.to_owned(),
+                        contrast: contrast.to_owned(),
                         ..appearance()
-                    };
-                    let look = look(&chosen, theme, &Around::default());
-                    let (fill, ink) = {
-                        let fill = look.scheme.fill(look.main);
-                        (fill.color, fill.ink)
-                    };
-                    let ratio = light(fill).max(light(ink)) / light(fill).min(light(ink));
-                    assert!(ratio >= 4.5, "{name} {style} {theme}: {ratio}");
+                    })
+                })
+                .flat_map(|chosen| {
+                    ["light", "dark"].map(|theme| {
+                        let name = format!(
+                            "{} {} {} {theme}",
+                            chosen.accent, chosen.style, chosen.contrast
+                        );
+                        (name, look(&chosen, theme, &Around::default()))
+                    })
+                })
+        })
+    }
+
+    #[test]
+    fn every_text_can_be_read_with_every_setting() {
+        for (name, look) in every_look() {
+            let scheme = &look.scheme;
+            let inks = [
+                scheme.on_surface,
+                scheme.on_surface_variant,
+                scheme.primary,
+                scheme.error,
+            ];
+            for ground in [
+                scheme.surface,
+                scheme.surface_container_low,
+                scheme.surface_container,
+                scheme.surface_container_high,
+                scheme.surface_container_highest,
+            ] {
+                for ink in inks {
+                    let ratio = ratio(ground, ink);
+                    assert!(ratio >= READABLE, "{name}: {ink:?} on {ground:?}: {ratio}");
                 }
             }
+            for role in Role::ALL {
+                let fill = scheme.fill(role);
+                let ratio = ratio(fill.color, fill.ink);
+                assert!(ratio >= READABLE, "{name}: {role:?}: {ratio}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_chosen_can_be_read_and_told_from_what_is_not() {
+        for (name, look) in every_look() {
+            let scheme = &look.scheme;
+            let (fill, ink) = look.selected();
+            for ink in [ink, scheme.on_surface_variant, scheme.primary] {
+                let ratio = ratio(fill, ink);
+                assert!(ratio >= READABLE, "{name}: {ink:?}: {ratio}");
+            }
+            let apart = ratio(fill, scheme.surface_container_low);
+            assert!(apart > 1.08, "{name}: {apart}");
+            let (fill, ink) = look.open_place();
+            let ratio = ratio(fill, ink);
+            // The accents to choose from leave more, for the small names of the pages.
+            let offered = ACCENTS
+                .iter()
+                .any(|(hex, _)| name.starts_with(&format!("{hex} content")));
+            let least = if offered { 5.0 } else { READABLE };
+            assert!(ratio >= least, "{name}: {ratio}");
+        }
+    }
+
+    #[test]
+    fn high_contrast_marks_what_is_chosen_strongly() {
+        for theme in ["light", "dark"] {
+            let chosen = Appearance {
+                contrast: "high".to_owned(),
+                ..appearance()
+            };
+            let look = look(&chosen, theme, &Around::default());
+            let (fill, ink) = look.marked();
+            assert!(ratio(fill, look.scheme.surface_container_highest) >= 3.0);
+            assert!(ratio(fill, ink) >= 7.0);
         }
     }
 

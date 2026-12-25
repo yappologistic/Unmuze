@@ -97,7 +97,10 @@ fn World.take(mut w: World, move effects: Vec<Effect>) {
 
 /// What must hold for a job when it starts.
 fn World.check_job(w: World, job: Job) {
+    // A program is not replaced while one runs.
+    if job is .Download { .. } | .Inspect { .. } { assert !(w.jobs.any { j => j is .SetUpTool { .. } }) }
     match job {
+        .SetUpTool { .. } => assert !(w.jobs.any { j => j is .Download { .. } | .Inspect { .. } })
         .Download { slot, program, .. } => {
             assert !program.is_empty()
             assert !(w.jobs.any { j => if j is .Download { slot: other, .. } { other == slot } else { false } })
@@ -146,7 +149,8 @@ fn World.check(w: World) {
     assert w.library == library_view(w.e.records, w.e.filter, w.e.missing, w.now.ms, 0)
     assert (w.tools == w.e.tools.view || w.e.tools.unsent) && (w.update == w.e.update.view || w.e.update.unsent)
     let ended = w.e.rows.count { r => is_finished(r.status) }
-    assert ended <= MAX_FINISHED
+    // A cancelled one stays until its program is gone.
+    assert ended <= MAX_FINISHED + DOWNLOAD_SLOTS && w.e.dropped.len() <= DOWNLOAD_SLOTS
     assert w.queue.active.to_u64() + ended == w.e.rows.len()
     assert (w.e.rows.count { r => is_running(r.status) }) <= downloads(w.jobs)
     assert (w.e.draft.stage is .Checking(_)) == (w.e.look is .Some(_))
@@ -173,6 +177,9 @@ fn World.end_job(mut w: World, at: u64, how: u64) {
         .Download { run, slot, name, .. } => {
             let end: DownloadEnd = if how == 0 { .Placed("/music/$name-$run.mp3") } else if w.stopped.contains(slot) { .Stopped } else { .Failed(why) }
             w.report(.Downloaded { run, end })
+            // Whatever became of its row, a saved file has a record.
+            let path = "/music/$name-$run.mp3"
+            assert how != 0 || !w.e.settings.keep_history || (w.e.records.any { r => r.path == path })
         }
         .FindTools { .. } => w.report(.ToolsFound { tools: found_tools(how != 1) })
         .ToolFolder { .. } => w.report(.ToolFolderMade { ok: how != 1 })
@@ -184,7 +191,7 @@ fn World.end_job(mut w: World, at: u64, how: u64) {
 fn found_tools(there: bool) -> Vec<FoundTool> {
     let path = if there { "/bin/tool" } else { "" }
     let system = if there { "1" } else { "" }
-    [FoundTool { id: .YtDlp, path: path.clone(), managed: "", system: system.clone() }, FoundTool { id: .Ffmpeg, path, managed: "", system }]
+    [FoundTool { id: .YtDlp, path: path.clone(), managed: "", old: false, system: system.clone() }, FoundTool { id: .Ffmpeg, path, managed: "", old: false, system }]
 }
 
 /// A step of the download that was started at `at` in `jobs`.
@@ -441,7 +448,7 @@ test "a failure for want of a tool leads to the tools, any other to the queue" {
 
 test "the version of the yt-dlp in use decides what it is asked" {
     // Ours is new and the one of the system is old.
-    for managed in ["2026.06.09", ""] {
+    for managed in ["2026.12.12", ""] {
         let w = new_world()
         let tools = found_tools(true)
         tools[0].managed = managed.clone()
@@ -470,8 +477,35 @@ test "a list longer than what is kept can be cancelled" {
     for _ in 0..50 { w.queue_list() }
     assert w.e.rows.len() == 300
     w.send(.CancelAll)
-    assert w.e.rows.len() == MAX_FINISHED
+    assert w.e.rows.len() == MAX_FINISHED + downloads(w.jobs)
     w.settle()
+    assert w.e.rows.len() == MAX_FINISHED
+}
+
+test "a row that was kept for its program goes with it, however that ends" {
+    for saved in [true, false] {
+        let w = new_world()
+        for _ in 0..50 { w.queue_list() }
+        w.send(.CancelAll)
+        let runs: Vec<u64> = []
+        for j in w.jobs { if j is .Download { run, .. } { runs.push(run) } }
+        assert !runs.is_empty() && w.e.rows.len() == MAX_FINISHED + runs.len()
+        for run in runs { w.report(.Downloaded { run, end: if saved { .Placed("/d/a.mp3") } else { .Stopped } }) }
+        assert w.e.rows.len() == MAX_FINISHED
+    }
+}
+
+test "a file that was saved in the moment of a cancel has a record, also when its row is gone" {
+    for how in 0..3u64 {
+        let w = new_world()
+        w.queue_one()
+        let id = w.e.rows[0].id.clone()
+        w.send(.Cancel { id: id.clone() })
+        if how == 1 { w.send(.Remove { id: id.clone() }) }
+        if how == 2 { w.send(.ClearFinished) }
+        w.end_job(w.job({ j => j is .Download { .. } }), 0)
+        assert w.library.total == 1 && w.e.records[0].id == id && w.e.dropped.is_empty()
+    }
 }
 
 test "downloads wait for the look at the tools, and fail when there are none" {
@@ -544,115 +578,6 @@ test "a short pin is followed for eight hops and fifteen seconds, and only to Pi
     assert w.e.records[0].url == .Some("https://www.pinterest.com/pin/1234/")
 }
 
-fn world_to_install() -> World {
-    let w = bare_world()
-    w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-    w.answer(0, .Failed("no"))
-    w.settle()
-    w.send(.CheckTools)
-    w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-    w.send(.InstallTools)
-    w.end_job(w.job({ j => j is .ToolFolder { .. } }), 0)
-    w
-}
-
-fn right_file(w: World) -> HostReply {
-    let asset = tool_asset(if w.calls[0].1 is .FetchFile { url, .. } && url.contains("ffmpeg") { .Ffmpeg } else { .YtDlp }, "linux", "x86_64")
-    if asset is .Some(a) { .File { bytes: a.max_bytes, sha256: a.sha256 } } else { .Done }
-}
-
-test "tools are used only when the file is the pinned one" {
-    let w = world_to_install()
-    w.send(.InstallTools)
-    assert w.calls.len() == 1
-    let good = right_file(w)
-    w.answer(0, good.clone())
-    w.end_job(w.job({ j => j is .SetUpTool { .. } }), 0)
-    w.end_job(w.job({ j => j is .ToolFolder { .. } }), 0)
-    let next = right_file(w)
-    assert next != good
-    let .File { bytes, sha256 } = next else { return }
-    w.answer(0, .File { bytes: bytes + 1, sha256 })
-    assert !(w.jobs.any { j => j is .SetUpTool { .. } })
-    assert (w.jobs.any { j => j is .Forget { .. } })
-    assert w.e.tools.view.problem is .Some(_) && !w.e.tools.view.installing
-}
-
-/// How far each tool and the whole installation are, as the window has it.
-fn World.install_steps(w: World) -> Vec<f64> {
-    [w.tools.items[0].fraction, w.tools.items[1].fraction, w.tools.fraction]
-}
-
-test "each tool has its own bar" {
-    let w = world_to_install()
-    w.pass(SECOND)
-    assert w.install_steps() == [0.0, 0.0, 0.0]
-    for received in [5u64, 10] {
-        w.answer(0, .Progress { received, total: 10 })
-        w.pass(SECOND)
-        let part = received.to_f64() / 10.0
-        assert w.install_steps() == [part, 0.0, part / 2.0]
-    }
-    // More than was announced is still not more than all.
-    w.answer(0, .Progress { received: 20, total: 10 })
-    w.pass(SECOND)
-    assert w.install_steps() == [1.0, 0.0, 0.5]
-    let first = right_file(w)
-    w.answer(0, first)
-    w.end_job(w.job({ j => j is .SetUpTool { .. } }), 0)
-    w.end_job(w.job({ j => j is .ToolFolder { .. } }), 0)
-    w.answer(0, .Progress { received: 5, total: 10 })
-    w.pass(SECOND)
-    assert w.install_steps() == [1.0, 0.5, 0.75]
-}
-
-test "a file with another checksum is not used" {
-    let w = world_to_install()
-    let .File { bytes, sha256 } = right_file(w) else { return }
-    assert sha256.len() == 64
-    w.answer(0, .File { bytes, sha256: "0".repeat(64) })
-    assert !(w.jobs.any { j => j is .SetUpTool { .. } }) && w.e.tools.view.problem is .Some(_)
-}
-
-test "an installation can be cancelled at every step" {
-    for step in 0..4u64 {
-        let w = world_to_install()
-        if step >= 1 { w.answer(0, .Progress { received: 5, total: 10 }) }
-        if step >= 2 {
-            let good = right_file(w)
-            w.answer(0, good)
-        }
-        if step >= 3 { w.end_job(w.job({ j => j is .SetUpTool { .. } }), 0) }
-        w.send(.CancelInstall)
-        w.send(.CancelInstall)
-        // The window never answers.
-        w.calls = []
-        w.pass(6 * SECOND)
-        w.settle()
-        assert !w.e.tools.view.installing && w.e.tools.view.problem is .None
-        assert w.e.tools.install is .None
-    }
-}
-
-test "a fetch that goes silent ends, one that moves does not" {
-    let w = world_to_install()
-    for _ in 0..10 {
-        w.pass(FETCH_SILENCE - SECOND)
-        w.answer(0, .Progress { received: 1, total: 10 })
-    }
-    assert w.e.tools.view.installing
-    // The last step goes out on its own, a moment later.
-    w.answer(0, .Progress { received: 5, total: 10 })
-    assert w.tools.items[0].fraction == 0.1 && w.e.due() is .Some(at) && at <= w.now.ns + STEP_NS
-    w.pass(STEP_NS)
-    assert w.tools.items[0].fraction == 0.5
-    let id = w.last_call
-    w.pass(FETCH_SILENCE)
-    assert !w.e.tools.view.installing && w.e.tools.view.problem is .Some(_)
-    // The window is told to let go of the file.
-    assert w.last_call > id
-}
-
 const RELEASE: str = "{\"version\":\"0.7.0\",\"notes\":\"Better\",\"platforms\":{\"linux-x86_64-appimage\":{\"url\":\"https://github.com/yappologistic/Unmuze/releases/download/v0.7.0/Unmuze.AppImage\",\"signature\":\"c2ln\"},\"linux-x86_64\":{\"url\":\"https://github.com/yappologistic/Unmuze/releases/download/v0.7.0/Unmuze.AppImage\",\"signature\":\"c2ln\"}}}"
 
 test "an update is installed only after its signature was checked" {
@@ -666,6 +591,12 @@ test "an update is installed only after its signature was checked" {
         w.end_job(w.job({ j => j is .UpdateFolder { .. } }), 0)
         assert w.calls.len() == 1
         assert if w.calls[0].1 is .FetchFile { dest, .. } { dest.ends_with(".AppImage") } else { false }
+        // Of two steps in one moment the second is held back, and still arrives.
+        w.pass(STEP_NS)
+        for received in [1u64, 5] { w.answer(0, .Progress { received, total: 10 }) }
+        assert w.update.fraction == 0.1
+        w.pass(STEP_NS)
+        assert w.update.fraction == 0.5
         w.answer(0, .File { bytes: 1, sha256: "" })
         assert w.calls[0].1 is .Verify { .. }
         w.answer(0, if bad { .Failed("no") } else { .Done })

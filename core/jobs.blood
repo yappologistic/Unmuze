@@ -63,6 +63,8 @@ pub struct FoundTool {
     /// The program to start, or empty.
     pub path: str
     pub managed: str
+    /// Ours is not the pinned version but one that an earlier Unmuze put there.
+    pub old: bool
     pub system: str
 }
 

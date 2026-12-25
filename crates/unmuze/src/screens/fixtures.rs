@@ -76,26 +76,22 @@ fn choice(value: &str, label: &str, detail: &str) -> Choice {
 
 fn audio_presets() -> Vec<Choice> {
     vec![
-        choice(
-            "best",
-            "Best",
-            "Highest-quality MP3 for broad compatibility",
-        ),
-        choice("balanced", "Balanced", "Smaller M4A for everyday listening"),
-        choice("audio-mp3", "MP3", "Compatible audio file"),
-        choice("audio-m4a", "M4A", "Efficient AAC audio file"),
-        choice("audio-opus", "Opus", "Efficient modern audio file"),
-        choice("audio-wav", "WAV", "Uncompressed audio file"),
+        choice("best", "Best", "About 240 kbps · MP3 · 5.7 MB"),
+        choice("balanced", "Balanced", "About 130 kbps · M4A · 3.4 MB"),
+        choice("audio-mp3", "MP3", "About 240 kbps · MP3 · 5.7 MB"),
+        choice("audio-m4a", "M4A", "129 kbps · M4A · 3.4 MB"),
+        choice("audio-opus", "Opus", "160 kbps · Opus · 3.3 MB"),
+        choice("audio-wav", "WAV", "Uncompressed · about 37 MB"),
     ]
 }
 
 fn video_presets() -> Vec<Choice> {
     vec![
-        choice("best", "Best", "Best available MP4 video"),
-        choice("balanced", "Balanced", "MP4 up to 720p"),
-        choice("video-mp4-best", "MP4 best", "Best available MP4 video"),
-        choice("video-mp4-1080", "MP4 1080p", "MP4 up to 1080p"),
-        choice("video-mp4-720", "MP4 720p", "MP4 up to 720p"),
+        choice("best", "Best", "2160p · MP4 · 512 MB"),
+        choice("balanced", "Balanced", "720p · MP4 · about 64 MB"),
+        choice("video-mp4-best", "MP4 best", "2160p · MP4 · 512 MB"),
+        choice("video-mp4-1080", "MP4 1080p", "1080p · MP4 · 128 MB"),
+        choice("video-mp4-720", "MP4 720p", "720p · MP4 · about 64 MB"),
     ]
 }
 
@@ -272,11 +268,19 @@ pub(crate) fn draft_playlist(count: usize, skip: usize) -> Draft {
         playlist: Some(Playlist {
             title: "Songs for a long train ride".into(),
             creator: "Mira Holt".into(),
+            duration: if count > 1 { "2:41:09" } else { "" }.into(),
+            folder: "Songs for a long train ride".into(),
             entries,
             selected,
         }),
         options: Options {
             playlist_folder: true,
+            // Nobody knows the sizes of so many.
+            presets: vec![
+                choice("best", "Best", "MP3, plays everywhere"),
+                choice("balanced", "Balanced", "M4A, smaller file"),
+                choice("audio-wav", "WAV", "WAV, uncompressed"),
+            ],
             ..options(Mode::Audio)
         },
         can_start: selected > 0,
@@ -445,12 +449,18 @@ pub(crate) fn library(count: usize, grouping: Grouping) -> Library {
         }
     }
     let total = u32::try_from(count).unwrap_or(u32::MAX);
+    let missing = (0..count).map(|at| u32::from(record(at).missing)).sum();
+    let from_playlists = (0..count)
+        .map(|at| u32::from(!record(at).playlist_label.is_empty()))
+        .sum();
     Library {
         filter: Filter {
             grouping,
             ..Filter::default()
         },
         total,
+        missing,
+        from_playlists,
         shown: total,
         platforms: vec![
             choice("youTube", "YouTube", ""),
@@ -609,6 +619,7 @@ pub(crate) const SCENES: &[Scene] = &[
     ("library-filtered", |state| {
         let mut some = library(3, Grouping::None);
         some.total = 24;
+        some.missing = 4;
         some.filter = Filter {
             query: "harbour".into(),
             mode: Some(Mode::Audio),

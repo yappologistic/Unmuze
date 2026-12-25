@@ -167,9 +167,15 @@ fn package_managers_run_as_administrator_and_explain_themselves() {
         "{error}"
     );
     let error = as_admin(&asks("exit 127"), "dpkg", "-i", &package).unwrap_err();
-    assert!(error.ends_with(by_hand), "{error}");
+    assert!(
+        error.contains("could not be asked for. ") && error.ends_with(by_hand),
+        "{error}"
+    );
     let error = as_admin("/no/such/asker", "dpkg", "-i", &package).unwrap_err();
-    assert!(error.ends_with(by_hand), "{error}");
+    assert!(
+        error.contains("has no way") && error.ends_with(by_hand),
+        "{error}"
+    );
 }
 
 /// Another program of the same person changes the package while the password is typed.
@@ -295,6 +301,11 @@ mod bundles {
             fs::read_dir(folder.0.join("Applications")).unwrap().count(),
             1
         );
+
+        // Without the right to change the folder nothing is moved, and an administrator is asked.
+        let denied = |_: &Path, _: &Path| Err(ErrorKind::PermissionDenied.into());
+        let made = folder.0.join("made/Unmuze.app");
+        assert!(matches!(swap(&made, &app, &denied), Err(Swap::Denied)));
 
         // Even the way back can be blocked. Then the app is still there, and the words say where.
         moves.set(0);

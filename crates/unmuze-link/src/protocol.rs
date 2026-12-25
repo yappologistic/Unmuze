@@ -268,6 +268,10 @@ pub struct Media {
 pub struct Playlist {
     pub title: String,
     pub creator: String,
+    /// Of all entries together, "1:02:09", or empty.
+    pub duration: String,
+    /// The folder it gets when it is saved in one of its own.
+    pub folder: String,
     pub entries: Vec<Entry>,
     pub selected: u32,
 }
@@ -400,6 +404,8 @@ pub struct Filter {
     pub query: String,
     pub platform: Option<Platform>,
     pub mode: Option<Mode>,
+    /// Only what came from a playlist, or only what did not.
+    pub playlist: Option<bool>,
     pub dates: DateRange,
     pub grouping: Grouping,
 }
@@ -411,6 +417,10 @@ pub struct Library {
     pub filter: Filter,
     /// Records in all, before the filter.
     pub total: u32,
+    /// Of those, how many have lost their file.
+    pub missing: u32,
+    /// Of all, how many came from a playlist.
+    pub from_playlists: u32,
     pub shown: u32,
     /// Platforms that have records, for the filter.
     pub platforms: Vec<Choice>,
@@ -575,6 +585,8 @@ pub struct Tool {
     pub bytes: u64,
     /// Of its own install, 0 to 1. 1 when it is ready.
     pub fraction: f64,
+    /// The version that would take the place of an older one of ours, or empty.
+    pub update: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

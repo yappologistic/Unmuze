@@ -154,7 +154,7 @@ pub fn read_inspection(text: str, link: Link) -> Inspection {
     if live {
         return .Refused(problem("This is a live stream that is still running.", "Try again when it has ended and the recording is public."))
     }
-    let formats = read_formats(item)
+    let formats = read_formats(item, seconds_of(item))
     if (link.platform is .Instagram | .Twitter | .Pinterest) && formats.video.is_empty() {
         return .Refused(problem(
             "No downloadable video was found at this URL.",

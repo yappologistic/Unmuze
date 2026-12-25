@@ -96,6 +96,8 @@ pub struct Engine {
     tasks: Vec<Task>
     /// For each download slot the job in it, or 0.
     slots: Vec<u64>
+    /// One for each slot at most.
+    dropped: Vec<Dropped>
     tally: Tally
 
     tools: ToolState
@@ -131,7 +133,7 @@ pub fn Engine.new() -> Engine {
         missing: Set.new()
         looking: false
         look_again: false
-        filter: Filter { query: "", platform: .None, mode: .None, dates: .All, grouping: .None }
+        filter: Filter { query: "", platform: .None, mode: .None, playlist: .None, dates: .All, grouping: .None }
         settings_save: SaveState {}
         history_save: SaveState {}
         draft
@@ -140,6 +142,7 @@ pub fn Engine.new() -> Engine {
         rows: []
         tasks: []
         slots: Vec.filled(DOWNLOAD_SLOTS, 0)
+        dropped: []
         tally: Tally { saved: 0, failed: 0 }
         tools: ToolState.new()
         update: UpdateState.new()
@@ -429,6 +432,7 @@ fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
             .Stopped => e.draft.cancel()
         }
     }
+    e.pump_install()
     e.pump_look()
 }
 

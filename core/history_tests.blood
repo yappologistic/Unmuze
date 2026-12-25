@@ -5,7 +5,7 @@ const NOW: i64 = 1_781_791_320_000
 const HOUR: i64 = 3_600_000
 
 fn everything() -> Filter {
-    Filter { query: "", platform: .None, mode: .None, dates: .All, grouping: .None }
+    Filter { query: "", platform: .None, mode: .None, playlist: .None, dates: .All, grouping: .None }
 }
 
 priv fn saved(id: str, title: str, ago: i64) -> Saved {
@@ -133,6 +133,9 @@ test "platforms, modes and playlists sort the library" {
     let none = Set.new<str>()
     assert titles(library_view(records, Filter { platform: .Some(.TikTok), ..everything() }, none, NOW, 0)) == ["Clip"]
     assert titles(library_view(records, Filter { mode: .Some(.Audio), ..everything() }, none, NOW, 0)) == ["One", "Two"]
+    let listed = library_view(records, Filter { playlist: .Some(true), ..everything() }, none, NOW, 0)
+    let single = library_view(records, Filter { playlist: .Some(false), ..everything() }, none, NOW, 0)
+    assert titles(listed) == ["One"] && titles(single) == ["Clip", "Two"] && single.from_playlists == 1
     let by_list = library_view(records, Filter { grouping: .Playlist, ..everything() }, none, NOW, 0)
     assert (by_list.groups.map { g => g.title.clone() }) == ["Individual saves", "Road trip"] && by_list.groups[0].records.len() == 2
     let by_site = library_view(records, Filter { grouping: .Platform, ..everything() }, none, NOW, 0)
@@ -146,8 +149,10 @@ test "a row says what the file is and whether it is still there" {
     let plain = saved("a", "Song", 0)
     plain.url = .None
     plain.quality = .None
-    let l = library_view([plain, saved_from(test_plan("One", "Road trip"), "b", "/1.mp3", NOW - 1)], everything(), gone, NOW, 0)
+    let l = library_view([plain.clone(), saved_from(test_plan("One", "Road trip"), "b", "/1.mp3", NOW - 1)], everything(), gone, NOW, 0)
     let r = l.groups[0].records[0].clone()
+    // Counted over all records, whatever is shown.
+    assert l.missing == 1 && library_view([plain], Filter { query: "nothing", ..everything() }, gone, NOW, 0).missing == 1
     assert r.missing && !r.has_source && r.format_label == "MP3" && r.duration == "1:01" && r.playlist_label == ""
     assert !l.groups[0].records[1].missing && l.groups[0].records[1].has_source && l.groups[0].records[1].format_label == "MP3 · Best" && l.groups[0].records[1].playlist_label == "Road trip · 3 of 12"
 }
@@ -165,6 +170,7 @@ test "a filter hides or shows, and groups lose nothing" (seed: u64, mut t: std.T
         query: queries[t.pick(3)].clone(),
         platform: if t.bool() { .Some(.TikTok) } else { .None },
         mode: .None,
+        playlist: [Option<bool>.None, Option<bool>.Some(true), Option<bool>.Some(false)][t.pick(3)],
         dates: [DateRange.All, DateRange.Today, DateRange.Week, DateRange.Month][t.pick(4)],
         grouping: [Grouping.None, Grouping.Date, Grouping.Platform, Grouping.Playlist][t.pick(4)],
     }

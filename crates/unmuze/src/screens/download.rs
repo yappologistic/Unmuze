@@ -4,16 +4,17 @@ use rune::{Align, Color, Cx, El, GridTrack, Icon, InputCause, LiveRegion, Transi
 use rusty_glass::material3::{shape, state};
 use unmuze_link::protocol::{Draft, DraftStage, Media, Msg, Problem, Record};
 
+use super::more::see_through;
 use super::names::{name, title};
-use super::options::{FOOT, file, foot, format, further, quality_height};
+use super::options::{FOOT, abreast, act, file, foot, format, further, quality_height};
 use super::{RECENT, Sent, playlist};
 use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
 use crate::widgets::{
-    Button, Frame, IconButton, Kind, RING, TextField, badge, card, line, mascot, section, setup,
-    skeleton, spinner, thumbnail, words,
+    Button, Frame, IconButton, Kind, RING, TextField, badge, card, line, mascot, renewal, section,
+    setup, skeleton, spinner, thumbnail, top_width, words,
 };
 
 /// The key of the link field.
@@ -82,10 +83,11 @@ fn clear(state: &mut State, tx: &mut Tx) {
 /// The link, over every state of the page.
 pub(super) fn link(state: &State, look: &Look) -> El {
     let draft = &*state.core.draft;
-    let height = if draft.stage == DraftStage::Empty {
-        look.field() + 12.0
+    let (height, widest) = if draft.stage == DraftStage::Empty {
+        (look.field() + 12.0, WIDEST)
     } else {
-        look.field()
+        // Here it is at the top of the page.
+        (look.field(), top_width(state, look, WIDEST))
     };
     let fill = look.scheme.surface_container_high;
     let mut end = rune::row().items_center().gap(4.0);
@@ -134,6 +136,7 @@ pub(super) fn link(state: &State, look: &Look) -> El {
             |state: &mut State, _| state.send(Msg::Inspect),
         )
         .w_full()
+        .max_w(widest)
 }
 
 /// Nothing is looked up yet: the field, and what happens next.
@@ -213,7 +216,7 @@ fn hero(state: &State, look: &Look, draft: &Draft) -> El {
     } else {
         let sent = state.pages.sent.as_ref();
         column = column
-            .children(sent.map(|sent| went(look, sent).mt(8.0).max_w(FIELD)))
+            .children(sent.map(|sent| went(look, sent).mt(8.0).mb(40.0).max_w(FIELD)))
             .child(sources(look))
             .child(if state.pages.recent.is_empty() {
                 steps(look)
@@ -226,6 +229,9 @@ fn hero(state: &State, look: &Look, draft: &Draft) -> El {
         .el(rune::col().w_full().items_center().child(column))
 }
 
+/// Below this width there is no room for two things beside each other. Large text makes a small
+/// window that narrow.
+pub(super) const NARROW: f32 = 560.0;
 /// The width of the field, and of what stands below it.
 const FIELD: f32 = 680.0;
 /// Below this height the hero is laid out flat.
@@ -237,6 +243,7 @@ fn lately(state: &State, look: &Look) -> El {
     let recent = &state.pages.recent;
     let all = Button::new(look, "to-library", "See all")
         .kind(Kind::Text)
+        .ground(see_through(scheme.primary))
         .on_press(|state: &mut State| state.go(Page::Library))
         .el();
     let one = |record: &Record| {
@@ -288,6 +295,11 @@ fn lately(state: &State, look: &Look) -> El {
                     )),
             )
     };
+    let across = if look.room(WIDEST) < NARROW {
+        1
+    } else {
+        RECENT
+    };
     rune::col()
         .key("lately")
         .w_full()
@@ -298,8 +310,8 @@ fn lately(state: &State, look: &Look) -> El {
         .child(
             rune::row()
                 .w_full()
-                .gap(12.0)
-                .grid_columns(&[GridTrack::new(0.0, 1.0); RECENT])
+                .gap(if across == 1 { 8.0 } else { 12.0 })
+                .grid_columns(&vec![GridTrack::new(0.0, 1.0); across])
                 .children(recent.iter().map(one)),
         )
 }
@@ -340,14 +352,14 @@ fn sources(look: &Look) -> El {
         .mt(8.0)
         .justify_center()
         .flex_wrap()
-        .gaps(8.0, 8.0)
+        .gaps(6.0, 8.0)
         .role("list")
         .label("Where links may come from")
         .children(SOURCES.map(|(icon, name)| {
             rune::row()
                 .h(32.0)
-                .pl(10.0)
-                .pr(14.0)
+                .pl(8.0)
+                .pr(12.0)
                 .gap(6.0)
                 .items_center()
                 .radius(shape::full(32.0))
@@ -531,7 +543,7 @@ fn checking(state: &State, look: &Look) -> El {
         .w_full()
         .gap(2.0)
         .clip_rounded(shape::LARGE)
-        .children((0..QUALITIES).map(|_| {
+        .children((0..QUALITIES / abreast(look, QUALITIES)).map(|_| {
             rune::el()
                 .w_full()
                 .h(quality_height(look))
@@ -606,12 +618,21 @@ fn single(state: &State, look: &Look, draft: &Draft) -> El {
     let file = file(state, look, options);
     let further = further(state, look, options);
     let stack = || rune::col().w_full().gap(between);
-    let page = if is_wide(look) {
+    let wide = is_wide(look);
+    let page = if wide {
+        // The first card of the shorter column takes up the difference. The extras, once open,
+        // are so much higher that it would be an empty card.
+        let format = if state.pages.further {
+            format
+        } else {
+            format.grow(1.0)
+        };
         columns(
             look,
-            stack().child(about).child(file),
-            stack().child(format).child(further),
+            stack().child(about.grow(1.0)).child(further),
+            stack().child(format).child(file),
         )
+        .items_stretch()
     } else {
         stack()
             .child(about)
@@ -619,12 +640,34 @@ fn single(state: &State, look: &Look, draft: &Draft) -> El {
             .child(file)
             .child(further)
     };
-    frame(state, look)
-        .foot(FOOT, foot(state, look, draft))
-        .el(stack()
-            .child(link(state, look))
-            .child(page.key("found").transition(Transition::opacity())))
+    let page = stack()
+        .child(link(state, look))
+        .child(page.key("found").transition(Transition::opacity()));
+    if is_whole(state, look) {
+        frame(state, look).el(page.child(act(look, draft)))
+    } else {
+        frame(state, look)
+            .foot(FOOT, foot(state, look, draft))
+            .el(page)
+    }
 }
+
+/// Whether all about one link is seen at once. Then nothing goes by under the button, and it has
+/// its place at the end of the page.
+fn is_whole(state: &State, look: &Look) -> bool {
+    let above = setup(state, look).is_some() || renewal(state, look).is_some();
+    let needed = if state.pages.further {
+        WHOLE + EXTRAS
+    } else {
+        WHOLE
+    };
+    is_wide(look) && look.height >= needed && !above
+}
+
+/// From this height of the window on, all about one link fits into it.
+const WHOLE: f32 = 720.0;
+/// What the extras need beyond that, with every one of them on.
+const EXTRAS: f32 = 240.0;
 
 /// What the link leads to: its picture, with where it is from and how long it is on it, its name
 /// and who made it.
@@ -646,18 +689,23 @@ fn about(state: &State, look: &Look, draft: &Draft, media: &Media) -> El {
     }
     let wide = is_wide(look);
     let size = if wide { large() } else { small() };
-    let picture = thumbnail(state, look, &media.thumbnail, size, draft.options.mode).radius(0.0);
+    let picture = thumbnail(state, look, &media.thumbnail, size, draft.options.mode)
+        .radius(0.0)
+        .h_full();
     let platform = over(&draft.platform_label).pin(Some(12.0), None, None, Some(12.0));
     let duration = (!media.duration.is_empty())
         .then(|| over(&media.duration).pin(None, None, Some(12.0), Some(12.0)));
     let cover = rune::el()
-        .size(size[0], size[1])
+        .key("cover")
+        .w(size[0])
+        .min_h(size[1])
         .child(picture)
         .child(platform)
         .children(duration);
     if wide {
         leaf(look)
-            .child(cover)
+            // It takes what a short title leaves free.
+            .child(cover.grow(1.0))
             .child(said.w_full().px(look.inset()))
     } else {
         leaf(look).child(

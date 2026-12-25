@@ -1,0 +1,92 @@
+namespace unmuze_core
+
+/// The details of all presets of a mode, for a source of 200 seconds.
+priv fn details(mode: Mode, list: str, duration: Option<u64>) -> Vec<str> fails { std.json.Bad } {
+    let doc = std.json.Doc.parse("{\"formats\":$list}")?
+    preset_rows(doc.root(), mode, duration).map { c => c.detail.clone() }
+}
+
+const STREAMS: str = """
+    [
+    {"format_id":"sb0","ext":"mhtml","vcodec":"none","acodec":"none","height":90},
+    {"format_id":"140","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":128,"filesize":3200000},
+    {"format_id":"251","ext":"webm","vcodec":"none","acodec":"opus","abr":160,"asr":48000,"audio_channels":2,"filesize":3500000},
+    {"format_id":"136","ext":"mp4","vcodec":"avc1","acodec":"none","width":1280,"height":720,"tbr":1000,"filesize":20000000},
+    {"format_id":"137","ext":"mp4","vcodec":"avc1","acodec":"none","width":1920,"height":800,"format_note":"1080p","tbr":2000,"filesize_approx":50000000},
+    {"format_id":"313","ext":"webm","vcodec":"vp9","acodec":"none","width":3840,"height":2160,"filesize":90000000}]
+    """
+
+test "a preset says what it would fetch" {
+    // MP4 comes before a larger WebM, as in the selectors.
+    assert details(.Video, STREAMS, .Some(200))? == [
+        "1080p · MP4 · about 51 MB", "720p · MP4 · 22 MB", "1080p · MP4 · about 51 MB", "1080p · MP4 · about 51 MB", "720p · MP4 · 22 MB",
+    ]
+    assert details(.Audio, STREAMS, .Some(200))? == [
+        "About 240 kbps · MP3 · 5.7 MB", "About 240 kbps · M4A · 5.7 MB", "About 240 kbps · MP3 · 5.7 MB",
+        "About 360 kbps · M4A · 8.6 MB", "160 kbps · Opus · 3.3 MB", "Uncompressed · about 37 MB",
+    ]
+}
+
+test "sound in the right codec is not converted, so two presets fetch the same" {
+    let one = "[{\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":96,\"filesize_approx\":1718471}]"
+    let rows = details(.Audio, one, .Some(143))?
+    assert rows[1] == "96 kbps · M4A · about 1.6 MB" && rows[3] == rows[1]
+    let both = "[{\"ext\":\"mp4\",\"vcodec\":\"avc1\",\"acodec\":\"mp4a.40.2\",\"height\":720}]"
+    assert details(.Audio, both, .None)?[1] == "M4A, unchanged from the source"
+    assert details(.Audio, both, .None)?[5] == "Uncompressed"
+}
+
+test "an upright video goes by its shorter side, and its limit by its height" {
+    // As Pinterest lists them.
+    let list = """
+        [
+        {"ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":360,"height":640,"tbr":781.059},
+        {"ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":720,"height":1280,"tbr":2460.275},
+        {"ext":"mp4","vcodec":null,"acodec":null,"width":1080,"height":1920}]
+        """
+    assert details(.Video, list, .Some(57))? == ["1080p · MP4", "360p · MP4 · about 5.3 MB", "1080p · MP4", "360p · MP4 · about 5.3 MB", "360p · MP4 · about 5.3 MB"]
+    let webm = "[{\"ext\":\"webm\",\"vcodec\":\"vp8\",\"acodec\":\"vorbis\",\"height\":480,\"filesize\":1048576}]"
+    assert details(.Video, webm, .None)?[0] == "480p · WEBM · 1.0 MB"
+}
+
+test "two files that would be called the same stay two" {
+    let list = """
+        [
+        {"ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":720,"height":720},
+        {"ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":720,"height":1280}]
+        """
+    let general = presets(.Video).map { c => c.detail.clone() }
+    let now = details(.Video, list, .None)?
+    assert now[0] == "720p · MP4" && now[2] == now[0]
+    assert now[1] == general[1] && now[4] == now[1] && now[3] != now[0]
+}
+
+test "without formats, and with ones that say nothing, short words stay" {
+    let video = presets(.Video).map { c => c.detail.clone() }
+    let audio = presets(.Audio).map { c => c.detail.clone() }
+    for list in ["[]", "null", "7", "[null, 3]", "[{}]", "[{\"vcodec\":\"none\",\"acodec\":\"none\"}]"] {
+        assert details(.Video, list, .None)? == video
+        assert details(.Audio, list, .None)?[0..5].to_vec() == audio[0..5].to_vec()
+    }
+    // Presets that always fetch the same file say the same.
+    assert video[0] == video[2] && video[1] == video[4] && audio[0] == audio[2]
+}
+
+test "a detail is short, and the same for the same file" (seed: u64, mut t: std.Tape) {
+    let texts: [str; 10] = ["\"none\"", "null", "\"avc1\"", "\"mp4a.40.2\"", "\"opus\"", "\"mp3\"", "\"mp4\"", "\"m4a\"", "\"webm\"", "\"${"w".repeat(90)}\""]
+    let numbers: [str; 9] = ["0", "-5", "1e308", "1e14", "null", "360", "720", "1080", "44100"]
+    let list = "["
+    for i in 0..t.pick(5) {
+        if i > 0 { list.push(",") }
+        list.push("{\"ext\":${texts[t.pick(10)]},\"vcodec\":${texts[t.pick(10)]},\"acodec\":${texts[t.pick(10)]}")
+        for key in ["height", "width", "tbr", "abr", "filesize", "filesize_approx", "asr", "audio_channels"] { list.push(",\"$key\":${numbers[t.pick(9)]}") }
+        list.push("}")
+    }
+    list.push("]")
+    let duration: Option<u64> = [Option<u64>.None, .Some(0), .Some(200), .Some(std.u64.MAX)][t.pick(4)]
+    let video = details(.Video, list, duration)?
+    let audio = details(.Audio, list, duration)?
+    for d in video { assert !d.is_empty() && d.len() <= 50 }
+    for d in audio { assert d.split("bout ").len() <= 2 && !d.is_empty() && d.len() <= 50 }
+    assert video[0] == video[2] && video[1] == video[4] && audio[0] == audio[2]
+}

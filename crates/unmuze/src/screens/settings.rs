@@ -37,6 +37,11 @@ impl Local {
         }
     }
 
+    /// The page is drawn anew, and begins at its top.
+    pub(crate) fn opened(&mut self) {
+        self.sections = Sections::default();
+    }
+
     /// Brings the tools into view.
     pub(crate) fn show_tools(&mut self, tx: &mut Tx) {
         self.sections.show(TOOLS, tx);
@@ -57,13 +62,9 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     let look = &*state.look();
     let frame = Frame::new(state, look, "settings", "Settings")
         .detail("Changes are saved as you make them.")
-        .on_scroll(|state, at, tx| state.settings.sections.scrolled(at, tx));
-    let bar = sections::bar(state, look);
-    let frame = if look.has_rail() {
-        frame.foot(sections::HEIGHT, bar)
-    } else {
-        frame.top(sections::HEIGHT, bar)
-    };
+        .on_scroll(|state, at, tx| state.settings.sections.scrolled(at, tx))
+        .head(sections::HEIGHT, sections::bar(state, look))
+        .sticks(state.settings.sections.risen());
     let Some(view) = state.core.settings.clone() else {
         return frame.el(rune::el());
     };

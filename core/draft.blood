@@ -117,6 +117,11 @@ priv fn DraftState.set_mode(mut d: DraftState, mode: Mode) {
     d.format = .None
 }
 
+priv fn DraftState.presets(d: DraftState) -> Vec<Choice> {
+    let .Single { item, .. } = d.stage else { return presets(d.mode) }
+    if d.mode == .Audio { item.formats.audio_presets.clone() } else { item.formats.video_presets.clone() }
+}
+
 /// The exact formats that can be chosen now.
 priv fn DraftState.formats(d: DraftState) -> Vec<Choice> {
     let .Single { item, .. } = d.stage else { return [] }
@@ -292,7 +297,7 @@ priv fn DraftState.plans(d: DraftState, s: Settings) -> Vec<Plan> {
             [plan]
         }
         .Playlist { link, list } => {
-            let title = if list.title.is_empty() { "Playlist" } else { list.title.clone() }
+            let title = list_title(list)
             let subfolder = if d.playlist_folder { clean_name(title) } else { "" }
             let total = d.selected()
             let out: Vec<Plan> = []
@@ -342,6 +347,10 @@ priv fn DraftState.start_label(d: DraftState) -> str {
     }
 }
 
+priv fn list_title(list: MediaList) -> str {
+    if list.title.is_empty() { "Playlist" } else { list.title.clone() }
+}
+
 priv fn entry_view(e: ListEntry, selected: bool) -> Entry {
     Entry {
         index: e.index,
@@ -378,10 +387,14 @@ pub fn DraftState.view(d: DraftState) -> Draft {
         .Playlist { list, .. } => {
             stage = .Playlist
             let entries: Vec<Entry> = []
+            let seconds: u64 = 0
+            for e in list.entries { seconds = seconds.saturating_add(e.duration ?? 0) }
             for i in 0..list.entries.len() { entries.push(entry_view(list.entries[i], d.chosen[i])) }
             playlist = .Some(Playlist {
                 title: list.title.clone(),
                 creator: list.creator.clone(),
+                duration: duration_label(.Some(seconds)),
+                folder: clean_name(list_title(list)),
                 entries,
                 selected: d.selected().to_u32(),
             })
@@ -405,7 +418,7 @@ pub fn DraftState.view(d: DraftState) -> Draft {
             mode: d.mode,
             modes: modes_of(platform),
             preset: d.preset.clone(),
-            presets: presets(d.mode),
+            presets: d.presets(),
             formats: d.formats(),
             format: d.format.clone(),
             file_name: if single { d.file_name.clone() } else { "" },

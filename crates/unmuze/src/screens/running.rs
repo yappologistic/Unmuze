@@ -8,6 +8,9 @@ use std::collections::HashMap;
 use rune::{Live, LiveText};
 use unmuze_link::protocol::{Download, Progress, Queue, Status};
 
+pub(crate) use crate::activity::is_active;
+use crate::activity::{percent, share};
+
 /// The moving parts of one row.
 #[derive(Clone, Debug)]
 pub(crate) struct Run {
@@ -36,8 +39,9 @@ impl Run {
     }
 
     fn moves(&self, speed: &str, eta: &str, fraction: f64) {
-        let percent = format!("{:.0}%", share(fraction) * 100.0);
-        self.fraction.set(share(fraction));
+        let share = share(fraction);
+        let percent = percent(share);
+        self.fraction.set(share);
         self.facts.set(joined([speed, eta, &percent]));
         self.rate.set(joined([speed, eta]));
         self.percent.set(percent);
@@ -60,11 +64,6 @@ impl Default for Runs {
     }
 }
 
-/// Not finished: it waits or runs.
-pub(crate) fn is_active(status: Status) -> bool {
-    status == Status::Waiting || is_running(status)
-}
-
 /// It has a place among those that work now.
 pub(crate) fn is_running(status: Status) -> bool {
     matches!(
@@ -77,15 +76,6 @@ pub(crate) fn is_running(status: Status) -> bool {
 /// core has no number.
 pub(crate) fn is_measured(status: Status) -> bool {
     status == Status::Downloading
-}
-
-#[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
-fn share(fraction: f64) -> f32 {
-    if fraction.is_finite() {
-        fraction.clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    }
 }
 
 fn joined<const N: usize>(parts: [&str; N]) -> String {
@@ -207,12 +197,5 @@ mod tests {
     fn what_is_not_known_leaves_no_gap() {
         assert_eq!(joined(["", "", "0%"]), "0%");
         assert_eq!(joined(["", "0:12 left", "50%"]), "0:12 left · 50%");
-    }
-
-    #[test]
-    fn a_share_is_always_a_share() {
-        for (from, to) in [(-1.0, 0.0), (7.0, 1.0), (f64::NAN, 0.0), (0.25, 0.25)] {
-            assert!((share(from) - to).abs() < 1e-6, "{from}");
-        }
     }
 }

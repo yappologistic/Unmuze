@@ -79,9 +79,22 @@ opt-level = 2
 debug = false
 debug-assertions = false
 
+# Most of the program is the framework, so size is won everywhere but where a frame is made.
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+[profile.release.package.rune-layout]
+opt-level = "s"
+
+[profile.release.package.rune-render-core]
+opt-level = "s"
+
+[profile.release.package.rune-runtime-paint]
+opt-level = "s"
+
+[profile.release.package.rune-text]
+opt-level = "s"

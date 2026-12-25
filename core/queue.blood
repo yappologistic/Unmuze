@@ -21,6 +21,13 @@ pub struct Task {
     unsent: bool
 }
 
+/// A download that was cancelled and taken off the list before its program was gone.
+struct Dropped {
+    run: u64
+    id: str
+    plan: Plan
+}
+
 /// Counts since the queue was last empty, for one message at the end.
 @derive(Copy, Eq, Show)
 pub struct Tally {
@@ -65,7 +72,7 @@ fn Engine.row_of(e: Engine, id: str) -> Option<u64> {
 /// Starts waiting downloads as long as there is room. A cancelled one holds its place until its
 /// program is gone, so there are never more programs than the setting allows.
 fn Engine.pump_queue(mut e: Engine) {
-    if e.leaving || !e.tools.is_settled() { return }
+    if e.leaving || e.tools.install is .Some(_) || !e.tools.is_settled() { return }
     let limit = std.num.clamp(e.settings.playlist_concurrency.to_u64(), 1, DOWNLOAD_SLOTS)
     loop {
         let busy: u64 = 0
@@ -151,12 +158,7 @@ fn Engine.downloaded(mut e: Engine, run: u64, end: DownloadEnd) {
             .Placed(path) => {
                 e.rows[at].path = .Some(path.clone())
                 e.rows[at].fraction = 1.0
-                if e.settings.keep_history {
-                    remember(mut e.records, saved_from(e.tasks[at].plan, e.rows[at].id, path, e.now.ms))
-                    e.missing.remove(path)
-                    e.dirty.library = true
-                    e.save_soon(.History)
-                }
+                e.record(e.tasks[at].plan.clone(), e.rows[at].id.clone(), path)
                 e.finish_row(at, .Completed, .None)
             }
             .Failed(why) if running => {
@@ -164,10 +166,24 @@ fn Engine.downloaded(mut e: Engine, run: u64, end: DownloadEnd) {
                 e.doubt_tools(why)
             }
             .Stopped if running => e.finish_row(at, .Cancelled, .None)
-            _ => {}
+            // Its row was kept for the program, and may be one too many now.
+            _ => { e.dirty.queue = true }
         }
     }
+    if e.dropped.find_index({ d => d.run == run }) is .Some(at) {
+        let d = e.dropped[at].clone()
+        let _ = try e.dropped.remove(at)
+        if end is .Placed(path) { e.record(d.plan, d.id, path) }
+    }
     e.pump_queue()
+}
+
+fn Engine.record(mut e: Engine, plan: Plan, id: str, path: str) {
+    if !e.settings.keep_history { return }
+    remember(mut e.records, saved_from(plan, id, path, e.now.ms))
+    e.missing.remove(path)
+    e.dirty.library = true
+    e.save_soon(.History)
 }
 
 /// The one way into a final status.
@@ -219,7 +235,7 @@ fn Engine.trim_finished(mut e: Engine) {
     let rows: Vec<Download> = []
     let tasks: Vec<Task> = []
     for i in 0..e.rows.len() {
-        if is_finished(e.rows[i].status) && e.tasks[i].order < oldest_kept { continue }
+        if is_finished(e.rows[i].status) && e.tasks[i].order < oldest_kept && e.tasks[i].run == 0 { continue }
         rows.push(e.rows[i].clone())
         tasks.push(e.tasks[i].clone())
     }
@@ -227,7 +243,10 @@ fn Engine.trim_finished(mut e: Engine) {
     e.tasks = move tasks
 }
 
+/// A program that is not gone yet may have saved its file, which belongs in the library.
 fn Engine.drop_row(mut e: Engine, at: u64) {
+    let run = e.tasks[at].run
+    if run != 0 { e.dropped.push(Dropped { run, id: e.rows[at].id.clone(), plan: e.tasks[at].plan.clone() }) }
     let _ = try e.rows.remove(at)
     let _ = try e.tasks.remove(at)
     e.dirty.queue = true
