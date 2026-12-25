@@ -6,8 +6,9 @@ What changed for the people who use Unmuze. The newest version comes first.
 
 Unmuze is written anew: a native app instead of a web page in a window.
 
-- New design in the style of Material 3 with glass on top, light and dark. The background takes its
-  colours from the cover of what is open, from your accent colour, or stays plain.
+- New design in the style of Material 3, light and dark, with glass where a control floats over what
+  scrolls. The background takes its colours from the cover of what is open, from your accent colour,
+  or stays plain.
 - A page for the queue, for single items and playlists alike. What runs now is shown large, and on
   every other page a small pill says how far the downloads are.
 - The library shows its records as a list or as tiles. Arrow keys, Return and Delete work in it.
@@ -17,6 +18,8 @@ Unmuze is written anew: a native app instead of a web page in a window.
 - At the first start Unmuze offers to fetch yt-dlp and FFmpeg.
 - The signature of an update now covers its version, so nobody can offer an old one as new.
 - Your settings, your library and the tools you already downloaded are taken over from 0.5.
+- yt-dlp is 2026.12.12. The one you have from 0.5 goes on working, and one press on **Update**
+  replaces it.
 - An update from 0.5 works from inside the app, as before.
 - The portable version for Windows is a ZIP file now. Unpack the whole folder and start
   `unmuze.exe`; it needs the files beside it.

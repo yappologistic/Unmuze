@@ -43,7 +43,7 @@ chmod +x Unmuze_<version>_amd64.AppImage              # everything else, then st
 ## Get the tools
 
 Unmuze needs two programs to work: yt-dlp reads links and downloads, FFmpeg converts. At the first
-start press **Install**. Unmuze fetches fixed versions of both, about 60 to 90 MB, and checks them
+start press **Install**. Unmuze fetches fixed versions of both, about 70 to 90 MB, and checks them
 before it runs them.
 
 If you have them already, Unmuze finds them on your `PATH`.

@@ -6,7 +6,7 @@ something in it was changed. **Reset** at the end of the page puts everything ba
 | Appearance | Values | At first |
 |---|---|---|
 | Theme | System, Light, Dark | System |
-| Accent | ready-made colours, or six hex digits | `#0012c4` |
+| Accent | ready-made colours, or six hex digits | `#1f4bff` |
 | Colours | how much of the accent the window takes on: Clear, Calm, Vivid, Playful, Grey | Clear |
 | Background | Cover: soft light from the cover of what is open. Accent: from the accent. Plain: one colour | Cover |
 | Glass | from solid to very clear | 50 % |
@@ -32,5 +32,5 @@ something in it was changed. **Reset** at the end of the page puts everything ba
 | Look up a link as soon as it is pasted | on, off | on |
 | Keep a library of what was saved | on, off | on |
 
-**Tools** shows which yt-dlp and FFmpeg are in use and installs them. **Updates** looks for a new
-version, by itself at the start unless you turn that off.
+**Tools** shows which yt-dlp and FFmpeg are in use, and installs, updates or reinstalls them.
+**Updates** looks for a new version, by itself at the start unless you turn that off.

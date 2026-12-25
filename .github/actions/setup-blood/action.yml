@@ -23,7 +23,7 @@ runs:
           *) echo "no Blood for $(uname -sm)" >&2; exit 1 ;;
         esac
         dir=$(mktemp -d)
-        fetch() { curl --fail --silent --show-error --location --proto '=https' --retry 3 --output "$@"; }
+        fetch() { curl --fail --silent --show-error --location --proto '=https' --retry 8 --retry-all-errors --retry-delay 10 --output "$@"; }
         fetch "$dir/install.sh" "https://raw.githubusercontent.com/anomalyco/blood/$BLOOD_COMMIT/tools/install/install.sh"
         fetch "$dir/$archive" "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
         sum=$(command -v sha256sum || echo "shasum -a 256")
@@ -49,8 +49,8 @@ runs:
         $archive = "blood-$env:BLOOD_VERSION-windows-x86_64.zip"
         $raw = "https://raw.githubusercontent.com/anomalyco/blood/$env:BLOOD_COMMIT/tools/install/install.ps1"
         $release = "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD_VERSION/$archive"
-        Invoke-WebRequest $raw -OutFile "$dir\install.ps1" -MaximumRetryCount 3
-        Invoke-WebRequest $release -OutFile "$dir\$archive" -MaximumRetryCount 3
+        Invoke-WebRequest $raw -OutFile "$dir\install.ps1" -MaximumRetryCount 8 -RetryIntervalSec 10
+        Invoke-WebRequest $release -OutFile "$dir\$archive" -MaximumRetryCount 8 -RetryIntervalSec 10
         if ((Get-FileHash "$dir\install.ps1").Hash -ne $env:INSTALLER_SHA256) { throw 'install.ps1 is not the expected one' }
         # The installer checks the archive against this line before it unpacks anything.
         "$env:WINDOWS_SHA256  $archive" | Out-File "$dir\SHA256SUMS.txt" -Encoding ascii
