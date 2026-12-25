@@ -22,8 +22,8 @@ test "settings of 0.5 are all kept" {
     assert s.platform_defaults.you_tube == PlatformDefault { mode: .Audio, quality: "audio-opus" }
     assert s.platform_defaults.tik_tok.quality == "balanced" && s.platform_defaults.instagram.mode == .Audio
     assert s.playlist_concurrency == 3 && s.playlist_folder_mode && !s.keep_history
-    assert s.check_updates && s.embed_metadata && s.appearance.accent == "#1f4bff" && s.appearance.scale == 100
-    assert s.appearance.backdrop == "picture" && s.appearance.navigation == "side" && s.appearance.labels
+    assert s.check_updates && s.embed_metadata && s.appearance.accent == "#2f7fc8" && s.appearance.scale == 100
+    assert s.appearance.backdrop == "plain" && s.appearance.navigation == "side" && s.appearance.labels
 }
 
 test "settings from before the platform defaults follow the general one" {
@@ -56,14 +56,14 @@ test "a wrong field gets its default and leaves the others alone" {
     let look = s.appearance.clone()
     assert look.accent == "#abcdef" && look.glass == 100 && look.scale == 80 && look.style == "content"
     assert look.motion == "reduced" && look.start_page == "library" && look.density == "comfortable"
-    assert look.backdrop == "picture" && look.navigation == "bottom" && !look.labels
+    assert look.backdrop == "plain" && look.navigation == "bottom" && !look.labels
     for backdrop in ["picture", "accent", "plain"] {
         assert read_settings("{\"appearance\":{\"backdrop\":\"$backdrop\"}}", HOME)?.appearance.backdrop == backdrop
     }
     for style in ["content", "tonalSpot", "vibrant", "expressive", "neutral"] {
         assert read_settings("{\"appearance\":{\"style\":\"$style\"}}", HOME)?.appearance.style == style
     }
-    assert read_settings("{\"appearance\":{\"accent\":\"#12345g\"}}", HOME)?.appearance.accent == "#1f4bff"
+    assert read_settings("{\"appearance\":{\"accent\":\"#12345g\"}}", HOME)?.appearance.accent == "#2f7fc8"
 }
 
 test "a damaged file is noticed" {

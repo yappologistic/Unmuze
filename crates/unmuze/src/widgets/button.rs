@@ -1,10 +1,10 @@
 //! Buttons in a page (<https://m3.material.io/components/buttons>).
 
 use rune::{Color, El, Icon, IntoPressHandler, TxHandler};
-use rusty_glass::material3::{Role, shape, state};
+use rusty_glass::material3::{Role, state};
 
 use super::{show, states};
-use crate::theme::Look;
+use crate::theme::{Look, corner};
 use crate::type_scale;
 
 /// How much a button asks for attention.
@@ -31,10 +31,10 @@ impl Kind {
             (fill.color, fill.ink, None)
         };
         match self {
-            Self::Filled => of(look.main),
-            Self::Tonal => (look.selected().0, scheme.primary, None),
-            Self::Outlined => (ground, scheme.primary, Some(scheme.outline_variant)),
-            Self::Text => (ground, scheme.primary, None),
+            Self::Filled => (look.main.0, look.main.1, None),
+            Self::Tonal => (scheme.surface_container_highest, scheme.on_surface, None),
+            Self::Outlined => (ground, scheme.on_surface, Some(scheme.outline_variant)),
+            Self::Text => (ground, scheme.on_surface, None),
             Self::Danger => of(Role::Error),
         }
     }
@@ -60,7 +60,7 @@ impl<'a> Button<'a> {
             key: key.into(),
             label: label.into(),
             kind: Kind::default(),
-            ground: look.scheme.surface_container_low,
+            ground: look.sheet(),
             icon: None,
             disabled: false,
             busy: false,
@@ -108,17 +108,17 @@ impl<'a> Button<'a> {
             ink = look.scheme.on_surface;
         }
         let still = self.disabled || self.busy;
-        let pad = if self.kind == Kind::Text { 12.0 } else { 20.0 };
+        let pad = if self.kind == Kind::Text { 10.0 } else { 14.0 };
         let sign = if self.busy {
-            Some(show::spinner(look, 18.0, ink))
+            Some(show::spinner(look, 16.0, ink))
         } else {
-            self.icon.map(|icon| rune::icon(icon, 18.0).color(ink))
+            self.icon.map(|icon| rune::icon(icon, 16.0).color(ink))
         };
-        let lead = if sign.is_some() { 4.0 } else { 0.0 };
+        let lead = if sign.is_some() { 2.0 } else { 0.0 };
         let mut content = rune::row()
             .items_center()
             .justify_center()
-            .gap(8.0)
+            .gap(6.0)
             .children(sign)
             .child(
                 rune::text(self.label.clone())
@@ -136,14 +136,13 @@ impl<'a> Button<'a> {
             .pr(pad)
             .items_center()
             .justify_center()
-            .radius(shape::full(height))
+            .radius(corner::CONTROL)
             .role("button")
             .label(self.label)
             .busy(self.busy)
             .disabled(still)
             .focusable(!still)
             .press_on_return()
-            .press_scale(0.97)
             .child(content);
         if let Some(color) = outline {
             button = button.border(1.0, color);
@@ -189,7 +188,7 @@ impl<'a> IconButton<'a> {
             icon,
             label: label.into(),
             kind: Kind::Text,
-            ground: look.scheme.surface_container_low,
+            ground: look.sheet(),
             checked: None,
             expanded: None,
             disabled: false,
@@ -247,7 +246,7 @@ impl<'a> IconButton<'a> {
             ink
         };
         let side = look.control();
-        let mut sign = rune::icon(self.icon, 22.0).color(ink);
+        let mut sign = rune::icon(self.icon, 18.0).color(ink);
         if self.disabled {
             sign = sign.opacity(state::DISABLED);
         }
@@ -255,14 +254,13 @@ impl<'a> IconButton<'a> {
             .key(self.key)
             .size(side, side)
             .center()
-            .radius(side * 0.5)
+            .radius(corner::CONTROL)
             .role("button")
             .label(self.label.clone())
             .help(self.label)
             .disabled(self.disabled)
             .focusable(!self.disabled)
             .press_on_return()
-            .press_scale(0.92)
             .child(sign);
         if let Some(color) = outline {
             button = button.border(1.0, color);

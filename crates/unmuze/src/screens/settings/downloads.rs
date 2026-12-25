@@ -2,19 +2,20 @@
 
 use rune::{El, Tx};
 use unmuze_link::protocol::{
-    Choice, Mode, PlatformDefault, PlatformDefaults, Settings, SettingsPart, SettingsView,
+    Choice, Mode, PlatformDefault, PlatformDefaults, Settings, SettingsView,
 };
 
-use super::{part, setting, toggle};
+use super::{setting, toggle};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
-use crate::widgets::{Button, Row, Segments, Select, group};
+use crate::widgets::{Button, IconButton, Kind, Row, Segments, Select, part};
 
-pub(super) fn view(state: &State, look: &Look, view: &SettingsView) -> El {
+pub(super) fn view(state: &State, look: &Look, view: &SettingsView) -> Vec<El> {
     let now = &view.settings;
     let folder = Button::new(look, "folder", "Change")
-        .icon(&icons::FOLDER)
+        .kind(Kind::Outlined)
+        .ground(look.scheme.on_surface.alpha(0.0))
         .on_press(|state: &mut State, tx: &mut Tx| {
             let now = state
                 .core
@@ -43,7 +44,7 @@ pub(super) fn view(state: &State, look: &Look, view: &SettingsView) -> El {
             settings.default_quality = to.quality;
         },
     );
-    let mut rows = vec![
+    let mut place = vec![
         Row::new(look, "setting/folder", "Folder")
             .detail(&*now.default_output_folder)
             .lines(1)
@@ -59,7 +60,7 @@ pub(super) fn view(state: &State, look: &Look, view: &SettingsView) -> El {
         sites_head(look, state.settings.sites),
     ];
     if state.settings.sites {
-        rows.extend(SITES.iter().map(|site| {
+        place.extend(SITES.iter().map(|site| {
             let detail = if site.video { "" } else { "Has audio only" };
             let control = quality(
                 state,
@@ -79,10 +80,16 @@ pub(super) fn view(state: &State, look: &Look, view: &SettingsView) -> El {
         format!("Such as {}", view.file_name_example)
     };
     let names = file_names(state, look, &now.file_name_pattern);
-    rows.push(setting(look, "pattern", "File names", &example, names));
-    rows.extend(switches(state, look, now));
-    let reset = view.downloads_changed.then_some(SettingsPart::Downloads);
-    part(look, 1, reset, [group(rows)])
+    let names = setting(look, "pattern", "File names", &example, names);
+    vec![
+        part(look, "Folder and format", place),
+        part(
+            look,
+            "Files",
+            std::iter::once(names).chain(files(look, now)),
+        ),
+        part(look, "Queue and library", keeping(look, now)),
+    ]
 }
 
 fn file_names(state: &State, look: &Look, now: &str) -> El {
@@ -115,15 +122,15 @@ fn at_once(look: &Look, now: u32) -> El {
         })
 }
 
-/// What is on or off about a download.
-fn switches(state: &State, look: &Look, now: &Settings) -> [El; 7] {
-    let toggle = |words, on, set| toggle(state, look, words, on, set);
+/// What is on or off about a file.
+fn files(look: &Look, now: &Settings) -> [El; 4] {
+    let toggle = |words, on, set| toggle(look, words, on, set);
     [
         toggle(
             [
                 "numbers",
                 "Number the items of a playlist",
-                "Puts 01, 02, 03 before their names",
+                "01, 02, 03 before their names",
             ],
             now.playlist_numbers,
             |settings, on| settings.playlist_numbers = on,
@@ -132,7 +139,7 @@ fn switches(state: &State, look: &Look, now: &Settings) -> [El; 7] {
             [
                 "playlist-folder",
                 "A folder for each playlist",
-                "Named after the playlist, in your download folder",
+                "Named after the playlist",
             ],
             now.playlist_folder_mode,
             |settings, on| settings.playlist_folder_mode = on,
@@ -155,17 +162,24 @@ fn switches(state: &State, look: &Look, now: &Settings) -> [El; 7] {
             now.embed_thumbnail,
             |settings, on| settings.embed_thumbnail = on,
         ),
+    ]
+}
+
+/// How links and downloads are treated, before and after.
+fn keeping(look: &Look, now: &Settings) -> [El; 3] {
+    let toggle = |words, on, set| toggle(look, words, on, set);
+    [
+        toggle(
+            ["auto-check", "Look up a link as soon as it is pasted", ""],
+            now.auto_check,
+            |settings, on| settings.auto_check = on,
+        ),
         setting(
             look,
             "concurrency",
             "Downloads at once",
             "More is not always faster",
             at_once(look, now.playlist_concurrency),
-        ),
-        toggle(
-            ["auto-check", "Look up a link as soon as it is pasted", ""],
-            now.auto_check,
-            |settings, on| settings.auto_check = on,
         ),
         toggle(
             [
@@ -233,17 +247,20 @@ static SITES: [Site; 6] = [
 ];
 
 fn sites_head(look: &Look, open: bool) -> El {
-    let sign = if open {
-        &icons::KEYBOARD_ARROW_UP
+    let (sign, label) = if open {
+        (&icons::KEYBOARD_ARROW_UP, "Hide the sites")
     } else {
-        &icons::KEYBOARD_ARROW_DOWN
+        (&icons::KEYBOARD_ARROW_DOWN, "Show the sites")
     };
-    Row::new(look, "sites", "Different for each site")
-        .detail("What YouTube, SoundCloud and the others are saved as")
-        .trail(rune::icon(sign, 24.0).color(look.scheme.on_surface_variant))
-        .on_press(|state: &mut State| state.settings.sites = !state.settings.sites)
-        .el()
+    let button = IconButton::new(look, "sites", sign, label)
+        .ground(look.scheme.on_surface_variant.alpha(0.0))
         .expanded(open)
+        .on_press(|state: &mut State| state.settings.sites = !state.settings.sites)
+        .el();
+    Row::new(look, "setting/sites", "Different for each site")
+        .detail("YouTube, SoundCloud and the others")
+        .trail(button)
+        .el()
 }
 
 /// Audio or video, and how good.
@@ -265,7 +282,7 @@ fn quality(
         presets(view, mode),
         &now.quality,
     )
-    .width(168.0)
+    .width(152.0)
     .on_choose(move |state, value, _| {
         let quality = value.to_owned();
         state.change(|settings| set(settings, PlatformDefault { mode, quality }));

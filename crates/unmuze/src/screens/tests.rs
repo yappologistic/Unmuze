@@ -1,4 +1,5 @@
 //! The pages as they are drawn, pressed and typed into.
+// Long file: every page is opened and pressed by the same few helpers.
 
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 use unmuze_link::protocol::{
@@ -151,21 +152,22 @@ const SAYS: &[(&str, &[&str])] = &[
     (
         "queue",
         &[
-            "5 to go",
+            "5 of 10 done",
             "Cancel all",
-            "Also running · 2",
-            "Up next · 2",
+            "Running",
+            "Up next",
+            "Finished",
             "Downloading",
-            "2.4 MB/s · 0:12 left · 64%",
-            "2.4 MB/s · 0:12 left",
             "64%",
+            "2.4 MB/s",
+            "0:12 left",
         ],
     ),
     ("queue-one", &["Downloading", "64%"]),
-    ("queue-unmeasured", &["Looking the link up", "Up next · 1"]),
+    ("queue-unmeasured", &["Looking the link up", "Up next"]),
     (
         "queue-finished",
-        &["Finished · 2", "Clear finished", "Open", "Saved"],
+        &["Finished", "Clear finished", "Open", "Saved"],
     ),
     (
         "queue-menu",
@@ -185,24 +187,32 @@ const SAYS: &[(&str, &[&str])] = &[
             "12 downloads",
             "2 files gone",
             "Open",
-            "Any time",
+            "All 12",
+            "Audio 8",
+            "Video 4",
+            "Format",
             "File is gone",
         ],
     ),
     ("library-one", &["1 download"]),
-    ("library-groups", &["Today · 3", "Yesterday · 3"]),
+    ("library-groups", &["Today", "Yesterday"]),
     ("library-tiles", &["24 downloads", "Glass Harbour"]),
-    ("library-tiles-groups", &["Today · 3"]),
+    ("library-tiles-groups", &["Today", "3"]),
     (
         "library-filtered",
         &[
-            "3 of 24 downloads",
-            "4 files gone",
+            "5 of 24 downloads",
             "harbour",
-            "Audio",
+            "Audio 5",
+            "Video 3",
+            "YouTube",
             "Past week",
             "Reset all",
         ],
+    ),
+    (
+        "library-filters",
+        &["Source", "Playlists", "Any time", "Group by"],
     ),
     ("library-picked", &["12 downloads"]),
     (
@@ -211,8 +221,8 @@ const SAYS: &[(&str, &[&str])] = &[
     ),
     ("download-compact", &["Glass Harbour", "Balanced"]),
     ("playlist-compact", &["9 of 12 chosen"]),
-    ("queue-compact", &["Also running · 2", "Up next · 2"]),
-    ("library-compact", &["Today · 3"]),
+    ("queue-compact", &["Running", "Up next"]),
+    ("library-compact", &["Today", "3"]),
     ("library-clear", &["Clear the library?", "Clear", "Cancel"]),
 ];
 
@@ -296,8 +306,8 @@ fn a_step_of_a_download_moves_its_row_and_builds_nothing() {
     assert_eq!(runtime.stats.commits, commits, "the page was built again");
     assert_eq!(places(&runtime), before, "something moved");
     let run = runtime.state.pages.runs.get("d0").unwrap();
-    let facts = run.facts.get().to_string();
-    assert_eq!(facts, "1000.1 MB/s · 1:02:09 left · 74%");
+    let facts = [&run.percent, &run.speed, &run.left].map(|text| text.get().to_string());
+    assert_eq!(facts, ["74%", "1000.1 MB/s", "1:02:09 left"]);
 }
 
 #[test]
@@ -317,9 +327,11 @@ fn a_new_phase_changes_the_words_of_its_row() {
         state.core.apply(event);
     });
     settle(&mut runtime);
-    let mut texts = texts(&runtime);
-    // What floats over every page counts all downloads together, and goes on doing so.
-    texts.retain(|text| !text.starts_with("1 download"));
+    // The line at the foot of the window counts all downloads together, and goes on doing so.
+    let [_, _, _, height] = runtime.state.look().page();
+    let mut elements = runtime.elements();
+    elements.retain(|element| element.rect[1] < 44.0 + height);
+    let texts: Vec<_> = elements.into_iter().filter_map(|el| el.text).collect();
     assert!(
         texts.iter().any(|text| text == "Writing the MP3"),
         "{texts:?}"
@@ -345,7 +357,7 @@ fn five_thousand_items_build_only_what_is_seen() {
         "the end is reached"
     );
     let [_, y, _, _] = by_key(&runtime, "all").unwrap().rect;
-    assert!((0.0..40.0).contains(&y), "the box for all is gone: {y}");
+    assert!((44.0..84.0).contains(&y), "the box for all is gone: {y}");
     let [_, y, _, height] = by_key(&runtime, "choices").unwrap().rect;
     let bar = by_key(&runtime, "start").unwrap().rect[1];
     assert!(y >= 20.0 && y + height <= bar, "the choices are at {y}");
@@ -622,9 +634,13 @@ fn reset_empties_the_search_and_every_filter() {
 #[test]
 fn what_came_from_playlists_can_be_shown_alone_where_there_is_any() {
     let mut runtime = open("library", (1120.0, 900.0));
-    runtime.click("saves");
+    runtime.click("filter");
     settle(&mut runtime);
     runtime.click("saves/1");
+    assert!(
+        by_key(&runtime, "saves/1").is_some(),
+        "it stays open for the next"
+    );
     let only = Filter {
         playlist: Some(true),
         ..Filter::default()
@@ -635,12 +651,17 @@ fn what_came_from_playlists_can_be_shown_alone_where_there_is_any() {
     library.filter = only;
     library.shown = 7;
     hear(&mut runtime, Event::Library(library.clone()));
+    press(&mut runtime, Key::Escape);
+    settle(&mut runtime);
     runtime.click("active/saves");
     assert_eq!(sent(&runtime)[1..], [Msg::SetFilter(Filter::default())]);
 
     library.filter = Filter::default();
     library.from_playlists = 0;
     hear(&mut runtime, Event::Library(library));
+    runtime.click("filter");
+    settle(&mut runtime);
+    assert!(by_key(&runtime, "dates").is_some());
     assert!(
         by_key(&runtime, "saves").is_none(),
         "nothing to choose from"
@@ -649,25 +670,53 @@ fn what_came_from_playlists_can_be_shown_alone_where_there_is_any() {
 
 #[test]
 fn a_chip_takes_its_own_filter_away_and_leaves_the_others() {
-    let mut runtime = open("library-filtered", (1120.0, 900.0));
-    runtime.click("active/mode");
-    runtime.click("active/query");
-    let week = Filter {
-        query: "harbour".into(),
-        dates: DateRange::Week,
-        ..Filter::default()
+    for size in SIZES {
+        let mut runtime = open("library-filtered", size);
+        runtime.click("active/platform");
+        let week = Filter {
+            query: "harbour".into(),
+            mode: Some(Mode::Audio),
+            dates: DateRange::Week,
+            ..Filter::default()
+        };
+        assert_eq!(sent(&runtime), [Msg::SetFilter(week)], "{size:?}");
+        runtime.click("reset-all");
+        let none = Msg::SetFilter(Filter::default());
+        assert_eq!(sent(&runtime)[1..], [none], "{size:?}");
+        assert_eq!(runtime.state.pages.search.text(), "");
+    }
+}
+
+#[test]
+fn what_has_no_room_beside_the_other_facts_is_left_out() {
+    let mut runtime = open("library", (760.0, 560.0));
+    let more = by_key(&runtime, "more/r1").unwrap().rect;
+    let long = fixtures::library(2, Grouping::None).groups[0].records[1].clone();
+    let line = |runtime: &Runtime<State>| -> Vec<ElementInfo> {
+        let elements = runtime.elements();
+        let creator = |el: &&ElementInfo| el.text.as_deref() == Some(&*long.creator);
+        let top = elements.iter().find(creator).unwrap().rect[1];
+        elements
+            .into_iter()
+            .filter(|el| el.text.is_some() && (el.rect[1] - top).abs() < 1.0)
+            .collect()
     };
-    // Nothing answers here, so the second press still knows of the first filter.
-    let audio = Filter {
-        query: String::new(),
-        mode: Some(Mode::Audio),
-        ..week
+    let seen = line(&runtime);
+    assert!(seen.len() > 1, "{seen:?}");
+    for fact in &seen {
+        let [x, _, width, _] = fact.rect;
+        assert!(x + width <= more[0], "{:?}", fact.text);
+        assert!(width > 20.0, "{:?} is {width} wide", fact.text);
+    }
+    let playlist = |facts: &[ElementInfo]| {
+        let words = facts.iter().filter_map(|fact| fact.text.as_deref());
+        words
+            .into_iter()
+            .any(|text| text == "Songs for a long train ride")
     };
-    assert_eq!(
-        sent(&runtime),
-        [Msg::SetFilter(week), Msg::SetFilter(audio)]
-    );
-    assert_eq!(runtime.state.pages.search.text(), "");
+    assert!(!playlist(&seen));
+    runtime = open("library", (1120.0, 760.0));
+    assert!(playlist(&line(&runtime)));
 }
 
 fn focused(runtime: &Runtime<State>) -> String {
@@ -689,7 +738,7 @@ fn arrows_pick_a_record_in_a_list_and_in_tiles() {
         (
             "library-tiles",
             [Key::End, Key::Left, Key::Up],
-            "record/r18",
+            "record/r19",
         ),
     ] {
         let mut runtime = open(scene, (1120.0, 760.0));
@@ -704,6 +753,69 @@ fn arrows_pick_a_record_in_a_list_and_in_tiles() {
         assert!(runtime.state.pages.picked.is(id));
         let [_, y, _, height] = by_key(&runtime, end).unwrap().rect;
         assert!(y >= 80.0 && y + height <= 760.0, "{scene}: {end} at {y}");
+    }
+}
+
+/// Every width has another number of tiles in a row, and every count another last row. The keys are
+/// followed by arithmetic alone, without the lines that the page is made of.
+#[test]
+fn the_focus_goes_with_the_arrows_in_every_width_and_count() {
+    for width in [507.0, 900.0, 1600.0] {
+        for count in [1, 3, 7, 61] {
+            for tiles in [false, true] {
+                let size = (width, 700.0);
+                let mut runtime = open("library", size);
+                runtime.state.pages.tiles = tiles;
+                hear(
+                    &mut runtime,
+                    Event::Library(fixtures::library(count, Grouping::None)),
+                );
+                settle(&mut runtime);
+                // How many begin at the height of the first.
+                let top = by_key(&runtime, "record/r0").unwrap().rect[1];
+                let across = (0..count)
+                    .map_while(|at| by_key(&runtime, &format!("record/r{at}")))
+                    .take_while(|record| (record.rect[1] - top).abs() < 1.0)
+                    .count();
+                assert!(tiles || across == 1);
+                runtime.update(|_, tx| tx.focus("record/r0", true));
+                runtime.frame(1.0 / 60.0);
+                let mut now = 0;
+                for key in [
+                    Key::End,
+                    Key::Left,
+                    Key::Up,
+                    Key::Home,
+                    Key::Right,
+                    Key::Down,
+                    Key::Down,
+                    Key::Left,
+                    Key::End,
+                    Key::Down,
+                    Key::Up,
+                    Key::Right,
+                ] {
+                    let last = count - 1;
+                    now = match key {
+                        Key::End => last,
+                        Key::Home => 0,
+                        Key::Left => now.max(1) - 1,
+                        Key::Right => (now + 1).min(last),
+                        Key::Up if now >= across => now - across,
+                        Key::Down if now / across < last / across => (now + across).min(last),
+                        _ => now,
+                    };
+                    press(&mut runtime, key.clone());
+                    for _ in 0..4 {
+                        runtime.frame(1.0 / 60.0);
+                    }
+                    let at = format!("{key:?}, {count} at {width}, tiles {tiles}");
+                    assert_eq!(focused(&runtime), format!("record/r{now}"), "{at}");
+                    let [_, y, _, height] = by_key(&runtime, &focused(&runtime)).unwrap().rect;
+                    assert!(y >= 0.0 && y + height <= size.1, "{at}: it is at {y}");
+                }
+            }
+        }
     }
 }
 
@@ -818,8 +930,10 @@ fn nothing_moves_while_nothing_happens() {
     for (scene, _) in fixtures::SCENES {
         let mut runtime = open(scene, (1120.0, 760.0));
         settle(&mut runtime);
-        let works = scene.starts_with("queue") && !runtime.state.core.queue.items.is_empty();
-        let busy = works && runtime.state.core.queue.active > 0 || *scene == "download-checking";
+        // A bar that shows how far it is stands still between two steps.
+        let unknown = |status| matches!(status, Status::Checking | Status::Converting);
+        let mut items = runtime.state.core.queue.items.iter();
+        let busy = items.any(|item| unknown(item.status)) || *scene == "download-checking";
         let moves = runtime.frame(1.0 / 60.0) || runtime.next_wake().is_some();
         assert_eq!(moves, busy, "{scene}");
     }

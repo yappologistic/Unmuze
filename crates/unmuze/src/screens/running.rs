@@ -17,11 +17,10 @@ pub(crate) struct Run {
     status: Status,
     message: String,
     pub(crate) fraction: Live<f32>,
-    /// "2.4 MB/s · 0:12 left · 64%". One text, so that the gaps in it are even.
-    pub(crate) facts: LiveText,
-    /// The same in two parts, for the card that has room: "2.4 MB/s · 0:12 left" and "64%".
-    pub(crate) rate: LiveText,
+    /// "64%", "2.4 MB/s" and "0:12 left", each for a column of its own.
     pub(crate) percent: LiveText,
+    pub(crate) speed: LiveText,
+    pub(crate) left: LiveText,
 }
 
 impl Run {
@@ -30,9 +29,9 @@ impl Run {
             status: item.status,
             message: item.message.clone(),
             fraction: Live::new(0.0),
-            facts: LiveText::new(""),
-            rate: LiveText::new(""),
             percent: LiveText::new(""),
+            speed: LiveText::new(""),
+            left: LiveText::new(""),
         };
         run.moves(&item.speed, &item.eta, item.fraction);
         run
@@ -40,28 +39,17 @@ impl Run {
 
     fn moves(&self, speed: &str, eta: &str, fraction: f64) {
         let share = share(fraction);
-        let percent = percent(share);
         self.fraction.set(share);
-        self.facts.set(joined([speed, eta, &percent]));
-        self.rate.set(joined([speed, eta]));
-        self.percent.set(percent);
+        self.percent.set(percent(share));
+        self.speed.set(speed.to_owned());
+        self.left.set(eta.to_owned());
     }
 }
 
-/// The moving parts of every row that is not finished, and of the whole queue.
-#[derive(Debug)]
+/// The moving parts of every row that is not finished.
+#[derive(Debug, Default)]
 pub(crate) struct Runs {
     rows: HashMap<String, Run>,
-    pub(crate) total: Live<f32>,
-}
-
-impl Default for Runs {
-    fn default() -> Self {
-        Self {
-            rows: HashMap::new(),
-            total: Live::new(0.0),
-        }
-    }
 }
 
 /// It has a place among those that work now.
@@ -78,11 +66,6 @@ pub(crate) fn is_measured(status: Status) -> bool {
     status == Status::Downloading
 }
 
-fn joined<const N: usize>(parts: [&str; N]) -> String {
-    let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-    parts.join(" · ")
-}
-
 impl Runs {
     pub(crate) fn get(&self, id: &str) -> Option<&Run> {
         self.rows.get(id)
@@ -90,7 +73,6 @@ impl Runs {
 
     /// The whole queue came anew.
     pub(crate) fn queue(&mut self, queue: &Queue) {
-        self.total.set(share(queue.fraction));
         self.rows.retain(|id, _| {
             queue
                 .items
@@ -104,11 +86,9 @@ impl Runs {
 
     /// One row moved. True when it looks different now, so that the page has to be built again.
     pub(crate) fn step(&mut self, step: &Progress) -> bool {
-        // The queue that took a row away has the newer total too.
         let Some(run) = self.rows.get_mut(&step.id) else {
             return false;
         };
-        self.total.set(share(step.total));
         run.moves(&step.speed, &step.eta, step.fraction);
         let turned = run.status != step.status || run.message != step.message;
         run.status = step.status;
@@ -163,9 +143,9 @@ mod tests {
         let mut runs = Runs::default();
         runs.queue(&queue(&[Status::Downloading, Status::Waiting]));
         assert!(!runs.step(&step("0", Status::Downloading, 0.42)));
-        let shown = runs.get("0").map(|run| run.facts.get().to_string());
-        assert_eq!(shown.as_deref(), Some("2.4 MB/s · 0:12 left · 42%"));
-        assert!((runs.total.get() - 0.5).abs() < 1e-6);
+        let run = runs.get("0").unwrap();
+        let shown = [&run.percent, &run.speed, &run.left].map(|text| text.get().to_string());
+        assert_eq!(shown, ["42%", "2.4 MB/s", "0:12 left"]);
     }
 
     #[test]
@@ -187,15 +167,7 @@ mod tests {
             Status::Waiting,
         ]));
         assert_eq!(runs.rows.len(), 1);
-        let total = runs.total.get();
         assert!(!runs.step(&step("gone", Status::Downloading, 0.1)));
         assert_eq!(runs.rows.len(), 1);
-        assert!((runs.total.get() - total).abs() < 1e-6);
-    }
-
-    #[test]
-    fn what_is_not_known_leaves_no_gap() {
-        assert_eq!(joined(["", "", "0%"]), "0%");
-        assert_eq!(joined(["", "0:12 left", "50%"]), "0:12 left · 50%");
     }
 }

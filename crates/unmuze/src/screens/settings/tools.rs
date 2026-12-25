@@ -3,29 +3,28 @@
 use rune::{El, Tx};
 use unmuze_link::protocol::{Msg, Settings, Tool, Tools, Update, UpdateStage};
 
-use super::{part, toggle};
+use super::{BESIDE, form, toggle};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{Button, Kind, Row, badge, group, line, progress, words};
+use crate::widgets::{Button, Kind, Row, line, part, progress, words};
 
 /// What yt-dlp and FFmpeg are doing.
-pub(super) fn view(state: &State, look: &Look) -> El {
+pub(super) fn view(state: &State, look: &Look) -> Vec<El> {
     let now = &*state.core.tools;
     let mut rows: Vec<El> = now.items.iter().map(|tool| tool_row(look, tool)).collect();
     rows.push(tools_foot(look, now, state.core.queue.active > 0));
-    part(look, 2, None, [group(rows)])
+    vec![part(look, "yt-dlp and FFmpeg", rows)]
 }
 
 fn tool_row(look: &Look, tool: &Tool) -> El {
     let scheme = &look.scheme;
-    let quiet = (scheme.surface_container_highest, scheme.on_surface_variant);
-    let missing = (scheme.error_container, scheme.on_error_container);
-    let (words, (fill, ink)) = match tool.source.as_str() {
+    let quiet = scheme.on_surface_variant;
+    let (source, ink) = match tool.source.as_str() {
         "managed" => ("Installed by Unmuze", quiet),
         "system" => ("From your system", quiet),
-        _ => ("Missing", missing),
+        _ => ("Missing", scheme.error),
     };
     let name = if tool.version.is_empty() {
         tool.name.clone()
@@ -39,15 +38,15 @@ fn tool_row(look: &Look, tool: &Tool) -> El {
         &tool.message
     };
     let sign = if tool.ready {
-        rune::icon(&icons::CHECK_CIRCLE_FILLED, 24.0).color(scheme.primary)
+        rune::icon(&icons::CHECK_CIRCLE, 20.0).color(scheme.on_surface_variant)
     } else {
-        rune::icon(&icons::ERROR_FILLED, 24.0).color(scheme.error)
+        rune::icon(&icons::ERROR, 20.0).color(scheme.error)
     };
     Row::new(look, format!("tool/{}", tool.name), name)
         .detail(&**detail)
         .lines(3)
         .lead(sign)
-        .trail(badge(words, fill, ink))
+        .trail(line(source, type_scale::SECOND, ink))
         .el()
 }
 
@@ -106,7 +105,7 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
         .installing
         .then(|| progress(look, "Installing the tools", now.fraction));
     let row = Row::new(look, "tools/state", title).detail(detail).lines(3);
-    if look.is_wide() {
+    if form(look) >= BESIDE {
         row.trail(buttons).below(bar).el()
     } else {
         let below = rune::col().w_full().gap(12.0).children(bar).child(buttons);
@@ -114,34 +113,27 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
     }
 }
 
-pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> El {
+pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
     let scheme = &look.scheme;
     let now = &*state.core.update;
     let mut rows = vec![update_row(look, now)];
     if !now.notes.is_empty() && now.stage == UpdateStage::Available {
         let title = line(
             format!("New in {}", now.version),
-            type_scale::TITLE_SMALL,
+            type_scale::SECTION,
             scheme.on_surface,
         );
-        let notes = words(
-            &*now.notes,
-            type_scale::BODY_MEDIUM,
-            scheme.on_surface_variant,
-        );
+        let notes = words(&*now.notes, type_scale::TEXT, scheme.on_surface_variant);
         rows.push(
             rune::col()
                 .w_full()
-                .px(look.inset())
-                .py(16.0)
+                .py(12.0)
                 .gap(4.0)
-                .fill(scheme.surface_container_low)
                 .child(title)
                 .child(notes.max_lines(12).selectable(true)),
         );
     }
     rows.push(toggle(
-        state,
         look,
         [
             "check-updates",
@@ -151,7 +143,7 @@ pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> El {
         settings.check_updates,
         |settings, on| settings.check_updates = on,
     ));
-    part(look, 3, None, [group(rows)])
+    vec![part(look, "Versions of Unmuze", rows)]
 }
 
 /// The version, and the one thing to do about it.

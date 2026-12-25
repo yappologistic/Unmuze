@@ -450,6 +450,9 @@ pub(crate) fn library(count: usize, grouping: Grouping) -> Library {
     }
     let total = u32::try_from(count).unwrap_or(u32::MAX);
     let missing = (0..count).map(|at| u32::from(record(at).missing)).sum();
+    let video = (0..count)
+        .map(|at| u32::from(record(at).mode == Mode::Video))
+        .sum();
     let from_playlists = (0..count)
         .map(|at| u32::from(!record(at).playlist_label.is_empty()))
         .sum();
@@ -462,12 +465,31 @@ pub(crate) fn library(count: usize, grouping: Grouping) -> Library {
         missing,
         from_playlists,
         shown: total,
+        audio: total - video,
+        video,
         platforms: vec![
             choice("youTube", "YouTube", ""),
             choice("soundCloud", "SoundCloud", ""),
         ],
         groups,
     }
+}
+
+/// Some of the records pass what is asked for.
+fn library_filtered() -> Library {
+    let mut some = library(5, Grouping::None);
+    let records = some.groups.iter_mut().flat_map(|group| &mut group.records);
+    for record in records {
+        record.mode = Mode::Audio;
+        record.format_label = "MP3 · Best".into();
+    }
+    some.total = 24;
+    some.from_playlists = 5;
+    (some.audio, some.video) = (5, 3);
+    some.filter.mode = Some(Mode::Audio);
+    some.filter.platform = Some(Platform::YouTube);
+    some.filter.dates = DateRange::Week;
+    some
 }
 
 /// Records exist, and none passes the filter.
@@ -479,6 +501,8 @@ pub(crate) fn library_no_match() -> Library {
             ..Filter::default()
         },
         shown: 0,
+        audio: 0,
+        video: 0,
         groups: Vec::new(),
         ..library(12, Grouping::None)
     }
@@ -617,17 +641,14 @@ pub(crate) const SCENES: &[Scene] = &[
         state.pages.tiles = true;
     }),
     ("library-filtered", |state| {
-        let mut some = library(3, Grouping::None);
-        some.total = 24;
-        some.missing = 4;
-        some.filter = Filter {
-            query: "harbour".into(),
-            mode: Some(Mode::Audio),
-            dates: DateRange::Week,
-            ..Filter::default()
-        };
+        let mut some = library_filtered();
+        some.filter.query = "harbour".into();
         saved(state, some);
         state.pages.search.put("harbour");
+    }),
+    ("library-filters", |state| {
+        saved(state, library_filtered());
+        state.menu = Some("filter".into());
     }),
     ("library-picked", |state| {
         let all = library(12, Grouping::None);

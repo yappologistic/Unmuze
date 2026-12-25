@@ -1,27 +1,24 @@
-//! The small piece of glass that says on every page but the queue's how far the downloads are.
+//! The line at the foot of the window: on every page how far the downloads are, and which keys help
+//! here. It is always there, so nothing moves when a download comes or ends.
 
-use std::cell::Cell;
 use std::collections::HashSet;
-use std::f32::consts::{FRAC_PI_2, TAU};
 use std::time::Duration;
 
-use rune::{El, LineCap, Live, LiveRev, LiveText, Path};
-use rusty_glass::components::Ground;
+use rune::{Color, El, Live, LiveText};
+use rusty_glass::material3::state as states;
 use unmuze_link::protocol::{Event, Queue, Status};
 
 use crate::app::{Page, State};
 use crate::icons;
-use crate::theme::Look;
+use crate::theme::{LINE, Look, RIM, corner};
 use crate::type_scale;
-use crate::widgets::EDGE;
+use crate::widgets::{RING, keycap, layer, line};
 
 /// How long the last word stays.
 const STAY: Duration = Duration::from_secs(4);
-const HEIGHT: f32 = 44.0;
-const RING: f32 = 24.0;
-const STROKE: f32 = 3.0;
-/// About what a letter of the label takes, to know the width before the words are laid out.
-const LETTER: f32 = 7.3;
+/// The least width of the window that has room for the keys, and for how fast it goes.
+const KEYS: f32 = 720.0;
+const RATE: f32 = 560.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Phase {
@@ -40,10 +37,10 @@ pub(crate) struct Activity {
     /// The ids that ran since it came. The core keeps a bounded queue, and so is this.
     batch: HashSet<String>,
     share: Live<f32>,
-    turned: LiveRev,
-    words: LiveText,
-    /// What the glass shows while it leaves.
-    last: Cell<Phase>,
+    percent: LiveText,
+    /// How fast it goes and what is left, while there is one download to say it of.
+    speed: LiveText,
+    left: LiveText,
 }
 
 impl Default for Activity {
@@ -52,20 +49,20 @@ impl Default for Activity {
             phase: Phase::Away,
             batch: HashSet::new(),
             share: Live::new(0.0),
-            turned: LiveRev::new(),
-            words: LiveText::new(""),
-            last: Cell::new(Phase::Away),
+            percent: LiveText::new(""),
+            speed: LiveText::new(""),
+            left: LiveText::new(""),
         }
     }
 }
 
 impl Activity {
-    /// Takes in what the core said. Says how long the glass stays when all has just ended.
+    /// Takes in what the core said. Says how long the last word stays when all has just ended.
     pub(crate) fn on_event(&mut self, event: &Event) -> Option<Duration> {
         match event {
             Event::Queue(queue) => self.queue(queue),
             Event::Progress(step) => {
-                self.set(step.total);
+                self.set(step.total, &step.speed, &step.eta);
                 None
             }
             _ => None,
@@ -77,7 +74,9 @@ impl Activity {
         self.batch.extend(active.map(|item| item.id.clone()));
         if queue.active > 0 {
             self.phase = Phase::Running(queue.active);
-            self.set(queue.fraction);
+            let runs = queue.items.iter().find(|item| is_active(item.status));
+            let (speed, left) = runs.map_or_default(|item| (&*item.speed, &*item.eta));
+            self.set(queue.fraction, speed, left);
             return None;
         }
         if !matches!(self.phase, Phase::Running(_)) {
@@ -110,13 +109,13 @@ impl Activity {
         over
     }
 
-    fn set(&mut self, fraction: f64) {
+    fn set(&mut self, fraction: f64, speed: &str, left: &str) {
         let share = share(fraction);
         self.share.set(share);
-        self.turned.bump();
-        if let Phase::Running(many) = self.phase {
-            self.words.set(running(many, share));
-        }
+        self.percent.set(percent(share));
+        let alone = self.phase == Phase::Running(1);
+        self.speed.set(if alone { speed } else { "" });
+        self.left.set(if alone { left } else { "" });
     }
 
     /// Downloads that wait or run.
@@ -127,8 +126,15 @@ impl Activity {
         }
     }
 
-    fn is_seen(&self, page: Page) -> bool {
-        self.phase != Phase::Away && page != Page::Queue
+    /// What it says, or nothing while there is nothing to say.
+    fn words(&self) -> Option<String> {
+        Some(match self.phase {
+            Phase::Away => return None,
+            Phase::Running(1) => "1 download".to_owned(),
+            Phase::Running(many) => format!("{many} downloads"),
+            Phase::Over { failed: 0 } => "All saved".to_owned(),
+            Phase::Over { failed } => format!("{failed} failed"),
+        })
     }
 }
 
@@ -153,112 +159,136 @@ pub(crate) fn percent(share: f32) -> String {
     format!("{:.0}%", share * 100.0)
 }
 
-fn running(many: u32, share: f32) -> String {
-    let percent = percent(share);
-    if many == 1 {
-        format!("1 download · {percent}")
-    } else {
-        format!("{many} downloads · {percent}")
+/// The keys that help on a page, and what they do there.
+fn keys(page: Page, side: bool) -> [(&'static str, &'static str); 2] {
+    let paste = ("Ctrl V", "Paste a link");
+    match page {
+        Page::Download => [paste, ("Ctrl L", "Edit the link")],
+        Page::Queue => [paste, ("Ctrl 3", "Library")],
+        Page::Library => [("Ctrl F", "Search"), paste],
+        Page::Settings | Page::Help if side => [("Ctrl B", "Fold the side"), paste],
+        Page::Settings | Page::Help => [("Ctrl 1", "Download"), paste],
     }
 }
 
-/// The longest the words get, so that the glass does not change its size at every step.
-fn longest(phase: Phase) -> String {
-    match phase {
-        Phase::Away => String::new(),
-        Phase::Running(many) => running(many, 1.0),
-        Phase::Over { failed: 0 } => "All done".to_owned(),
-        Phase::Over { failed: 1 } => "1 download failed".to_owned(),
-        Phase::Over { failed } => format!("{failed} downloads failed"),
-    }
-}
-
-fn width(phase: Phase) -> f32 {
-    let letters = u8::try_from(longest(phase).chars().count()).unwrap_or(u8::MAX);
-    f32::from(letters) * LETTER + RING + 40.0
-}
-
-/// Points that it takes at the right end of the top of a page, with some room beside it.
-pub(crate) fn room(state: &State) -> f32 {
-    if state.activity.is_seen(state.page) {
-        width(state.activity.phase) + EDGE + 12.0
-    } else {
-        0.0
-    }
-}
-
-/// The glass. It is always written, or it could not leave.
-pub(crate) fn activity(state: &State, look: &Look) -> El {
-    let now = &state.activity;
-    let shown = now.is_seen(state.page);
-    if shown {
-        now.last.set(now.phase);
-    }
-    let phase = now.last.get();
-    let glass = look.glass();
-    let mut group = state.glass.group("activity");
-    let piece = group
-        .piece("activity", glass)
-        .size(width(phase), HEIGHT)
-        .pill()
-        .shown(shown)
-        .on_press(|state: &mut State| state.go(Page::Queue));
-    let ground = Ground::new(&look.scheme, &state.glass, glass, &piece.ink());
-    let words = rune::text(longest(phase)).font(type_scale::LABEL_LARGE);
-    let sign = |icon| rune::icon(icon, RING).live_text_color(ground.ink());
-    let (sign, words, label) = match phase {
-        Phase::Over { failed: 0 } => (
-            sign(&icons::CHECK_CIRCLE_FILLED),
-            words,
-            "All done. Show the queue".to_owned(),
-        ),
-        Phase::Over { .. } => (
-            sign(&icons::ERROR_FILLED),
-            words,
-            format!("{}. Show the queue", longest(phase)),
-        ),
-        Phase::Away | Phase::Running(_) => (
-            ring(now, look),
-            words.live_text(&now.words),
-            "Downloads are running. Show the queue".to_owned(),
-        ),
-    };
-    let content = rune::row()
-        .items_center()
-        .gap(10.0)
-        .child(sign)
-        .child(words.live_text_color(ground.ink()))
-        .a11y_hidden();
-    let piece = piece.label(label).child(content).el();
+/// The line at the foot of the window.
+pub(crate) fn status(state: &State, look: &Look) -> El {
+    let quiet = look.scheme.on_surface_variant;
+    let keys = (look.width >= KEYS).then(|| {
+        let keys = keys(state.page, look.has_rail()).map(|(keys, does)| {
+            rune::row()
+                .gap(6.0)
+                .items_center()
+                .child(keycap(look, keys))
+                .child(line(does, type_scale::META, quiet))
+        });
+        // Help has them all, in words that can be read out.
+        rune::row()
+            .gap(16.0)
+            .items_center()
+            .a11y_hidden()
+            .children(keys)
+    });
     rune::row()
-        .pin(None, Some(EDGE), Some(EDGE), None)
-        .child(group.el(rune::row().child(piece)))
+        .key("status")
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .h(LINE)
+        .pl(RIM)
+        .pr(RIM + 8.0)
+        .gap(16.0)
+        .items_center()
+        .children(running(state, look))
+        .child(rune::el().grow(1.0))
+        .children(keys)
 }
 
-/// How far everything is, as a ring that closes.
-fn ring(now: &Activity, look: &Look) -> El {
-    let share = now.share.clone();
-    let fill = look.scheme.primary;
-    let track = look.scheme.on_surface.alpha(0.18);
+/// How far the downloads are. A press leads to the queue.
+fn running(state: &State, look: &Look) -> Option<El> {
+    let now = &state.activity;
+    let words = now.words()?;
+    let scheme = &look.scheme;
+    let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
+    let desk = look.desk();
+    let sign = match now.phase {
+        Phase::Over { failed: 0 } => Some((&icons::CHECK_CIRCLE, quiet)),
+        Phase::Over { .. } => Some((&icons::ERROR, scheme.error)),
+        Phase::Running(_) | Phase::Away => None,
+    };
+    let button = rune::row()
+        .key("activity")
+        .h(24.0)
+        .px(11.0)
+        .gap(8.0)
+        .items_center()
+        .radius(corner::SMALL)
+        .fill(desk)
+        .hover_fill(layer(desk, ink, states::HOVER))
+        .press_fill(layer(desk, ink, states::PRESSED))
+        .motion(look.motion.fast_effects)
+        .focus_ring(RING[0], -RING[0], scheme.primary)
+        .role("button")
+        .label(format!("{words}. Show the queue"))
+        .focusable(true)
+        .press_on_return()
+        .on_press(|state: &mut State| state.go(Page::Queue))
+        .children(sign.map(|(icon, color)| rune::icon(icon, 14.0).color(color)))
+        .child(line(words, type_scale::META, ink).a11y_hidden());
+    if now.count() == 0 {
+        return Some(button);
+    }
+    let fact = |longest: &str, value: &LiveText| {
+        rune::text(longest)
+            .font(type_scale::META)
+            .font_features(NUMBERS)
+            .color(quiet)
+            .nowrap()
+            .a11y_hidden()
+            .live_text(value)
+    };
+    let facts = (now.count() == 1 && look.width >= RATE).then(|| {
+        rune::row()
+            .pl(8.0)
+            .gap(8.0)
+            .child(fact("888.8 MB/s", &now.speed).key("speed"))
+            .child(fact("88:88:88 left", &now.left))
+    });
+    Some(
+        button
+            .child(track(now, look, scheme.primary))
+            .child(fact("100%", &now.percent))
+            .children(facts),
+    )
+}
+
+/// Numbers of one width, so that they do not dance.
+pub(crate) const NUMBERS: [([u8; 4], u16); 1] = [(*b"tnum", 1)];
+
+/// How far everything is, as a thin bar.
+fn track(now: &Activity, look: &Look, fill: Color) -> El {
+    const HIGH: f32 = 4.0;
     rune::el()
-        .size(RING, RING)
-        .shape_with_live(&now.turned, move |[wide, high], _, shape| {
-            let centre = [wide * 0.5, high * 0.5];
-            let arc = |to: f32| {
-                let radius = (wide - STROKE) * 0.5;
-                Path::arc(centre, radius, -FRAC_PI_2, to * TAU - FRAC_PI_2)
-            };
-            let share = share.get().clamp(0.02, 0.999);
-            shape
-                .stroke_path(&arc(0.999), STROKE, LineCap::Round, track)
-                .stroke_path(&arc(share), STROKE, LineCap::Round, fill)
-        })
+        .w(96.0)
+        .h(HIGH)
+        .clip_rounded(HIGH * 0.5)
+        .fill(look.scheme.on_surface.alpha(0.12))
+        .role("progressbar")
+        .label("All downloads")
+        .live_range_value(&now.share)
+        .child(
+            rune::el()
+                .h(HIGH)
+                .w_full()
+                .origin(0.0, 0.5)
+                .live_w_frac(now.share.smooth(look.motion.default_effects))
+                .radius(HIGH * 0.5)
+                .fill(fill),
+        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use unmuze_link::protocol::Download;
+    use unmuze_link::protocol::{Download, Progress};
 
     fn queue(items: &[(&str, Status)]) -> Event {
         let items: Vec<Download> = items
@@ -279,22 +309,44 @@ mod tests {
     }
 
     #[test]
-    fn it_comes_with_a_download_and_says_when_all_are_done() {
+    fn it_comes_with_a_download_and_says_when_all_are_saved() {
         let mut activity = Activity::default();
-        assert!(!activity.is_seen(Page::Library));
+        assert_eq!(activity.words(), None);
 
         let two = [("a", Status::Downloading), ("b", Status::Waiting)];
         activity.on_event(&queue(&two));
-        assert!(activity.is_seen(Page::Library));
-        assert!(!activity.is_seen(Page::Queue));
-        assert_eq!(activity.words.get().to_string(), "2 downloads · 64%");
+        assert_eq!(activity.words().as_deref(), Some("2 downloads"));
+        assert_eq!(activity.percent.get().to_string(), "64%");
 
         let done = two.map(|(id, _)| (id, Status::Completed));
         assert_eq!(activity.on_event(&queue(&done)), Some(STAY));
-        assert_eq!(activity.phase, Phase::Over { failed: 0 });
+        assert_eq!(activity.words().as_deref(), Some("All saved"));
         assert!(activity.leave());
-        assert!(!activity.is_seen(Page::Library));
+        assert_eq!(activity.words(), None);
         assert!(!activity.leave());
+    }
+
+    /// The speed of one of several would look like that of all.
+    #[test]
+    fn it_says_how_fast_only_of_a_download_that_is_alone() {
+        let step = Event::Progress(Progress {
+            speed: "2.4 MB/s".to_owned(),
+            eta: "0:12 left".to_owned(),
+            total: 0.5,
+            ..Progress::default()
+        });
+        let mut activity = Activity::default();
+        activity.on_event(&queue(&[("a", Status::Downloading)]));
+        activity.on_event(&step);
+        assert_eq!(activity.speed.get().to_string(), "2.4 MB/s");
+        assert_eq!(activity.left.get().to_string(), "0:12 left");
+        activity.on_event(&queue(&[
+            ("a", Status::Downloading),
+            ("b", Status::Downloading),
+        ]));
+        activity.on_event(&step);
+        assert_eq!(activity.speed.get().to_string(), "");
+        assert_eq!(activity.percent.get().to_string(), "50%");
     }
 
     #[test]

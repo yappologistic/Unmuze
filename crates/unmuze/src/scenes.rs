@@ -2,19 +2,29 @@
 
 use rune::Pixels;
 use unmuze_link::protocol::{
-    Appearance, Choice, Download, Event, Mode, Msg, Notice, NoticeAction, PlatformDefault,
+    Appearance, Choice, Download, Event, Mode, Notice, NoticeAction, PlatformDefault,
     PlatformDefaults, Problem, Queue, Settings, SettingsView, Status, Tone, Tool, Tools, Update,
     UpdateStage,
 };
 
-use crate::app::{Ask, Dead, Page, State};
+use crate::app::{Dead, Page, State};
+use crate::palette::Palette;
 use crate::screens::fixtures;
+use crate::screens::settings::{self, Section};
 use crate::theme;
 
 type Scene = (&'static str, fn(&mut State));
 
 /// The scenes of the window itself, and of Settings and Help.
-const OWN: [Scene; 25] = [
+const OWN: [Scene; 33] = [
+    ("palette", |state| {
+        fixtures::get("library").unwrap_or(|_| ())(state);
+        state.palette = Some(Palette::default());
+    }),
+    ("palette-found", |state| {
+        fixtures::get("library").unwrap_or(|_| ())(state);
+        state.palette = Some(Palette::typed("li"));
+    }),
     ("accent", |state| {
         look(state, |look| "accent".clone_into(&mut look.backdrop));
     }),
@@ -36,36 +46,48 @@ const OWN: [Scene; 25] = [
         look(state, |look| look.labels = false);
         state.pointed = Some(Page::Settings);
     }),
+    ("signs-activity", |state| {
+        page(state, Page::Library);
+        look(state, |look| look.labels = false);
+        put(state, Event::Queue(running(12)));
+        state.pointed = Some(Page::Queue);
+    }),
     ("activity", |state| {
         page(state, Page::Settings);
         put(state, Event::Queue(running(3)));
+    }),
+    ("activity-done", |state| {
+        page(state, Page::Help);
+        ended(state, Status::Completed);
+    }),
+    ("activity-failed", |state| {
+        page(state, Page::Help);
+        ended(state, Status::Failed);
     }),
     ("dropping", |state| {
         page(state, Page::Help);
         state.dropping = true;
     }),
     ("settings", |state| page(state, Page::Settings)),
+    ("settings-downloads", |state| {
+        section(state, Section::Downloads);
+    }),
+    ("settings-tools", |state| section(state, Section::Tools)),
+    ("settings-updates", |state| section(state, Section::Updates)),
     ("settings-sites", |state| {
-        page(state, Page::Settings);
+        section(state, Section::Downloads);
         state.settings.open_sites();
     }),
     ("settings-menu", |state| {
-        page(state, Page::Settings);
+        section(state, Section::Downloads);
         state.menu = Some("quality/default".to_owned());
     }),
     ("settings-ask", |state| {
         page(state, Page::Settings);
-        state.ask = Some(Ask {
-            title: "Reset all settings?".to_owned(),
-            body: "Everything on this page goes back to how it was at first. Your files, the \
-                   library and the tools stay."
-                .to_owned(),
-            yes: "Reset".to_owned(),
-            then: Msg::ResetSettings,
-        });
+        settings::ask_to_reset(state);
     }),
     ("settings-tools-missing", |state| {
-        page(state, Page::Settings);
+        section(state, Section::Tools);
         put(state, Event::Tools(tools_missing()));
     }),
     ("tools-old", |state| {
@@ -74,19 +96,19 @@ const OWN: [Scene; 25] = [
         put(state, Event::Tools(tools_old()));
     }),
     ("settings-tools-old", |state| {
-        page(state, Page::Settings);
+        section(state, Section::Tools);
         put(state, Event::Tools(tools_old()));
     }),
     ("settings-in-use", |state| {
-        page(state, Page::Settings);
+        section(state, Section::Tools);
         put(state, Event::Queue(running(1)));
     }),
     ("settings-installing", |state| {
-        page(state, Page::Settings);
+        section(state, Section::Tools);
         put(state, Event::Tools(tools_installing()));
     }),
     ("settings-update", |state| {
-        page(state, Page::Settings);
+        section(state, Section::Updates);
         put(state, Event::Update(update()));
     }),
     ("settings-compact", |state| {
@@ -181,6 +203,12 @@ pub(crate) fn page(state: &mut State, page: Page) {
     state.page = page;
 }
 
+/// The settings with one of their sections open.
+pub(crate) fn section(state: &mut State, section: Section) {
+    page(state, Page::Settings);
+    *state.settings.section() = section;
+}
+
 fn look(state: &mut State, change: fn(&mut Appearance)) {
     let mut view = settings();
     change(&mut view.settings.appearance);
@@ -205,6 +233,18 @@ pub(crate) fn running(many: u32) -> Queue {
             .collect(),
         ..Queue::default()
     }
+}
+
+/// Some downloads that have just ended.
+fn ended(state: &mut State, status: Status) {
+    let mut queue = running(2);
+    put(state, Event::Queue(queue.clone()));
+    queue.active = 0;
+    for item in &mut queue.items {
+        item.status = status;
+    }
+    put(state, Event::Queue(queue));
+    state.activity_until = f64::INFINITY;
 }
 
 pub(crate) fn settings() -> SettingsView {

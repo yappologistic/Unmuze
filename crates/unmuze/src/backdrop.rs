@@ -1,8 +1,8 @@
-//! What lies behind the cards, so that the glass above has something to bend: large soft lights
-//! in the colours of the accent, or of the cover of what is open.
+//! A faint light at the top of the sheet, in the colours of the cover of what is
+//! open, or of the accent. It ends before the middle of the page: the rest stays neutral.
 //!
-//! It is drawn once and stands still. The lights keep to tones close to the page's own, whatever
-//! the cover looks like, because words stand on them.
+//! It is drawn once and stands still. It keeps to tones close to the page's own, whatever the
+//! cover looks like, because words stand on it.
 
 use std::cell::RefCell;
 
@@ -12,13 +12,12 @@ use unmuze_link::protocol::{Download, Queue, Status};
 
 use crate::activity::is_active;
 use crate::app::{Page, State};
-use crate::theme::Look;
+use crate::theme::{Look, corner};
 
-/// The tones of the lights on a light page and on a dark one, and how colourful they may be.
-type Tones = [(f64, f64); 2];
-const FULL: Tones = [(91.0, 22.0), (17.0, 26.0)];
-/// For pages without a cover: only enough for the glass to have something behind it.
-const FAINT: Tones = [(96.5, 9.0), (9.5, 16.0)];
+/// The tone of the light on a light page and on a dark one, and how colourful it may be.
+const TONES: [(f64, f64); 2] = [(97.5, 5.0), (14.0, 8.0)];
+/// Points from the top of the page to the end of the light.
+const REACH: f32 = 240.0;
 /// Pixels that are looked at along each side of a cover.
 const SAMPLES: usize = 24;
 
@@ -110,7 +109,8 @@ fn running(queue: &Queue) -> Option<&Download> {
 }
 
 /// What a light becomes on this page.
-fn tone(look: &Look, [light, dark]: Tones, palette: TonalPalette) -> Color {
+fn tone(look: &Look, palette: TonalPalette) -> Color {
+    let [light, dark] = TONES;
     let (tone, most) = if look.scheme.dark { dark } else { light };
     Hct {
         hue: palette.hue,
@@ -120,53 +120,42 @@ fn tone(look: &Look, [light, dark]: Tones, palette: TonalPalette) -> Color {
     .color()
 }
 
-fn accent(look: &Look) -> [TonalPalette; 3] {
-    let scheme = &look.scheme;
-    [
-        scheme.primary,
-        scheme.secondary_container,
-        scheme.tertiary_container,
-    ]
-    .map(TonalPalette::of)
-}
-
-/// The layer below the page, or nothing: for a plain one, and where contrast counts more.
+/// The layer below the page, or nothing: for a plain one, for a page without a cover, and where
+/// contrast counts more.
 pub(crate) fn backdrop(state: &State, look: &Look) -> Option<El> {
     if look.env.increased_contrast {
         return None;
     }
-    let (key, tones, colours) = match state.appearance().backdrop.as_str() {
+    let (key, colours) = match state.appearance().backdrop.as_str() {
         "plain" => return None,
-        "accent" => ("accent", FULL, accent(look)),
-        _ => cover(state)
-            .and_then(|url| Some((url, FULL, state.cover.colours(state, url)?)))
-            .unwrap_or_else(|| ("rest", FAINT, accent(look))),
+        "accent" => ("accent", [TonalPalette::of(look.scheme.primary); 3]),
+        _ => {
+            let url = cover(state)?;
+            (url, state.cover.colours(state, url)?)
+        }
     };
-    let [left, middle, right] = colours.map(|palette| tone(look, tones, palette));
-    let reach = look.width.max(look.height);
-    let layer = || rune::el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-    let light = |at: [f32; 2], radius: f32, color: Color| {
-        layer().radial_gradient(
-            at,
-            radius * reach,
-            [
-                (0.0, color),
-                (0.45, color.alpha(0.55)),
-                (0.75, color.alpha(0.16)),
-                (1.0, color.alpha(0.0)),
-            ],
-        )
+    let [_, _, wide, _] = look.page();
+    let round = [corner::SHEET, corner::SHEET, 0.0, 0.0];
+    let light = |(at, palette): (f32, TonalPalette)| {
+        let color = tone(look, palette);
+        // Close to a bell curve: a straight fade would show where it ends.
+        let stops = [(0.0, 1.0), (0.25, 0.8), (0.5, 0.4), (0.75, 0.1), (1.0, 0.0)]
+            .map(|(at, share)| (at, color.alpha(share)));
+        rune::el()
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .corners(round)
+            .radial_gradient([at, 0.0], [wide * 0.5, REACH], stops)
     };
     Some(
-        layer()
-            .key(format!("backdrop/{key}"))
+        rune::el()
+            .key(format!("light/{key}"))
+            .pin(Some(0.0), Some(0.0), Some(0.0), None)
+            .h(REACH)
             .inert()
             .a11y_hidden()
             .transition(Transition::opacity())
             .motion(look.motion.slow_effects)
-            .child(light([0.04, 0.0], 0.62, left))
-            .child(light([1.0, 0.22], 0.58, right))
-            .child(light([0.45, 1.05], 0.6, middle)),
+            .children([0.1, 0.5, 0.9].into_iter().zip(colours).map(light)),
     )
 }
 
@@ -224,13 +213,13 @@ mod tests {
                         hue: f64::from(hue),
                         chroma: 110.0,
                     };
-                    let grounds = [FULL, FAINT].map(|tones| light(tone(&look, tones, vivid)));
+                    let ground = light(tone(&look, vivid));
                     let inks = [
                         look.scheme.on_surface,
                         look.scheme.on_surface_variant,
                         look.scheme.primary,
                     ];
-                    for (ground, ink) in inks.iter().flat_map(|ink| grounds.map(|it| (it, *ink))) {
+                    for ink in inks {
                         let ratio = ground.max(light(ink)) / ground.min(light(ink));
                         assert!(ratio >= 4.5, "{name} {theme} on {hue}: {ratio}");
                     }

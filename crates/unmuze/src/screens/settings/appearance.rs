@@ -1,19 +1,19 @@
 //! How the window looks and moves.
 
-use rune::{Color, El, TextEdit, Tx};
-use rusty_glass::components::Slider;
-use rusty_glass::material3::shape;
-use unmuze_link::protocol::{Settings, SettingsPart};
+use rune::{Color, El, Live, TextEdit, Tx};
+use rusty_glass::Glass;
+use rusty_glass::components::{Ground, Slider};
+use unmuze_link::protocol::Settings;
 
 use super::theme_tiles::theme_tiles;
-use super::{one_of, part, setting, toggle};
+use super::{BESIDE, form, one_of, setting, toggle};
 use crate::app::State;
 use crate::icons;
-use crate::theme::{self, ACCENTS, Look};
+use crate::theme::{self, ACCENTS, Look, corner};
 use crate::type_scale;
-use crate::widgets::{IconButton, Kind, Row, TextField, foot_bar, ground, group, line};
+use crate::widgets::{IconButton, Kind, Row, TextField, foot_bar, line, part};
 
-pub(super) fn view(state: &State, look: &Look, settings: &Settings, changed: bool) -> El {
+pub(super) fn view(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
     let now = &settings.appearance;
     let style = one_of(
         look,
@@ -29,6 +29,13 @@ pub(super) fn view(state: &State, look: &Look, settings: &Settings, changed: boo
         &now.style,
         |settings, style| settings.appearance.style = style,
     );
+    let coloured = match now.style.as_str() {
+        "vibrant" => "The accent over the whole window",
+        "expressive" => "Several colours over the whole window",
+        "tonalSpot" => "Greys, and a softer accent",
+        "neutral" => "Greys, and no accent",
+        _ => "Greys, and the accent on small things",
+    };
     let contrast = one_of(
         look,
         "contrast",
@@ -82,9 +89,9 @@ pub(super) fn view(state: &State, look: &Look, settings: &Settings, changed: boo
         |settings, backdrop| settings.appearance.backdrop = backdrop,
     );
     let behind = match now.backdrop.as_str() {
-        "plain" => "One even colour behind the cards",
-        "accent" => "Soft light in the colours of the accent",
-        _ => "Soft light from the cover of what is open",
+        "plain" => "One even colour",
+        "accent" => "Faint light in the accent",
+        _ => "Faint light from the open cover",
     };
     let navigation = one_of(
         look,
@@ -95,12 +102,11 @@ pub(super) fn view(state: &State, look: &Look, settings: &Settings, changed: boo
         |settings, place| settings.appearance.navigation = place,
     );
     let names = toggle(
-        state,
         look,
         [
             "labels",
             "Names of the pages",
-            "Without them the signs stand alone",
+            "Beside or below their signs",
         ],
         now.labels,
         |settings, on| settings.appearance.labels = on,
@@ -108,24 +114,38 @@ pub(super) fn view(state: &State, look: &Look, settings: &Settings, changed: boo
     let theme = Row::new(look, "setting/theme", "Theme")
         .below(theme_tiles(look, now, &settings.theme))
         .el();
-    let looks = group([
-        theme,
-        accent(state, look, &now.accent),
-        setting(look, "style", "Colours", "How much of the accent", style),
-        setting(look, "backdrop", "Background", behind, backdrop),
-        glass(state, look, now.glass),
-        setting(look, "contrast", "Contrast", "", contrast),
-    ]);
-    let places = group([
-        setting(look, "navigation", "Pages", "", navigation),
-        names,
-        setting(look, "start", "First page", "", start),
-        setting(look, "density", "Spacing", "", density),
-        setting(look, "scale", "Size", "", scale(look, now.scale)),
-        setting(look, "motion", "Motion", "", motion),
-    ]);
-    let reset = changed.then_some(SettingsPart::Appearance);
-    part(look, 0, reset, [looks, places])
+    vec![
+        part(
+            look,
+            "Colour",
+            [
+                theme,
+                accent(state, look, &now.accent),
+                setting(look, "style", "Colours", coloured, style),
+                setting(look, "contrast", "Contrast", "", contrast),
+            ],
+        ),
+        part(
+            look,
+            "Light and glass",
+            [
+                setting(look, "backdrop", "Background", behind, backdrop),
+                glass(state, look, now.glass),
+            ],
+        ),
+        part(
+            look,
+            "Window",
+            [
+                setting(look, "start", "First page", "", start),
+                setting(look, "navigation", "Pages", "", navigation),
+                names,
+                setting(look, "density", "Spacing", "", density),
+                setting(look, "scale", "Size", "", scale(look, now.scale)),
+                setting(look, "motion", "Motion", "", motion),
+            ],
+        ),
+    ]
 }
 
 /// The colour everything is made from: some to choose from, and a field for any other.
@@ -135,17 +155,17 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
         let on = *hex == now;
         let color = rune::hex(hex).unwrap_or(Color::BLACK);
         let dot = rune::row()
-            .size(32.0, 32.0)
+            .size(20.0, 20.0)
             .center()
-            .radius(16.0)
+            .radius(10.0)
             .fill(color)
-            .children(on.then(|| rune::icon(&icons::CHECK, 20.0).color(Color::WHITE)));
+            .children(on.then(|| rune::icon(&icons::CHECK, 14.0).color(Color::WHITE)));
         let ring = scheme.primary.alpha(if on { 1.0 } else { 0.0 });
         rune::row()
             .key(format!("accent/{hex}"))
-            .size(40.0, 40.0)
+            .size(28.0, 28.0)
             .center()
-            .radius(20.0)
+            .radius(14.0)
             .border(2.0, ring)
             .role("radio")
             .label(*name)
@@ -164,8 +184,7 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
     });
     let swatches = rune::row()
         .key("accents")
-        .gap(4.0)
-        .flex_wrap()
+        .gap(2.0)
         .role("radiogroup")
         .label("Accent")
         .focus_group()
@@ -176,7 +195,7 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
         &state.settings.accent,
         "Accent as a hex colour",
     )
-    .placeholder("#1f4bff")
+    .placeholder("#2f7fc8")
     .height(look.control())
     .invalid(state.settings.accent_wrong)
     .el(
@@ -184,17 +203,18 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
         type_accent,
         |_, _| {},
     )
-    .w(132.0);
+    .w(108.0);
     let detail = if state.settings.accent_wrong {
-        "Write a colour as six digits, such as #1f4bff."
+        "Write a colour as six digits, such as #2f7fc8."
     } else {
-        "Every colour in the window comes from this one"
+        "What is on, progress and focus"
     };
-    Row::new(look, "setting/accent", "Accent")
-        .detail(detail)
-        .trail(field)
-        .below(swatches)
-        .el()
+    let both = rune::row()
+        .gap(12.0)
+        .items_center()
+        .child(swatches)
+        .child(field);
+    setting(look, "accent", "Accent", detail, both)
 }
 
 fn type_accent(state: &mut State, _: &mut Tx) {
@@ -205,13 +225,21 @@ fn type_accent(state: &mut State, _: &mut Tx) {
     }
 }
 
+/// The width of the slider for the glass and of the piece below it.
+const PIECE: f32 = 220.0;
+
 /// How much glass, and a piece of it to see what that means.
 fn glass(state: &State, look: &Look, now: u32) -> El {
     let strength = f32::from(u8::try_from(now.min(100)).unwrap_or(50));
+    // The framework moves a colour toward the ink until it can be seen through glass. This lies on
+    // the sheet, where the accent can be seen as it is.
+    let scheme = &look.scheme;
+    let sheet = Glass::regular(look.sheet(), scheme.primary);
+    let ground = Ground::new(scheme, &state.glass, sheet, &Live::new(scheme.primary));
     let slider = Slider::new("glass", "Glass", strength)
         .range(0.0, 100.0)
         .step(5.0)
-        .width(220.0)
+        .width(PIECE)
         .spoken(format!("{now} percent"))
         .on_change(|state: &mut State, value, done| {
             #[expect(
@@ -222,22 +250,22 @@ fn glass(state: &State, look: &Look, now: u32) -> El {
             let glass = value.round() as u32;
             state.try_out(|settings| settings.appearance.glass = glass, done);
         })
-        .on(&ground(state, look));
+        .on(&ground);
     let detail = match now {
         0..=10 => "Solid",
         11..=35 => "Frosted",
         36..=65 => "Clear, as it was designed",
         _ => "As clear as it can be read",
     };
-    let below = rune::col().w_full().gap(12.0);
+    let both = rune::col()
+        .gap(8.0)
+        .child(slider)
+        .child(preview(state, look));
     let row = Row::new(look, "setting/glass", "Glass").detail(detail);
-    if look.is_wide() {
-        row.trail(slider)
-            .below(below.child(preview(state, look)))
-            .el()
+    if form(look) >= BESIDE {
+        row.trail(both).el()
     } else {
-        row.below(below.child(slider).child(preview(state, look)))
-            .el()
+        row.below(both).el()
     }
 }
 
@@ -258,29 +286,22 @@ fn preview(state: &State, look: &Look) -> El {
                 (1.0, scheme.tertiary),
             ],
         ),
-        light([0.15, 0.1], 190.0, scheme.secondary_container),
-        light([0.48, 1.0], 150.0, scheme.tertiary_container),
-        light([0.62, 0.2], 90.0, scheme.inverse_primary),
-        light([0.95, 0.7], 170.0, scheme.secondary_container),
+        light([0.1, 0.1], 70.0, scheme.secondary_container),
+        light([0.6, 1.0], 60.0, scheme.tertiary_container),
+        light([0.95, 0.4], 60.0, scheme.secondary_container),
     ];
-    let bar = foot_bar(state, look, "preview", [220.0, 52.0], |ground| {
-        rune::row()
-            .w_full()
-            .h_full()
-            .center()
-            .gap(8.0)
-            .child(rune::icon(&icons::DOWNLOAD, 20.0).live_text_color(ground.ink()))
-            .child(
-                rune::text("Glass over a picture")
-                    .font(type_scale::LABEL_LARGE)
-                    .live_text_color(ground.ink()),
-            )
+    let bar = foot_bar(state, look, "preview", [132.0, 32.0], |ground| {
+        rune::row().w_full().h_full().center().child(
+            rune::text("Glass")
+                .font(type_scale::SECOND)
+                .live_text_color(ground.ink()),
+        )
     });
     rune::row()
-        .w_full()
-        .h(112.0)
+        .w(PIECE)
+        .h(56.0)
         .center()
-        .clip_rounded(shape::MEDIUM)
+        .clip_rounded(corner::CONTROL)
         .a11y_hidden()
         .children(wall)
         .child(bar)
@@ -305,7 +326,7 @@ fn scale(look: &Look, now: u32) -> El {
         .justify_center()
         .child(line(
             format!("{now} %"),
-            type_scale::LABEL_LARGE,
+            type_scale::LABEL,
             look.scheme.on_surface,
         ))
         .role("status");

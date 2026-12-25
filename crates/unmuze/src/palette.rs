@@ -1,0 +1,530 @@
+//! One field that finds everything: a link to look up, a page, something to do, a saved file.
+
+use rune::{El, Icon, Key, KeyEvent, TextEdit, Tx};
+use rusty_glass::material3::{Elevation, state as states};
+use unmuze_link::protocol::{Mode, Msg, Record, Settings};
+
+use crate::activity;
+use crate::app::{Page, State};
+use crate::icons;
+use crate::keys;
+use crate::theme::Look;
+use crate::type_scale;
+use crate::widgets::{floating, keycap, line, thumbnail};
+
+/// The key of the field.
+pub(crate) const FIELD: &str = "palette/field";
+
+/// The most that is found. What stands below that is found faster with another letter.
+const MOST: usize = 24;
+/// The most saved files among it, so that they do not push out what can be done.
+const FILES: usize = 6;
+
+const WIDE: f32 = 600.0;
+const HEAD: f32 = 52.0;
+const ROW: f32 = 40.0;
+/// Rows that are seen at once.
+const SEEN: f32 = 8.5;
+const AROUND: f32 = 6.0;
+const CORNER: f32 = 14.0;
+
+/// What is typed, and the row that Return takes.
+#[derive(Default)]
+pub(crate) struct Palette {
+    edit: TextEdit,
+    at: usize,
+}
+
+#[cfg(any(test, feature = "snap"))]
+impl Palette {
+    pub(crate) fn typed(words: &str) -> Self {
+        Self {
+            edit: TextEdit::new(words),
+            at: 0,
+        }
+    }
+}
+
+type Change = fn(&mut Settings);
+
+enum Does {
+    Go(Page),
+    LookUp(String),
+    Send(Box<Msg>),
+    Change(Change),
+    /// Looks for these words in the library.
+    Find(String),
+}
+
+enum Sign {
+    Icon(&'static Icon),
+    Picture(String, Mode),
+}
+
+struct Entry {
+    sign: Sign,
+    name: String,
+    /// Quiet words at the end of the row.
+    detail: String,
+    /// Other words it is found by.
+    also: &'static str,
+    keys: &'static str,
+    does: Does,
+}
+
+impl Entry {
+    fn new(icon: &'static Icon, name: impl Into<String>, does: Does) -> Self {
+        Self {
+            sign: Sign::Icon(icon),
+            name: name.into(),
+            detail: String::new(),
+            also: "",
+            keys: "",
+            does,
+        }
+    }
+
+    fn also(mut self, words: &'static str) -> Self {
+        self.also = words;
+        self
+    }
+
+    fn keys(mut self, keys: &'static str) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    fn file(record: &Record) -> Self {
+        // A file that is gone cannot be opened, but its link can be used again.
+        let does = if record.missing {
+            Msg::UseRecord {
+                id: record.id.clone(),
+            }
+        } else {
+            Msg::OpenFile {
+                id: record.id.clone(),
+            }
+        };
+        let detail = if record.missing {
+            "File is gone".to_owned()
+        } else {
+            record.creator.clone()
+        };
+        Self {
+            sign: Sign::Picture(record.thumbnail.clone(), record.mode),
+            name: record.title.clone(),
+            detail,
+            also: "",
+            keys: "",
+            does: Does::Send(Box::new(does)),
+        }
+    }
+}
+
+/// How well `query` fits: the lower the better, `None` when a word of it is nowhere.
+fn fit(query: &str, name: &str, also: &str) -> Option<u8> {
+    let (query, name, also) = (
+        query.to_lowercase(),
+        name.to_lowercase(),
+        also.to_lowercase(),
+    );
+    let query = query.trim();
+    let begins = |text: &str, word: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .any(|part| part.starts_with(word))
+    };
+    if name.starts_with(query) {
+        return Some(0);
+    }
+    let mut worst = 1;
+    for word in query.split_whitespace() {
+        worst = worst.max(if begins(&name, word) {
+            1
+        } else if begins(&also, word) {
+            2
+        } else if name.contains(word) {
+            3
+        } else {
+            return None;
+        });
+    }
+    Some(worst)
+}
+
+/// Everything that can be done now, whatever is typed.
+fn commands(state: &State) -> Vec<Entry> {
+    let mut all = Vec::new();
+    let draft = &state.core.draft;
+    if draft.can_start {
+        all.push(Entry::new(
+            &icons::DOWNLOAD,
+            &*draft.start_label,
+            Does::Send(Box::new(Msg::Start)),
+        ));
+    }
+    let places = [
+        (&icons::DOWNLOAD, "Ctrl 1", "new paste link"),
+        (&icons::FORMAT_LIST_BULLETED, "Ctrl 2", "running progress"),
+        (&icons::VIDEO_LIBRARY, "Ctrl 3", "saved files history"),
+        (&icons::SETTINGS, "Ctrl ,", "options preferences"),
+        (&icons::HELP, "Ctrl 5", "keys shortcuts about version"),
+    ];
+    for (page, (icon, keys, also)) in Page::ALL.into_iter().zip(places) {
+        if page != state.page {
+            let name = format!("Go to {}", page.name());
+            all.push(Entry::new(icon, name, Does::Go(page)).also(also).keys(keys));
+        }
+    }
+    let queue = &state.core.queue;
+    if queue.active > 0 {
+        all.push(
+            Entry::new(
+                &icons::CANCEL,
+                "Cancel all downloads",
+                Does::Send(Box::new(Msg::CancelAll)),
+            )
+            .also("stop"),
+        );
+    }
+    if queue
+        .items
+        .iter()
+        .any(|item| !activity::is_active(item.status))
+    {
+        all.push(
+            Entry::new(
+                &icons::CHECK,
+                "Clear finished downloads",
+                Does::Send(Box::new(Msg::ClearFinished)),
+            )
+            .also("remove queue"),
+        );
+    }
+    if !draft.url.is_empty() {
+        all.push(
+            Entry::new(
+                &icons::CLOSE,
+                "Clear the link",
+                Does::Send(Box::new(Msg::ClearDraft)),
+            )
+            .also("new empty"),
+        );
+    }
+    if let Some(view) = &state.core.settings {
+        let settings = &view.settings;
+        let themes: [(&str, &str, Change); 3] = [
+            ("light", "Use the light theme", |settings| {
+                "light".clone_into(&mut settings.theme);
+            }),
+            ("dark", "Use the dark theme", |settings| {
+                "dark".clone_into(&mut settings.theme);
+            }),
+            ("system", "Use the theme of the system", |settings| {
+                "system".clone_into(&mut settings.theme);
+            }),
+        ];
+        for (theme, name, change) in themes {
+            if settings.theme != theme {
+                all.push(
+                    Entry::new(&icons::TUNE, name, Does::Change(change))
+                        .also("appearance colour color mode"),
+                );
+            }
+        }
+        let (name, change): (_, Change) = if settings.appearance.density == "compact" {
+            ("Use comfortable rows", |settings| {
+                "comfortable".clone_into(&mut settings.appearance.density);
+            })
+        } else {
+            ("Use compact rows", |settings| {
+                "compact".clone_into(&mut settings.appearance.density);
+            })
+        };
+        all.push(
+            Entry::new(&icons::TUNE, name, Does::Change(change)).also("appearance density size"),
+        );
+    }
+    all.push(
+        Entry::new(
+            &icons::SYSTEM_UPDATE_ALT,
+            "Look for a new version",
+            Does::Send(Box::new(Msg::CheckUpdate)),
+        )
+        .also("update"),
+    );
+    all
+}
+
+/// What is found for `query`, the best first.
+fn found(state: &State, query: &str) -> Vec<Entry> {
+    let query = query.trim();
+    if let Some(link) = keys::link_in(query) {
+        let mut entry = Entry::new(
+            &icons::LINK,
+            "Look up this link",
+            Does::LookUp(link.clone()),
+        );
+        entry.detail = link;
+        return vec![entry];
+    }
+    let commands = commands(state);
+    if query.is_empty() {
+        return commands;
+    }
+    let mut ranked: Vec<_> = commands
+        .into_iter()
+        .filter_map(|entry| Some((fit(query, &entry.name, entry.also)?, entry)))
+        .collect();
+    let records = state.core.library.groups.iter();
+    let files = records
+        .flat_map(|group| &group.records)
+        .filter(|record| !record.missing || record.has_source)
+        .filter_map(|record| {
+            Some((
+                fit(query, &record.title, &record.creator)?,
+                Entry::file(record),
+            ))
+        });
+    ranked.extend(files.take(FILES));
+    ranked.sort_by_key(|(rank, _)| *rank);
+    let mut all: Vec<_> = ranked.into_iter().map(|(_, entry)| entry).collect();
+    all.truncate(MOST - 1);
+    if state.core.library.total > 0 {
+        let name = format!("Search the library for \u{201c}{query}\u{201d}");
+        all.push(Entry::new(
+            &icons::SEARCH,
+            name,
+            Does::Find(query.to_owned()),
+        ));
+    }
+    all
+}
+
+impl State {
+    pub(crate) fn open_palette(&mut self, tx: &mut Tx) {
+        if self.dead.is_some() || self.ask.is_some() {
+            return;
+        }
+        self.menu = None;
+        self.palette = Some(Palette::default());
+        tx.focus_when_shown(FIELD, true);
+    }
+
+    fn take(&mut self, index: usize, tx: &mut Tx) {
+        let Some(palette) = &self.palette else {
+            return;
+        };
+        let Some(entry) = found(self, &palette.edit.text).into_iter().nth(index) else {
+            return;
+        };
+        self.palette = None;
+        match entry.does {
+            Does::Go(page) => self.go(page),
+            Does::LookUp(link) => self.take_link(&link, tx),
+            Does::Send(msg) => {
+                match *msg {
+                    Msg::Start => self.go(Page::Queue),
+                    Msg::UseRecord { .. } => self.go(Page::Download),
+                    Msg::CheckUpdate => self.go(Page::Help),
+                    _ => {}
+                }
+                self.send(*msg);
+            }
+            Does::Change(change) => self.change(change),
+            Does::Find(query) => {
+                let mut filter = self.core.library.filter.clone();
+                filter.query = query;
+                self.go(Page::Library);
+                self.send(Msg::SetFilter(filter));
+            }
+        }
+    }
+
+    /// A key while the palette is open. False for what belongs to its field.
+    pub(crate) fn palette_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(palette) = &self.palette else {
+            return false;
+        };
+        let count = found(self, &palette.edit.text).len();
+        let at = palette.at;
+        let to = match event.key {
+            Key::Escape => {
+                self.palette = None;
+                return true;
+            }
+            _ if event.is_command('k') => {
+                self.palette = None;
+                return true;
+            }
+            Key::Enter => {
+                self.take(at, tx);
+                return true;
+            }
+            Key::Down if count > 0 => (at + 1) % count,
+            Key::Up if count > 0 => (at + count - 1) % count,
+            // The other places of the window are covered, and their keys rest.
+            _ => return keys::command(event).is_some(),
+        };
+        if let Some(palette) = &mut self.palette {
+            palette.at = to;
+        }
+        tx.scroll_into_view(row_key(to));
+        true
+    }
+}
+
+fn row_key(index: usize) -> String {
+    format!("palette/{index}")
+}
+
+/// The palette over the window, if it is open.
+pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
+    let palette = state.palette.as_ref()?;
+    let entries = found(state, &palette.edit.text);
+    let width = WIDE.min(look.width - 32.0);
+    let top = (look.height * 0.12).clamp(16.0, 120.0);
+    #[expect(clippy::cast_precision_loss, reason = "a few rows")]
+    let rows = (entries.len().max(1) as f32).min(SEEN);
+    let list = (rows * ROW).min(look.height - top - HEAD - 2.0 * AROUND - 16.0);
+    let height = HEAD + 1.0 + list + 2.0 * AROUND;
+
+    let surface = look.raised();
+    let (ink, quiet) = (look.scheme.on_surface, look.scheme.on_surface_variant);
+
+    let field = rune::row()
+        .w_full()
+        .h(HEAD)
+        .px(16.0)
+        .gap(12.0)
+        .items_center()
+        .child(rune::icon(&icons::SEARCH, 20.0).color(quiet))
+        .child(
+            rune::text_input(&palette.edit, type_scale::BODY_LARGE)
+                .single_line()
+                .key(FIELD)
+                .label("Paste a link, or search")
+                .placeholder("Paste a link, or search", quiet)
+                .color(ink)
+                .caret_color(look.scheme.primary)
+                .no_focus_ring()
+                .role("combobox")
+                .active_descendant(row_key(palette.at))
+                .min_w(0.0)
+                .grow(1.0)
+                .on_edit(|state: &mut State| {
+                    &mut state.palette.get_or_insert_with(Palette::default).edit
+                })
+                .on_input_change(|state: &mut State, tx: &mut Tx| {
+                    if let Some(palette) = &mut state.palette {
+                        palette.at = 0;
+                    }
+                    tx.scroll_into_view(row_key(0));
+                }),
+        );
+    let rows = rune::col()
+        .key("palette/list")
+        .w_full()
+        .h(list + 2.0 * AROUND)
+        .padding(AROUND)
+        .scroll(rune::ScrollSpec::default())
+        .role("listbox")
+        .label("Found");
+    let rows = if entries.is_empty() {
+        rows.child(rune::row().h(ROW).px(10.0).items_center().child(line(
+            "Nothing found",
+            type_scale::BODY_MEDIUM,
+            quiet,
+        )))
+    } else {
+        rows.children(
+            entries
+                .into_iter()
+                .enumerate()
+                .map(|(index, entry)| row(state, look, index, palette.at, entry)),
+        )
+    };
+    let panel = rune::col()
+        .key("palette")
+        .pin(Some((look.width - width) * 0.5), Some(top), None, None)
+        .size(width, height)
+        .radius(CORNER)
+        .fill(surface)
+        .raise()
+        .role("dialog")
+        .label("Search and commands")
+        .modal(true, |state: &mut State| state.palette = None)
+        .child(field)
+        .child(rune::el().w_full().h(1.0).fill(look.scheme.outline_variant))
+        .child(rows);
+    let panel = floating(panel, look, Elevation::Level3);
+    Some(panel)
+}
+
+fn row(state: &State, look: &Look, index: usize, at: usize, entry: Entry) -> El {
+    let surface = look.raised();
+    let (ink, quiet) = (look.scheme.on_surface, look.scheme.on_surface_variant);
+    let fill = |share: f32| states::layer(surface, ink, share);
+    let chosen = index == at;
+    let sign = match &entry.sign {
+        Sign::Icon(icon) => rune::icon(icon, 18.0).color(quiet),
+        Sign::Picture(url, mode) => thumbnail(state, look, url, [28.0, 28.0], *mode).radius(6.0),
+    };
+    let sign = rune::row().size(28.0, 28.0).center().child(sign);
+    let read: Vec<_> = [&*entry.name, &*entry.detail, entry.keys]
+        .into_iter()
+        .filter(|words| !words.is_empty())
+        .collect();
+    let mut row = rune::row()
+        .key(row_key(index))
+        .w_full()
+        .h(ROW)
+        .px(6.0)
+        .gap(10.0)
+        .items_center()
+        .radius(CORNER - AROUND)
+        .hover_fill(fill(states::HOVER))
+        .role("option")
+        .label(read.join(", "))
+        .a11y_selected(chosen)
+        .on_press(move |state: &mut State, tx: &mut Tx| state.take(index, tx))
+        .child(sign)
+        .child(line(entry.name, type_scale::BODY_MEDIUM, ink).shrink());
+    if chosen {
+        row = row.fill(fill(0.09));
+    }
+    row = row.child(rune::row().grow(1.0));
+    if !entry.detail.is_empty() {
+        row = row.child(line(entry.detail, type_scale::BODY_SMALL, quiet).max_w(200.0));
+    }
+    if !entry.keys.is_empty() {
+        row = row.child(keycap(look, entry.keys));
+    }
+    row
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_word_has_to_fit() {
+        assert_eq!(fit("go", "Go to Queue", ""), Some(0));
+        assert_eq!(fit("queue", "Go to Queue", ""), Some(1));
+        assert_eq!(fit("queue go", "Go to Queue", ""), Some(1));
+        assert_eq!(fit("saved", "Go to Library", "saved files"), Some(2));
+        assert_eq!(fit("brary", "Go to Library", ""), Some(3));
+        assert_eq!(fit("queue dark", "Go to Queue", ""), None);
+    }
+
+    #[test]
+    fn letters_of_every_script_fit_in_any_case() {
+        assert_eq!(
+            fit("\u{00c9}T\u{00c9}", "Un \u{00e9}t\u{00e9}", ""),
+            Some(1)
+        );
+        assert_eq!(
+            fit("\u{043c}\u{0438}", "\u{041c}\u{0438}\u{0440}", ""),
+            Some(0)
+        );
+    }
+}

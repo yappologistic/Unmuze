@@ -6,11 +6,12 @@ What changed for the people who use Unmuze. The newest version comes first.
 
 Unmuze is written anew: a native app instead of a web page in a window.
 
-- New design in the style of Material 3, light and dark, with glass where a control floats over what
-  scrolls. The background takes its colours from the cover of what is open, from your accent colour,
-  or stays plain.
-- A page for the queue, for single items and playlists alike. What runs now is shown large, and on
-  every other page a small pill says how far the downloads are.
+- New design, light and dark: the page is one quiet sheet, with the pages at its side. The side folds
+  to its signs, and in a small window the pages move to a bar of glass at the foot.
+- The title bar is Unmuze's own. Its field, or Ctrl+K, finds pages, actions and saved files, and
+  takes a link.
+- A page for the queue, for single items and playlists alike. What runs now is shown large, and a line
+  at the foot of the window says on every page how far the downloads are.
 - The library shows its records as a list or as tiles. Arrow keys, Return and Delete work in it.
 - Subtitles for video from every site, not only YouTube.
 - Many more settings: accent colour, contrast, size, spacing, motion, glass, where the pages stand,
