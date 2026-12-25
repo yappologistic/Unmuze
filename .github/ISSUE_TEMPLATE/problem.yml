@@ -1,0 +1,24 @@
+name: Something does not work
+description: A download that fails, a wrong message, a crash
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: The message you saw, and what you did before. Leave private links out.
+    validations:
+      required: true
+  - type: input
+    id: site
+    attributes:
+      label: Site
+      description: Where the link is from, if it is about a link
+      placeholder: YouTube
+  - type: input
+    id: system
+    attributes:
+      label: System and version
+      description: The version is at the end of the Help page
+      placeholder: Fedora 43, Unmuze 0.6.0 from the rpm
+    validations:
+      required: true
