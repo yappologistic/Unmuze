@@ -1,0 +1,546 @@
+namespace unmuze_core
+
+// The one place that holds state. A message or the end of a job goes in, effects come out:
+// nothing here waits, and nothing here touches the system.
+
+/// `ns` only goes forward and measures spans. `ms` is the date.
+@derive(Copy, Eq, Show)
+pub struct Now {
+    ns: u64
+    ms: i64
+}
+
+pub enum Input {
+    Msg(Msg)
+    Report(Report)
+    LaneClosed
+    /// End of input, or the system wants us to leave.
+    End
+}
+
+pub enum Effect {
+    Say(Event)
+    Run(Job)
+    /// Stop the program of this slot, and later let the next one run there.
+    Stop { slot: u64 }
+    Free { slot: u64 }
+}
+
+/// Sections that changed in this turn. Each goes out once, at the end of it.
+@derive(Copy, Eq, Show)
+pub struct Dirty {
+    draft: bool = false
+    queue: bool = false
+    library: bool = false
+    settings: bool = false
+    tools: bool = false
+    update: bool = false
+}
+
+/// How long a change waits for the next one before it is written.
+const SAVE_DELAY: u64 = 300_000_000
+
+/// Pinterest's short links get this long to lead somewhere.
+const PIN_LIMIT: u64 = 15 * SECOND
+
+@derive(Copy, Eq, Show)
+pub struct SaveState {
+    /// When to write, or 0.
+    due: u64 = 0
+    busy: bool = false
+    /// The last try went wrong. The way out tries once more.
+    lost: bool = false
+}
+
+/// A link that is being looked up.
+pub struct Look {
+    link: Link
+    /// Where the short link has led so far.
+    at: str
+    hops: u64
+    /// The end of the time for all hops, or 0 before the first.
+    until: u64
+    waiting_for_window: bool
+    /// The program that reads the link, or 0.
+    run: u64
+}
+
+pub struct Engine {
+    ready: bool
+    leaving: bool
+    now: Now
+    out: Vec<Effect>
+    dirty: Dirty
+    hello: Hello
+    last_ms: u64
+    salt: u64
+    last_run: u64
+    last_call: u64
+    calls: Vec<Call>
+
+    settings: Settings
+    records: Vec<Saved>
+    missing: Set<str>
+    looking: bool
+    look_again: bool
+    filter: Filter
+    settings_save: SaveState
+    history_save: SaveState
+
+    draft: DraftState
+    look: Option<Look>
+    /// The program in the inspect slot. It may still work on an older link, until it has stopped.
+    look_run: u64
+
+    rows: Vec<Download>
+    tasks: Vec<Task>
+    /// For each download slot the job in it, or 0.
+    slots: Vec<u64>
+    tally: Tally
+
+    tools: ToolState
+    update: UpdateState
+}
+
+/// What the disk had at the start.
+pub struct Start {
+    pub hello: Hello
+    pub settings: Settings
+    pub records: Vec<Saved>
+    pub problems: Vec<Problem>
+    pub salt: u64
+}
+
+pub fn Engine.new() -> Engine {
+    let settings = default_settings("")
+    let draft = DraftState.new(settings)
+    Engine {
+        ready: false
+        leaving: false
+        now: Now { ns: 0, ms: 0 }
+        out: []
+        dirty: Dirty {}
+        hello: Hello { app_version: "", data_dir: "", download_dir: "", os: "", arch: "", install: "", utc_offset: 0 }
+        last_ms: 0
+        salt: 0
+        last_run: 0
+        last_call: 0
+        calls: []
+        settings
+        records: []
+        missing: Set.new()
+        looking: false
+        look_again: false
+        filter: Filter { query: "", platform: .None, mode: .None, dates: .All, grouping: .None }
+        settings_save: SaveState {}
+        history_save: SaveState {}
+        draft
+        look: .None
+        look_run: 0
+        rows: []
+        tasks: []
+        slots: Vec.filled(DOWNLOAD_SLOTS, 0)
+        tally: Tally { saved: 0, failed: 0 }
+        tools: ToolState.new()
+        update: UpdateState.new()
+    }
+}
+
+/// The first message, with what the disk had.
+pub fn Engine.start(mut e: Engine, move s: Start, now: Now) -> Vec<Effect> {
+    let Start { hello, settings, records, problems, salt } = move s
+    e.ready = true
+    e.now = now
+    e.salt = salt
+    e.draft = DraftState.new(settings)
+    e.update.view.current = hello.app_version.clone()
+    e.settings = move settings
+    e.records = move records
+    e.hello = move hello
+    e.say(.Ready { version: e.hello.app_version.clone() })
+    e.dirty = Dirty { draft: true, queue: true, library: true, settings: true, tools: true, update: true }
+    let update_dir = e.update_dir()
+    e.run(.Sweep { output_dir: e.settings.default_output_folder.clone(), update_dir })
+    e.check_tools()
+    e.look_for_files()
+    if e.settings.check_updates && updates_itself(e.hello.install) { e.check_update(true) }
+    let out = e.flush()
+    // A notice is about the sections, so it comes after them.
+    for p in problems { out.push(.Say(.Notice(Notice { tone: .Error, message: p.message.clone(), suggestion: p.suggestion.clone(), action: .None }))) }
+    out
+}
+
+pub fn Engine.handle(mut e: Engine, move input: Input, now: Now) -> Vec<Effect> {
+    e.now = now
+    match move input {
+        .Msg(m) => if e.ready { e.message(move m) }
+        .Report(r) => e.reported(move r)
+        .LaneClosed | .End => {}
+    }
+    e.flush()
+}
+
+/// Does what is due. `Engine.due` says when that is.
+pub fn Engine.tick(mut e: Engine, now: Now) -> Vec<Effect> {
+    e.now = now
+    e.end_late_calls()
+    for i in 0..e.tasks.len() {
+        if e.tasks[i].unsent && now.ns >= e.tasks[i].sent_ns + STEP_NS { e.send_progress(i) }
+    }
+    if e.tools.unsent && now.ns >= e.tools.sent_ns + STEP_NS { e.dirty.tools = true }
+    if e.update.unsent && now.ns >= e.update.sent_ns + STEP_NS { e.dirty.update = true }
+    if is_due(e.settings_save, now) { e.save(.Settings) }
+    if is_due(e.history_save, now) { e.save(.History) }
+    e.flush()
+}
+
+fn is_due(s: SaveState, now: Now) -> bool {
+    s.due != 0 && !s.busy && now.ns >= s.due
+}
+
+/// The next time `tick` has work, or nothing: then the core sleeps until a message comes.
+pub fn Engine.due(e: Engine) -> Option<u64> {
+    let first: u64 = std.u64.MAX
+    for c in e.calls { first = std.num.min(first, c.until) }
+    for t in e.tasks { if t.unsent { first = std.num.min(first, t.sent_ns + STEP_NS) } }
+    if e.tools.unsent { first = std.num.min(first, e.tools.sent_ns + STEP_NS) }
+    if e.update.unsent { first = std.num.min(first, e.update.sent_ns + STEP_NS) }
+    for s in [e.settings_save, e.history_save] {
+        if s.due != 0 && !s.busy { first = std.num.min(first, s.due) }
+    }
+    if first == std.u64.MAX { .None } else { .Some(first) }
+}
+
+/// Texts that are not on the disk yet, for the way out.
+pub fn Engine.unsaved(e: Engine) -> Vec<(str, str)> {
+    let left: Vec<(str, str)> = []
+    for file in [SavedFile.Settings, SavedFile.History] {
+        let s = e.save_state(file)
+        if s.due != 0 || s.busy || s.lost { left.push((e.saved_path(file), e.saved_text(file))) }
+    }
+    left
+}
+
+fn Engine.say(mut e: Engine, move event: Event) {
+    e.out.push(.Say(move event))
+}
+
+fn Engine.run(mut e: Engine, move job: Job) {
+    match job {
+        .Download { slot, .. } => e.out.push(.Free { slot })
+        .Inspect { .. } => e.out.push(.Free { slot: INSPECT_SLOT })
+        _ => {}
+    }
+    e.out.push(.Run(move job))
+}
+
+fn Engine.stop(mut e: Engine, slot: u64) {
+    e.out.push(.Stop { slot })
+}
+
+fn Engine.notice(mut e: Engine, tone: Tone, message: str, suggestion: str, move action: Option<NoticeAction>) {
+    e.say(.Notice(Notice { tone, message: message.clone(), suggestion: suggestion.clone(), action }))
+}
+
+fn Engine.new_run(mut e: Engine) -> u64 {
+    e.last_run += 1
+    e.last_run
+}
+
+fn Engine.new_id(mut e: Engine) -> str {
+    next_id(mut e.last_ms, e.now.ms.to_u64(), e.salt)
+}
+
+fn Engine.flush(mut e: Engine) -> Vec<Effect> {
+    let d = std.mem.replace(mut e.dirty, Dirty {})
+    if d.draft { e.say(.Draft(e.draft.view())) }
+    if d.queue {
+        e.trim_finished()
+        for t in mut e.tasks { t.unsent = false }
+        e.say(.Queue(queue_view(e.rows)))
+    }
+    if d.library { e.say(.Library(library_view(e.records, e.filter, e.missing, e.now.ms, e.hello.utc_offset))) }
+    if d.settings { e.say(.Settings(settings_view(e.settings, e.hello.download_dir))) }
+    if d.tools {
+        let view = e.tools_view()
+        e.say(.Tools(move view))
+    }
+    if d.update {
+        e.update.sent_ns = e.now.ns
+        e.update.unsent = false
+        e.say(.Update(e.update.view.clone()))
+    }
+    std.mem.take(mut e.out)
+}
+
+fn Engine.message(mut e: Engine, move m: Msg) {
+    match move m {
+        .Hello(_) | .Quit => {}
+        .Inspect => e.inspect()
+        .CancelInspect => {
+            e.stop_look()
+            e.draft.cancel()
+            e.dirty.draft = true
+        }
+        .Start => e.start_draft()
+        .Cancel { id } => e.cancel(id)
+        .CancelAll => e.cancel_all()
+        .Retry { id } => e.retry(id)
+        .Remove { id } => e.remove(id)
+        .ClearFinished => e.clear_finished()
+        .OpenFile { id } => e.aim(id, false)
+        .OpenFolder { id } => e.aim(id, true)
+        .CopyPath { id } => if e.path_of(id) is .Some(text) { e.put_on_clipboard(text) }
+        .CopySource { id } => if e.source_of(id) is .Some(text) { e.put_on_clipboard(text) }
+        .SetFilter(f) => {
+            e.filter = move f
+            e.dirty.library = true
+        }
+        .UseRecord { id } => if e.source_of(id) is .Some(url) {
+            e.draft.set_url(url)
+            e.dirty.draft = true
+            e.stop_unwanted_look()
+        }
+        .RemoveRecord { id } => {
+            e.records.retain { r => r.id != id }
+            e.records_changed()
+        }
+        .ClearLibrary => {
+            e.records = []
+            e.records_changed()
+        }
+        .RefreshLibrary => e.look_for_files()
+        .SetSettings(s) => {
+            let next = normal_settings(move s, e.hello.download_dir)
+            e.use_settings(move next)
+        }
+        .ResetSettings => e.use_settings(default_settings(e.hello.download_dir))
+        .ResetPart(part) => e.use_settings(reset_part(e.settings, part, e.hello.download_dir))
+        .CheckTools => e.check_tools()
+        .InstallTools => e.install_tools()
+        .CancelInstall => e.cancel_install()
+        .CheckUpdate => e.check_update(false)
+        .InstallUpdate => e.install_update()
+        .Host { id, reply } => e.answered(id, reply)
+        rest => {
+            if e.draft.apply(rest, e.settings) { e.dirty.draft = true }
+            e.stop_unwanted_look()
+        }
+    }
+}
+
+fn Engine.reported(mut e: Engine, move r: Report) {
+    match move r {
+        .SavedTo { file, ok } => e.saved(file, ok)
+        .Looked { missing } => e.looked(missing)
+        .Aimed { path, reveal, found, folder } => e.aimed(path, reveal, found, folder)
+        .Inspected { run, end } => e.inspected(run, move end)
+        .Moved { run, step } => e.moved(run, step)
+        .Downloaded { run, end } => e.downloaded(run, end)
+        .ToolsFound { tools } => e.tools_found(tools)
+        .ToolFolderMade { ok } => e.tool_folder_made(ok)
+        .ToolSetUp { problem } => e.tool_set_up(problem)
+        .UpdateFolderMade { ok } => e.update_folder_made(ok)
+    }
+}
+
+// The link of the Download page.
+
+fn Engine.inspect(mut e: Engine) {
+    e.stop_look()
+    e.dirty.draft = true
+    let .Some(link) = e.draft.begin() else { return }
+    let at = link.url.clone()
+    e.look = .Some(Look { link, at, hops: 0, until: 0, waiting_for_window: false, run: 0 })
+    e.pump_look()
+}
+
+/// Forgets the lookup. Its program ends in a moment, and what it says then is not read.
+fn Engine.stop_look(mut e: Engine) {
+    if e.look is .None { return }
+    e.look = .None
+    e.drop_calls(.Pin)
+    if e.look_run != 0 { e.stop(INSPECT_SLOT) }
+}
+
+/// The answer to a link nobody wants any more must not come back. The page decides: the same
+/// address typed another way is still wanted.
+fn Engine.stop_unwanted_look(mut e: Engine) {
+    if !(e.draft.stage is .Checking(_)) { e.stop_look() }
+}
+
+fn Engine.fail_look(mut e: Engine, move why: Problem) {
+    if e.look is .Some(l) { let _ = e.draft.fail(l.link.url, move why) }
+    e.look = .None
+    e.dirty.draft = true
+}
+
+fn Engine.pump_look(mut e: Engine) {
+    if e.leaving || !e.tools.is_settled() { return }
+    let .Some(l) = e.look.clone() else { return }
+    if l.waiting_for_window || l.run != 0 { return }
+    if e.tools.yt_dlp.is_empty() { return e.fail_look(missing_program_problem()) }
+    if is_short_pin(l.link.url) {
+        match pin_hop(l.at) {
+            .Refused => return e.fail_look(pin_problem())
+            .Follow(url) => {
+                let until = if l.until == 0 { e.now.ns + PIN_LIMIT } else { l.until }
+                if l.hops >= PIN_HOPS || e.now.ns >= until { return e.fail_look(pin_problem()) }
+                e.look = .Some(Look { hops: l.hops + 1, until, waiting_for_window: true, ..l })
+                let _ = e.ask(.Pin, until - e.now.ns, .Redirect { url })
+                return
+            }
+            .Found(url) => l.at = url
+        }
+    }
+    // An older program has the slot until it is gone. Its end comes back here.
+    if e.look_run != 0 { return }
+    let run = e.new_run()
+    e.look_run = run
+    let link = Link { url: l.at.clone(), ..l.link.clone() }
+    let args = inspect_args(link, e.tools.ffmpeg, e.tools.yt_dlp_version)
+    e.look = .Some(Look { run, ..l })
+    e.run(.Inspect { run, program: e.tools.yt_dlp.clone(), args, link })
+}
+
+fn Engine.pin_reply(mut e: Engine, reply: HostReply) {
+    let .Some(l) = e.look.clone() else { return }
+    if reply is .Redirect { location: .Some(next), .. } {
+        e.look = .Some(Look { at: next.clone(), waiting_for_window: false, ..l })
+        return e.pump_look()
+    }
+    e.fail_look(pin_problem())
+}
+
+fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
+    if e.look_run == run { e.look_run = 0 }
+    let current = if e.look is .Some(l) { l.run == run } else { false }
+    if current && e.look is .Some(l) {
+        let url = l.link.url.clone()
+        let source = l.at.clone()
+        e.look = .None
+        e.dirty.draft = true
+        match move end {
+            .Found(found) => { let _ = e.draft.finish(url, source, move found, e.settings) }
+            .Failed(why) => {
+                e.doubt_tools(why)
+                let _ = e.draft.fail(url, move why)
+            }
+            .Stopped => e.draft.cancel()
+        }
+    }
+    e.pump_look()
+}
+
+// The library.
+
+fn Engine.records_changed(mut e: Engine) {
+    e.dirty.library = true
+    e.save_soon(.History)
+}
+
+fn Engine.look_for_files(mut e: Engine) {
+    if e.looking {
+        e.look_again = true
+        return
+    }
+    e.looking = true
+    e.run(.Look { paths: [r.path.clone() for r in e.records] })
+}
+
+fn Engine.looked(mut e: Engine, missing: Vec<str>) {
+    e.looking = false
+    e.missing = Set.new()
+    for p in missing { e.missing.insert(p.clone()) }
+    e.dirty.library = true
+    if e.look_again {
+        e.look_again = false
+        e.look_for_files()
+    }
+}
+
+fn Engine.path_of(e: Engine, id: str) -> Option<str> {
+    if e.row_of(id) is .Some(at) && e.rows[at].path is .Some(p) { return .Some(p.clone()) }
+    for r in e.records { if r.id == id && !r.path.is_empty() { return .Some(r.path.clone()) } }
+    .None
+}
+
+fn Engine.source_of(e: Engine, id: str) -> Option<str> {
+    if e.row_of(id) is .Some(at) { return .Some(e.tasks[at].plan.recipe.url.clone()) }
+    for r in e.records { if r.id == id { return r.url.clone() } }
+    .None
+}
+
+fn Engine.put_on_clipboard(mut e: Engine, text: str) {
+    let _ = e.ask(.Copy, 10 * SECOND, .Copy { text: text.clone() })
+}
+
+fn Engine.aim(mut e: Engine, id: str, reveal: bool) {
+    let .Some(path) = e.path_of(id) else { return }
+    e.run(.Aim { path, reveal })
+}
+
+fn Engine.aimed(mut e: Engine, path: str, reveal: bool, found: bool, folder: bool) {
+    if found {
+        let call: HostCall = if reveal { .Reveal { path: path.clone() } } else { .Open { target: path.clone() } }
+        let _ = e.ask(.Open, 30 * SECOND, call)
+        if e.missing.remove(path) { e.dirty.library = true }
+        return
+    }
+    if e.missing.insert(path.clone()) { e.dirty.library = true }
+    if folder {
+        let _ = e.ask(.Open, 30 * SECOND, .Open { target: folder_of(path) })
+        return
+    }
+    e.notice(.Error, "The file is no longer where it was saved.", "It was moved, renamed or deleted.", .None)
+}
+
+// Settings and saved files.
+
+fn Engine.use_settings(mut e: Engine, move next: Settings) {
+    e.dirty.settings = true
+    if next == e.settings { return }
+    let before = std.mem.replace(mut e.settings, move next)
+    e.draft.settings_changed(before, e.settings)
+    e.dirty.draft = true
+    e.save_soon(.Settings)
+    e.pump_queue()
+}
+
+fn Engine.save_state(e: Engine, file: SavedFile) -> SaveState {
+    match file { .Settings => e.settings_save, .History => e.history_save }
+}
+
+fn Engine.set_save_state(mut e: Engine, file: SavedFile, s: SaveState) {
+    match file {
+        .Settings => e.settings_save = s
+        .History => e.history_save = s
+    }
+}
+
+fn Engine.saved_path(e: Engine, file: SavedFile) -> str {
+    path_in(e.hello.data_dir, match file { .Settings => "settings.json", .History => "history.json" })
+}
+
+fn Engine.saved_text(e: Engine, file: SavedFile) -> str {
+    match file { .Settings => write_settings(e.settings), .History => write_history(e.records) }
+}
+
+fn Engine.save_soon(mut e: Engine, file: SavedFile) {
+    let s = e.save_state(file)
+    if s.due == 0 { e.set_save_state(file, SaveState { due: e.now.ns + SAVE_DELAY, ..s }) }
+}
+
+fn Engine.save(mut e: Engine, file: SavedFile) {
+    e.set_save_state(file, SaveState { due: 0, busy: true })
+    let path = e.saved_path(file)
+    let text = e.saved_text(file)
+    e.run(.Save { file, path, text })
+}
+
+fn Engine.saved(mut e: Engine, file: SavedFile, ok: bool) {
+    e.set_save_state(file, SaveState { due: e.save_state(file).due, lost: !ok })
+    if ok { return }
+    let what = match file { .Settings => "Settings", .History => "Download history" }
+    e.notice(.Error, "$what could not be saved.", "Check that your app data folder is writable.", .None)
+}

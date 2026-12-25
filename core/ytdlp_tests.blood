@@ -1,0 +1,262 @@
+namespace unmuze_core
+
+priv fn recipe(mode: Mode, preset: str) -> Recipe {
+    Recipe {
+        url: "https://youtu.be/abc",
+        mode,
+        preset: preset.clone(),
+        format: .None,
+        split_chapters: false,
+        subtitles: false,
+        subtitle_language: "en",
+        embed_metadata: false,
+        embed_thumbnail: false,
+    }
+}
+
+/// `flag` is there and `value` follows it.
+priv fn has_pair(args: Vec<str>, flag: str, value: str) -> bool {
+    for i in 1..args.len() {
+        if args[i - 1] == flag && args[i] == value { return true }
+    }
+    false
+}
+
+test "each audio preset has its format and quality" {
+    let rows: [(str, str, str); 6] = [
+        ("best", "mp3", "0"), ("balanced", "m4a", "5"), ("audio-mp3", "mp3", "0"), ("audio-m4a", "m4a", "0"),
+        ("audio-opus", "opus", "0"), ("audio-wav", "wav", "0"),
+    ]
+    for r in rows {
+        let args = download_args(recipe(.Audio, r.0), "", "2026.06.09")
+        assert args.contains("-x") && has_pair(args, "--audio-format", r.1) && has_pair(args, "--audio-quality", r.2)
+        assert has_pair(args, "-f", "bestaudio/best") && !args.contains("--ffmpeg-location")
+    }
+}
+
+test "each video preset has its height and ends up as MP4" {
+    for r in [("best", ""), ("video-mp4-best", ""), ("video-mp4-1080", "[height<=1080]"), ("video-mp4-720", "[height<=720]"), ("balanced", "[height<=720]")] {
+        let args = download_args(recipe(.Video, r.0), "/tools/ffmpeg", "2026.06.09")
+        let at = args.index_of("-f")?
+        assert args[at + 1].contains("[ext=mp4]") && args[at + 1].contains(r.1) && args[at + 1].contains("height") == !r.1.is_empty()
+        assert has_pair(args, "--merge-output-format", "mp4") && has_pair(args, "--ffmpeg-location", "/tools/ffmpeg")
+        assert !args.contains("-x")
+    }
+}
+
+test "an exact format is asked for by its name, if it is a name" {
+    let r = Recipe { format: .Some("251"), ..recipe(.Audio, "audio-mp3") }
+    assert has_pair(download_args(r, "", "2026.06.09"), "-f", "251/bestaudio/best")
+    let v = Recipe { format: .Some("137"), ..recipe(.Video, "best") }
+    assert has_pair(download_args(v, "", "2026.06.09"), "-f", "137+bestaudio/137/best")
+    let bad = Recipe { format: .Some("137+bestaudio"), ..recipe(.Audio, "best") }
+    assert has_pair(download_args(bad, "", "2026.06.09"), "-f", "bestaudio/best")
+    assert clean_format_id(" ba-1.2_audio ") == .Some("ba-1.2_audio")
+    for id in ["", "a b", "137+1", "best[height>1]", "a/b", "é", "a".repeat(81)] { assert clean_format_id(id) is .None }
+}
+
+test "the switches of a download follow its recipe" {
+    let none = download_args(recipe(.Video, "best"), "", "2026.06.09")
+    for flag in ["--embed-metadata", "--embed-thumbnail", "--split-chapters", "--write-subs"] { assert !none.contains(flag) }
+    let all = Recipe { split_chapters: true, subtitles: true, subtitle_language: "en.*", embed_metadata: true, embed_thumbnail: true, ..recipe(.Video, "best") }
+    let args = download_args(all, "", "2026.06.09")
+    for flag in ["--embed-metadata", "--embed-thumbnail", "--split-chapters", "--write-subs", "--write-auto-subs"] { assert args.contains(flag) }
+    assert has_pair(args, "--sub-langs", "en.*") && has_pair(args, "--convert-subs", "srt")
+    assert has_pair(args, "--parse-metadata", "%(uploader|)s:%(meta_artist)s")
+    // Sound has no subtitles, and WAV has no picture.
+    let sound = download_args(Recipe { mode: .Audio, preset: "audio-wav", ..all }, "", "2026.06.09")
+    assert !sound.contains("--write-subs") && !sound.contains("--embed-thumbnail") && sound.contains("--embed-metadata")
+}
+
+test "every download reports on one stream and stays in its folder" {
+    for mode in [Mode.Audio, Mode.Video] {
+        let args = download_args(recipe(mode, "best"), "", "2026.06.09")
+        // Without the second one, the lines about converting go to standard error and are lost.
+        for flag in ["--ignore-config", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
+        assert has_pair(args, "-o", "media.%(ext)s") && has_pair(args, "--playlist-items", "1")
+        for word in ["before_dl:unmuze-plan ", "download:unmuze-load ", "postprocess:unmuze-work ", "after_move:unmuze-file "] {
+            assert (args.count { a => a.starts_with(word) }) == 1
+        }
+    }
+}
+
+test "languages keep only what yt-dlp takes" {
+    let rows: [(str, str); 7] = [
+        ("en,fa.*; rm", "en,fa.*rm"), ("", "en"), ("  ", "en"), ("-live_chat,en", "live_chat,en"), ("en,-de", "en,de"), ("pt-BR", "pt-BR"), ("日本", "en"),
+    ]
+    for r in rows { assert clean_language(r.0) == r.1 }
+    assert clean_language("a".repeat(100)).len() == 48
+}
+
+test "a link is never an option, and nothing typed reaches a template" (seed: u64, mut t: std.Tape) {
+    let url = t.utf8(40)
+    let typed = t.utf8(40)
+    let r = Recipe { url: url.clone(), format: .Some(typed.clone()), subtitles: true, subtitle_language: typed, ..recipe(if t.bool() { .Audio } else { .Video }, t.utf8(10)) }
+    let args = download_args(r, "", "2026.06.09")
+    assert args[args.len() - 1] == url && args[args.len() - 2] == "--"
+    let first = args.index_of("--")?
+    assert first <= args.len() - 2
+    for a in args[0..args.len() - 1] {
+        for i in 0..a.len() { assert a.byte(i) < 127 }
+    }
+}
+
+test "a look-up asks for the whole list or for one item" {
+    let one = Link { url: "https://youtu.be/abc", platform: .YouTube, playlist: false, video: "" }
+    let args = inspect_args(one, "/f", "2026.06.09")
+    assert args.contains("--no-playlist") && !args.contains("--yes-playlist") && args.contains("--dump-single-json")
+    assert has_pair(args, "--", "https://youtu.be/abc") && has_pair(args, "--ffmpeg-location", "/f")
+    let list = inspect_args(Link { playlist: true, ..one }, "", "2026.06.09")
+    assert list.contains("--yes-playlist") && list.contains("--flat-playlist") && has_pair(list, "--playlist-end", "5000")
+}
+
+/// What yt-dlp 2026.06.09 printed for a video in two streams with subtitles, artwork and chapters.
+priv const VIDEO_RUN: [str; 25] = [
+    "[info] abc: Downloading subtitles: en",
+    "unmuze-work {\"status\": \"started\", \"postprocessor\": \"MetadataParser\"}",
+    "[download] Destination: media.en.vtt",
+    "unmuze-load {\"id\":\"\",\"at\":{\"status\": \"downloading\", \"downloaded_bytes\": 35, \"total_bytes\": 35}}",
+    "unmuze-load {\"id\":\"\",\"at\":{\"status\": \"finished\", \"downloaded_bytes\": 35, \"total_bytes\": 35, \"speed\": 3654.2}}",
+    "unmuze-plan [{\"format_id\": \"137\", \"filesize\": 3000000, \"tbr\": 900}, {\"format_id\": \"140\", \"filesize_approx\": 1000000, \"tbr\": 128}]",
+    "unmuze-work {\"status\": \"started\", \"postprocessor\": \"SubtitlesConvertor\"}",
+    "unmuze-work {\"status\": \"finished\", \"postprocessor\": \"ThumbnailsConvertor\"}",
+    "[download] Destination: media.f137.mp4",
+    "unmuze-load {\"id\":\"137\",\"at\":{\"status\": \"downloading\", \"downloaded_bytes\": 1500000, \"total_bytes\": 3000000, \"speed\": 250000.0, \"eta\": 6}}",
+    "unmuze-load {\"id\":\"137\",\"at\":{\"status\": \"finished\", \"downloaded_bytes\": 3000000, \"total_bytes\": 3000000, \"speed\": 8809009.8}}",
+    "unmuze-load {\"id\":\"140\",\"at\":{\"status\": \"downloading\", \"downloaded_bytes\": 1024, \"total_bytes\": 1000000}}",
+    "unmuze-load {\"id\":\"140\",\"at\":{\"status\": \"finished\", \"downloaded_bytes\": 1000000, \"total_bytes\": 1000000}}",
+    "unmuze-work {\"status\": \"started\", \"postprocessor\": \"Merger\"}",
+    "[Merger] Merging formats into \"media.mp4\"",
+    "unmuze-work {\"status\": \"finished\", \"postprocessor\": \"Merger\"}",
+    "unmuze-work {\"status\": \"started\", \"postprocessor\": \"Metadata\"}",
+    "unmuze-work {\"status\": \"finished\", \"postprocessor\": \"Metadata\"}",
+    "unmuze-work {\"status\": \"started\", \"postprocessor\": \"EmbedThumbnail\"}",
+    "unmuze-work {\"status\": \"finished\", \"postprocessor\": \"EmbedThumbnail\"}",
+    "unmuze-work {\"status\": \"started\", \"postprocessor\": \"SplitChapters\"}",
+    "[SplitChapters] Chapter 002; Destination: part 002 Three.mp4",
+    "unmuze-work {\"status\": \"finished\", \"postprocessor\": \"SplitChapters\"}",
+    "unmuze-work {\"status\": \"finished\", \"postprocessor\": \"MoveFiles\"}",
+    "unmuze-file \"/tmp/caf\\u00e9/media.mp4\"",
+]
+
+test "a download in two streams is one bar and names its steps" {
+    let m = Meter.new()
+    let seen: Vec<str> = []
+    let last: f64 = 0.0
+    for line in VIDEO_RUN {
+        let .Some(step) = m.read(line) else { continue }
+        assert step.fraction >= last && step.fraction <= 0.95
+        last = step.fraction
+        let words = "${step.message}|${step.speed}|${step.eta}"
+        if seen.is_empty() || seen[seen.len() - 1] != words { seen.push(words) }
+    }
+    // Half of the picture is 3/8 of all; what is left is 2.5 MB at 250 kB/s.
+    assert seen[0] == "Downloading|244 KB/s|0:10 left"
+    let messages: Vec<str> = []
+    for s in seen {
+        let message = s.split("|")[0].clone()
+        if messages.is_empty() || messages[messages.len() - 1] != message { messages.push(message) }
+    }
+    assert messages == ["Downloading", "Joining picture and sound", "Adding title and creator", "Adding artwork", "Splitting chapters"]
+    assert m.file == "media.mp4"
+}
+
+test "streams weigh as much as they are big" {
+    let m = Meter.new()
+    let _ = m.read(VIDEO_RUN[5])
+    let .Some(half) = m.read(VIDEO_RUN[9]) else { assert false; return }
+    assert std.f64.abs(half.fraction - 0.375 * 0.95) < 0.0001
+    assert half.status == .Downloading
+    // Without sizes the bit rates decide, and without those every stream counts the same.
+    let rated = Meter.new()
+    let _ = rated.read("unmuze-plan [{\"format_id\": \"137\", \"tbr\": 900}, {\"format_id\": \"140\", \"tbr\": 100}]")
+    let .Some(all) = rated.read(VIDEO_RUN[10]) else { assert false; return }
+    assert std.f64.abs(all.fraction - 0.9 * 0.95) < 0.0001
+    let blind = Meter.new()
+    let _ = blind.read("unmuze-plan [{\"format_id\": \"137\"}, {\"format_id\": \"140\", \"tbr\": 128}]")
+    let .Some(part) = blind.read(VIDEO_RUN[10]) else { assert false; return }
+    assert std.f64.abs(part.fraction - 0.5 * 0.95) < 0.0001
+}
+
+test "a download without a known size says how much there is" {
+    let m = Meter.new()
+    let _ = m.read("unmuze-plan []")
+    let .Some(step) = m.read("unmuze-load {\"id\":\"0\",\"at\":{\"status\": \"downloading\", \"downloaded_bytes\": 2097152}}") else { assert false; return }
+    assert step.message == "Downloading, 2.0 MB so far" && step.fraction == 0.0 && step.eta == ""
+    let .Some(timed) = m.read("unmuze-load {\"id\":\"0\",\"at\":{\"status\": \"downloading\", \"downloaded_bytes\": 2097152, \"speed\": 1024, \"eta\": 61}}") else { assert false; return }
+    assert timed.eta == "1:01 left" && timed.speed == "1.0 KB/s"
+    let .Some(stuck) = m.read("unmuze-load {\"id\":\"0\",\"at\":{\"status\": \"downloading\", \"downloaded_bytes\": 2097152, \"speed\": 0.4}}") else { assert false; return }
+    assert stuck.speed == ""
+}
+
+test "a report after converting began does not turn the state back" {
+    let m = Meter.new()
+    let _ = m.read("unmuze-work {\"status\": \"started\", \"postprocessor\": \"ExtractAudio\"}")
+    assert m.read(VIDEO_RUN[9]) is .None
+}
+
+test "only the name of the finished file counts" {
+    for line in ["unmuze-file \"/a/b/media.mp3\"", "unmuze-file \"C:\\\\a b\\\\media.mp3\"", "unmuze-file \"media.mp3\""] {
+        let m = Meter.new()
+        let _ = m.read(line)
+        assert m.file == "media.mp3"
+    }
+}
+
+test "no line can break the meter or move it out of range" (seed: u64, mut t: std.Tape) {
+    let numbers: [str; 8] = ["0", "-1", "1e400", "null", "\"x\"", "0.4", "1000", "1e18"]
+    let m = Meter.new()
+    let last: f64 = 0.0
+    for _ in 0..12 {
+        let line = match t.pick(5) {
+            0 => t.utf8(30)
+            1 => "unmuze-plan [{\"format_id\":\"a\",\"filesize\":${numbers[t.pick(8)]},\"tbr\":${numbers[t.pick(8)]}},{\"format_id\":\"b\",\"filesize\":${numbers[t.pick(8)]}}]"
+            2 => "unmuze-file ${t.utf8(10)}"
+            3 => "unmuze-work ${if t.bool() { "{}" } else { "7" }}"
+            _ => "unmuze-load {\"id\":\"${if t.bool() { "a" } else { "c" }}\",\"at\":{\"downloaded_bytes\":${numbers[t.pick(8)]},\"total_bytes\":${numbers[t.pick(8)]},\"speed\":${numbers[t.pick(8)]},\"eta\":${numbers[t.pick(8)]}}}"
+        }
+        let .Some(step) = m.read(line) else { continue }
+        assert step.fraction >= last && step.fraction <= 0.95
+        assert !step.eta.contains("-") && !step.speed.contains("-") && step.speed != "/s"
+        last = step.fraction
+    }
+    // Whatever came before, the end of the download is still understood.
+    let _ = m.read(VIDEO_RUN[24])
+    assert m.file == "media.mp4"
+}
+
+test "errors of yt-dlp become words a person can use" {
+    let access = "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits."
+    let missing = "No downloadable video was found at this URL."
+    let unknown = "yt-dlp could not read this URL. Update managed tools and try again."
+    let rows: [(str, str); 15] = [
+        ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),
+        ("ERROR: Sign in to confirm you are not a bot", access.clone()),
+        ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", access.clone()),
+        ("ERROR: no video formats found", missing.clone()),
+        ("ERROR: [twitter] 2067198301145808957: No video could be found in this tweet", missing.clone()),
+        ("ERROR: Unsupported URL", unknown.clone()),
+        ("", unknown.clone()),
+        ("WARNING: login may be needed\nERROR: Unsupported URL: x", unknown.clone()),
+        ("ERROR: unable to write data: [Errno 28] No space left on device", "The disk is full."),
+        ("ERROR: Postprocessing: ffprobe and ffmpeg not found. Please install", "FFmpeg is missing or unavailable."),
+        ("ERROR: Postprocessing: Conversion failed!", "The file was downloaded but could not be converted."),
+        ("ERROR: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>", "The site could not be reached."),
+        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This media is not available. It may have been removed."),
+        ("ERROR: [youtube] x: Video unavailable", "This media is not available. It may have been removed."),
+        ("Traceback: login", access.clone()),
+    ]
+    for r in rows { assert failure_from(r.0).message == r.1 && !failure_from(r.0).suggestion.is_empty() }
+}
+
+test "every JavaScript program is offered to a yt-dlp that knows how" {
+    let link = Link { url: "https://youtu.be/abc", platform: .YouTube, playlist: false, video: "" }
+    for version in ["2025.11.12", "2025.11.12.232900", "2026.06.09"] {
+        for args in [inspect_args(link, "", version), download_args(recipe(.Audio, "best"), "", version)] {
+            for name in ["deno", "node", "quickjs", "bun"] { assert has_pair(args, "--js-runtimes", name) }
+        }
+    }
+    for version in ["", "2024.04.09", "2025.10.22"] {
+        assert !inspect_args(link, "", version).contains("--js-runtimes") && !download_args(recipe(.Audio, "best"), "", version).contains("--js-runtimes")
+    }
+}

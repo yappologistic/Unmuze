@@ -1,0 +1,155 @@
+namespace unmuze_core
+
+fn put(dir: str, leaf: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path_in(dir, leaf), text)?
+}
+
+/// The files of a folder with what is in them, by name.
+fn read_all(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        out.push(if e.kind == .File { "${e.name}=${std.sys.Fs.read_text(path_in(dir, e.name))?}" } else { "${e.name}/" })
+    }
+    out
+}
+
+test "finished files get the title, and steps on the way are left behind" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = prepare_dirs(t.path(), "", "00ff00ff00ff00ff")?
+        let work = work_dir(dir, "00ff00ff00ff00ff")
+        for leaf in ["media.mp4", "media.en.srt", "part 001 Intro.mp4", "media.webp", "media.f137.mp4.part", "media.temp.mp4"] { put(work, leaf, "new")? }
+        assert place_files(work, dir, "Song", "media.mp4")? == path_in(dir, "Song.mp4")
+        drop_work(dir, dir, "00ff00ff00ff00ff")
+        assert read_all(dir)? == ["Song - 01 - Intro.mp4=new", "Song.en.srt=new", "Song.mp4=new"]
+    }
+}
+
+test "a name that is taken is never written over" {
+    let names = ["Song.mp3", "Song (2).mp3", "Song (3).mp3", "Song.en.srt", "Song (2).en.srt"]
+    // Every choice of taken names.
+    for taken in 0..32u64 {
+        provide { std.sys.Host } {
+            let home = std.r#test.TempDir.with_prefix("unmuze")?
+            defer std.r#test.TempDir.close_quiet(move home)
+            let out = home.path().clone()
+            let before: Vec<str> = []
+            for i in 0..names.len() {
+                if (taken >> i) & 1 == 0 { continue }
+                put(out, names[i], "old")?
+                before.push("${names[i]}=old")
+            }
+            let dir = prepare_dirs(out, "", "1")?
+            put(work_dir(dir, "1"), "media.mp3", "new")?
+            put(work_dir(dir, "1"), "media.en.srt", "new")?
+            let path = place_files(work_dir(dir, "1"), dir, "Song", "media.mp3")?
+            drop_work(dir, dir, "1")
+            let after = read_all(out)?
+            for b in before { assert after.contains(b) }
+            assert after.len() == before.len() + 2
+            assert std.sys.Fs.read_text(path)? == "new"
+        }
+    }
+}
+
+test "a name that is taken in the last moment is not written over either" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        put(t.path(), "new", "new")?
+        put(t.path(), "taken", "old")?
+        assert !move_new(t.join("new")?, t.join("taken")?)?
+        assert read_all(t.path())? == ["new=new", "taken=old"]
+        assert move_new(t.join("new")?, t.join("free")?)?
+        assert read_all(t.path())? == ["free=new", "taken=old"]
+    }
+}
+
+test "the main file is the one that was named, or else the largest" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.Fs.make_dir_all("/out")?
+        put("/w", "media.m4a", "tiny")?
+        put("/w", "media.webm", "much larger")?
+        assert place_files("/w", "/out", "A", "media.m4a")? == path_in("/out", "A.m4a")
+        put("/w", "media.m4a", "tiny")?
+        put("/w", "media.webm", "much larger")?
+        assert place_files("/w", "/out", "B", "")? == path_in("/out", "B.webm")
+        std.sys.Fs.make_dir_all("/empty")?
+        put("/empty", "media.mp4.part", "half")?
+        assert (try place_files("/empty", "/out", "C", "media.mp4")) == .Err(PlaceError.Nothing)
+    }
+}
+
+test "a playlist folder that leads elsewhere is refused" {
+    // Not on the real disk: Blood makes no symbolic links on Windows.
+    provide { std.sys.MemFs } {
+        for dir in ["/base", "/other"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.symlink("/other", path_in("/base", "Mix"))?
+        assert (try prepare_dirs("/base", "Mix", "1")) == .Err(DirError.Outside)
+        assert std.sys.Fs.list("/other")?.is_empty()
+        assert (try prepare_dirs("/nowhere", "", "1")) == .Err(DirError.Missing)
+    }
+}
+
+test "a playlist folder goes again when nothing was saved to it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let made = prepare_dirs(t.path(), "Trip", "1")?
+        assert made == t.join("Trip")?
+        drop_work(made, t.path(), "1")
+        assert !std.sys.Fs.exists(made)?
+        let kept = prepare_dirs(t.path(), "Trip", "2")?
+        put(kept, "Song.mp3", "old")?
+        drop_work(kept, t.path(), "2")
+        assert read_all(kept)? == ["Song.mp3=old"]
+    }
+}
+
+test "a damaged file is put aside whole, and a missing one is no trouble" {
+    provide { std.sys.MemFs } {
+        assert read_saved("/d/settings.json") == .Missing
+        assert save_text("/d/settings.json", "{oops")
+        assert read_saved("/d/settings.json") == .Text("{oops")
+        assert set_aside("/d/settings.json", 5) == .Some("/d/settings.json.invalid-5.bak")
+        assert save_text("/d/settings.json", "again")
+        assert set_aside("/d/settings.json", 5) == .Some("/d/settings.json.invalid-6.bak")
+        assert read_all("/d")? == ["settings.json.invalid-5.bak={oops", "settings.json.invalid-6.bak=again"]
+        std.sys.Fs.write("/d/history.json", b"\xff\xfe")?
+        assert read_saved("/d/history.json") == .Damaged
+    }
+}
+
+test "only old work folders of ours are swept" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        for leaf in [".unmuze-0123456789abcdef", ".unmuze-mine", ".unmuze-0123456789ABCDEE", "Music"] { std.sys.Fs.make_dir_all(t.join(leaf)?)? }
+        put(t.path(), ".unmuze-fedcba9876543210", "a file")?
+        let now = std.sys.Clock.wall()
+        sweep_work(t.path(), now)
+        assert std.sys.Fs.list(t.path())?.len() == 5
+        sweep_work(t.path(), std.time.Timestamp { ns: now.ns + 2 * STALE_NS })
+        assert !std.sys.Fs.exists(t.join(".unmuze-0123456789abcdef")?)?
+        assert std.sys.Fs.list(t.path())?.len() == 4
+    }
+}
+
+test "paths are written the way the system writes them" {
+    let (home, song) = if std.os.target() is .Windows { ("C:\\Music", "C:\\Music\\Song.mp3") } else { ("/Music", "/Music/Song.mp3") }
+    assert path_in(home, "Song.mp3") == song
+    assert folder_of(song) == home
+    assert folder_of("Song.mp3") == ""
+}
+
+test "ids never repeat, even when the clock stands still or goes back" (seed: u64, mut t: std.Tape) {
+    let last: u64 = 0
+    let seen: Set<str> = Set.new()
+    for _ in 0..200 {
+        let id = next_id(mut last, 1_700_000_000_000 + t.pick(3), 7)
+        assert is_work_name("$WORK_PREFIX$id")
+        assert seen.insert(id)
+    }
+}

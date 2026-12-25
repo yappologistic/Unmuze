@@ -1,0 +1,116 @@
+namespace unmuze_core
+
+priv fn at(url: str, platform: Platform, playlist: bool) -> Link {
+    Link { url: url.clone(), platform, playlist, video: "" }
+}
+
+priv fn refused(text: str, link: Link) -> str {
+    match read_inspection(text, link) {
+        .Refused(p) => p.message.clone()
+        _ => ""
+    }
+}
+
+test "one item is read with its formats" {
+    let text = """
+        {"title":"  A\\nsong ","uploader":"","artist":"Ana","duration":221.4,"thumbnail":"http://i.ytimg.com/a.jpg",
+        "formats":[{"format_id":"251","vcodec":"none","acodec":"opus"}],"unknown":{"a":[1]}}
+        """
+    let .Single(item) = read_inspection(text, at("https://youtu.be/abc", .YouTube, false)) else { assert false; return }
+    assert item.title == "A song" && item.creator == "Ana" && item.duration == .Some(221)
+    assert item.thumbnail == "https://i.ytimg.com/a.jpg" && item.formats.audio.len() == 1
+    let .Single(bare) = read_inspection("{}", at("https://youtu.be/abc", .YouTube, false)) else { assert false; return }
+    assert bare.title == "Untitled media" && bare.duration is .None && bare.thumbnail == ""
+}
+
+test "a playlist keeps places and leaves out what cannot be loaded" {
+    let text = """
+        {"_type":"playlist","title":"Road trip","uploader":"Ana","entries":[
+        {"id":"a","url":"https://www.youtube.com/watch?v=a","title":"One","channel":"C","duration":62,"thumbnails":[{"url":"https://i/s.jpg","width":120},{"url":"https://i/m.jpg","width":320},{"url":"https://i/l.jpg","width":1280}]},
+        {"id":"b","url":"https://www.youtube.com/watch?v=b","title":"[Private video]"},
+        {"id":"c","url":"https://www.youtube.com/watch?v=c","title":"[Deleted video]"},
+        {"id":"d","url":"d","title":""},
+        {"id":"x","url":"x&list=PL2","title":"More than an id"},
+        {"id":"e","url":"https://evil.example/x","title":"Elsewhere"},
+        {"id":"f","url":"https://www.youtube.com/@ana/videos","ie_key":"YoutubeTab","title":"Videos"},
+        null, 5,
+        {"id":"g","title":"No link"}]}
+        """
+    let .List(list) = read_inspection(text, at("https://www.youtube.com/playlist?list=PL1", .YouTube, true)) else { assert false; return }
+    assert list.title == "Road trip" && list.creator == "Ana"
+    assert (list.entries.map { e => e.index }) == [1, 4]
+    assert list.entries[0].thumbnail == "https://i/m.jpg" && list.entries[0].creator == "C"
+    assert list.entries[1].url == "https://www.youtube.com/watch?v=d" && list.entries[1].title == "Playlist item 4"
+}
+
+test "what cannot be downloaded is said" {
+    let list = at("https://www.youtube.com/playlist?list=PL1", .YouTube, true)
+    assert refused("{\"_type\":\"playlist\",\"entries\":[]}", list).contains("No downloadable public items")
+    assert refused("{\"_type\":\"playlist\",\"entries\":{}}", list).contains("No downloadable public items")
+    for text in ["", "null", "[]", "{\"title\":", "ERROR"] { assert refused(text, list).contains("could not be understood") }
+    let one = at("https://youtu.be/abc", .YouTube, false)
+    assert refused("{\"is_live\":true}", one).contains("live stream") && refused("{\"live_status\":\"is_live\"}", one).contains("live stream")
+    assert refused("{\"live_status\":\"was_live\",\"is_live\":false}", one) == ""
+}
+
+test "a post without a video is refused, one with several gives its first" {
+    let photo = "{\"title\":\"A photo\",\"formats\":[]}"
+    for p in [Platform.Instagram, Platform.Twitter, Platform.Pinterest] {
+        assert refused(photo, at("https://x.com/a/status/1", p, false)).contains("No downloadable video")
+    }
+    assert refused(photo, at("https://www.tiktok.com/@a/video/1", .TikTok, false)) == ""
+    let several = """
+        {"_type":"playlist","title":"Post","entries":[{"title":"First","formats":[{"format_id":"1","vcodec":"h264"}]},{"title":"Second"}]}
+        """
+    let .Single(item) = read_inspection(several, at("https://x.com/a/status/1", .Twitter, false)) else { assert false; return }
+    assert item.title == "First"
+}
+
+test "pictures come over https and without a name in them" {
+    let rows: [(str, str); 8] = [
+        ("https://i/a.jpg", "https://i/a.jpg"), ("http://i/a.jpg", "https://i/a.jpg"), ("http://i:8080/a.jpg", ""), ("https://a:b@i/a.jpg", ""),
+        ("file:///etc/passwd", ""), ("data:image/png;base64,AA", ""), ("a.jpg", ""), ("", ""),
+    ]
+    for r in rows { assert picture(r.0) == r.1 }
+    assert picture("https://i/${"a".repeat(3000)}") == ""
+    // The first wide one, else the last, and nothing from what is no list of pictures.
+    let lists: [(str, str); 6] = [
+        ("[]", ""), ("{}", ""), ("7", ""), ("[null,7]", ""), ("[{\"url\":\"https://i/a.jpg\"},{\"url\":\"https://i/b.jpg\"}]", "https://i/b.jpg"),
+        ("[{\"url\":\"https://i/a.jpg\",\"width\":160},{\"url\":\"https://i/b.jpg\"}]", "https://i/a.jpg"),
+    ]
+    for r in lists {
+        let text = "{\"_type\":\"playlist\",\"entries\":[{\"url\":\"a\",\"thumbnails\":${r.0}}]}"
+        let .List(list) = read_inspection(text, at("https://www.youtube.com/playlist?list=PL1", .YouTube, true)) else { assert false; return }
+        assert list.entries[0].thumbnail == r.1
+    }
+}
+
+/// A playlist of `n` items as yt-dlp prints it.
+priv fn long_list(n: u64) -> str {
+    let out = "{\"_type\":\"playlist\",\"title\":\"Long\",\"entries\":["
+    for i in 0..n {
+        if i > 0 { out.push(",") }
+        out.push("{\"id\":\"v$i\",\"url\":\"https://www.youtube.com/watch?v=v$i\",\"title\":\"Item $i\",\"duration\":61}")
+    }
+    out.push("]}")
+    out
+}
+
+test "a list is cut at its limit" {
+    let .List(list) = read_inspection(long_list(MAX_ENTRIES + 10), at("https://www.youtube.com/playlist?list=PL1", .YouTube, true)) else { assert false; return }
+    assert list.entries.len() == MAX_ENTRIES && list.entries[MAX_ENTRIES - 1].index == 5000
+}
+
+test "every address of a list is a checked one of its platform" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let raw = "https://youtube.com\\@evil.example/watch?v=a"
+    let entries: Vec<str> = ["{\"url\":${std.json.encode(raw)}}"]
+    for _ in 0..100 { entries.push("{\"url\":${std.json.encode(odd_link(mut t))}}") }
+    let text = "{\"_type\":\"playlist\",\"entries\":[${std.text.join(entries, ",")}]}"
+    let .List(list) = read_inspection(text, at("https://www.youtube.com/playlist?list=PL1", .YouTube, true)) else { assert false; return }
+    assert list.entries[0].url == "https://youtube.com/@evil.example/watch?v=a"
+    for e in list.entries {
+        let .Ok(l) = check_link(e.url) else { assert false; return }
+        assert l.url == e.url && l.platform == .YouTube
+    }
+}

@@ -1,0 +1,128 @@
+namespace unmuze_core
+
+const HOME: str = "/home/ana/Downloads"
+
+test "a new installation has safe settings" {
+    let s = default_settings(HOME)
+    assert s.default_format == .Audio && s.default_quality == "best" && s.keep_history && s.auto_check && s.playlist_concurrency == 2
+    assert s.default_output_folder == HOME && s.platform_defaults.sound_cloud.mode == .Audio
+    assert s.platform_defaults.instagram.mode == .Video && s.platform_defaults.pinterest.mode == .Video
+    // The defaults are in order themselves, and an empty file means the same.
+    assert normal_settings(s.clone(), HOME) == s && read_settings("{}", HOME)? == s
+}
+
+test "settings of 0.5 are all kept" {
+    let s = read_settings("""
+        {"theme":"dark","defaultOutputFolder":"/music","defaultFormat":"video","defaultQuality":"video-mp4-1080",
+        "platformDefaults":{"youTube":{"mode":"audio","quality":"audio-opus"},"soundCloud":{"mode":"audio","quality":"audio-wav"},
+        "tikTok":{"mode":"video","quality":"balanced"},"instagram":{"mode":"audio","quality":"best"},"twitter":{"mode":"video","quality":"best"},"pinterest":{"mode":"video","quality":"best"}},
+        "playlistConcurrency":3,"playlistFolderMode":true,"keepHistory":false}
+        """, HOME)?
+    assert s.theme == "dark" && s.default_output_folder == "/music" && s.default_format == .Video && s.default_quality == "video-mp4-1080"
+    assert s.platform_defaults.you_tube == PlatformDefault { mode: .Audio, quality: "audio-opus" }
+    assert s.platform_defaults.tik_tok.quality == "balanced" && s.platform_defaults.instagram.mode == .Audio
+    assert s.playlist_concurrency == 3 && s.playlist_folder_mode && !s.keep_history
+    assert s.check_updates && s.embed_metadata && s.appearance.accent == "#1f4bff" && s.appearance.scale == 100
+    assert s.appearance.backdrop == "picture" && s.appearance.navigation == "side" && s.appearance.labels
+}
+
+test "settings from before the platform defaults follow the general one" {
+    let s = read_settings("{\"defaultFormat\":\"video\",\"defaultQuality\":\"video-mp4-1080\",\"playlistConcurrency\":9}", HOME)?
+    let each = s.platform_defaults.clone()
+    assert s.playlist_concurrency == 3 && s.default_output_folder == HOME
+    assert each.you_tube == PlatformDefault { mode: .Video, quality: "video-mp4-1080" } && each.tik_tok == each.you_tube
+    assert each.sound_cloud == PlatformDefault { mode: .Audio, quality: "best" }
+    assert each.instagram == PlatformDefault { mode: .Video, quality: "best" } && each.twitter == each.instagram && each.pinterest == each.instagram
+}
+
+test "partial platform defaults are filled in and put in order" {
+    let s = read_settings("""
+        {"defaultFormat":"video","defaultQuality":"video-mp4-best","platformDefaults":{
+        "youTube":{"mode":"video","quality":"audio-wav"},"soundCloud":{"mode":"video","quality":"audio-opus"},"twitter":null}}
+        """, HOME)?
+    let each = s.platform_defaults.clone()
+    assert each.you_tube == PlatformDefault { mode: .Video, quality: "best" }
+    assert each.sound_cloud == PlatformDefault { mode: .Audio, quality: "audio-opus" }
+    assert each.tik_tok == PlatformDefault { mode: .Video, quality: "video-mp4-best" }
+    assert each.twitter == PlatformDefault { mode: .Video, quality: "best" }
+}
+
+test "a wrong field gets its default and leaves the others alone" {
+    let s = read_settings("""
+        {"theme":7,"keepHistory":"no","autoCheck":false,"playlistConcurrency":-4,"fileNamePattern":"creatorTitle","new":{"a":1},
+        "appearance":{"accent":"#ABCDEF","glass":900,"scale":10,"style":"neon","motion":"reduced","startPage":"library","density":[],"backdrop":"sky","navigation":"bottom","labels":false}}
+        """, HOME)?
+    assert s.theme == "system" && s.keep_history && !s.auto_check && s.playlist_concurrency == 1 && s.file_name_pattern == "creatorTitle"
+    let look = s.appearance.clone()
+    assert look.accent == "#abcdef" && look.glass == 100 && look.scale == 80 && look.style == "content"
+    assert look.motion == "reduced" && look.start_page == "library" && look.density == "comfortable"
+    assert look.backdrop == "picture" && look.navigation == "bottom" && !look.labels
+    for backdrop in ["picture", "accent", "plain"] {
+        assert read_settings("{\"appearance\":{\"backdrop\":\"$backdrop\"}}", HOME)?.appearance.backdrop == backdrop
+    }
+    for style in ["content", "tonalSpot", "vibrant", "expressive", "neutral"] {
+        assert read_settings("{\"appearance\":{\"style\":\"$style\"}}", HOME)?.appearance.style == style
+    }
+    assert read_settings("{\"appearance\":{\"accent\":\"#12345g\"}}", HOME)?.appearance.accent == "#1f4bff"
+}
+
+test "a damaged file is noticed" {
+    for text in ["", "{ not valid json", "[]", "null", "{\"theme\":\"dark\""] {
+        assert (try read_settings(text, HOME)).is_err()
+    }
+    let p = damaged_problem("Settings", "/data/settings.json.invalid-1.bak")
+    assert p.message == "Settings could not be read." && p.suggestion.contains("Restore a valid file") && p.suggestion.contains("/data/settings.json.invalid-1.bak")
+    assert damaged_problem("Download history", "").suggestion.contains("Restore a valid file")
+}
+
+test "any settings survive being put in order, saved and read" (seed: u64, mut t: std.Tape) {
+    let wild = default_settings(t.utf8(20))
+    wild.theme = if t.bool() { "light" } else { t.utf8(8) }
+    wild.default_format = if t.bool() { .Audio } else { .Video }
+    let qualities: [str; 4] = ["audio-m4a", "video-mp4-720", "balanced", ""]
+    wild.default_quality = qualities[t.pick(4)].clone()
+    wild.platform_defaults.sound_cloud = PlatformDefault { mode: .Video, quality: t.utf8(5) }
+    wild.playlist_concurrency = t.uint_span(0, 4_000_000_000).to_u32()
+    wild.playlist_numbers = t.bool()
+    wild.embed_thumbnail = t.bool()
+    wild.appearance.accent = "#${t.utf8(6)}"
+    wild.appearance.scale = t.uint_span(0, 400).to_u32()
+    wild.appearance.glass = t.uint_span(0, 400).to_u32()
+    let s = normal_settings(wild, HOME)
+    assert normal_settings(s.clone(), HOME) == s
+    let saved = write_settings(s)
+    let back = read_settings(saved, "/elsewhere")?
+    assert back == s
+    assert s.playlist_concurrency >= 1 && s.playlist_concurrency <= 3 && s.appearance.scale >= 80 && s.appearance.scale <= 150
+    assert s.platform_defaults.sound_cloud.mode == .Audio && !s.default_output_folder.is_empty()
+}
+
+test "a file name shows what the settings do" {
+    let s = default_settings(HOME)
+    assert settings_view(s, HOME).file_name_example == "Song title.mp3"
+    s.file_name_pattern = "creatorTitle"
+    s.default_format = .Video
+    assert settings_view(s, HOME).file_name_example == "Artist - Song title.mp4"
+}
+
+test "each platform has its own default, the rest the general one" {
+    let s = read_settings("{\"defaultQuality\":\"audio-m4a\",\"platformDefaults\":{\"youTube\":{\"mode\":\"video\",\"quality\":\"balanced\"}}}", HOME)?
+    assert default_for(s, .YouTube) == PlatformDefault { mode: .Video, quality: "balanced" }
+    assert default_for(s, .Unsupported) == PlatformDefault { mode: .Audio, quality: "audio-m4a" } && default_for(s, .Twitter).mode == .Video
+}
+
+test "a reset part is as new, and the other part and the look for updates stay" {
+    let new = default_settings(HOME)
+    let s = Settings { theme: "dark", default_output_folder: "/x", keep_history: false, check_updates: false, ..new.clone() }
+    s.appearance.labels = false
+    let look = reset_part(s, .Appearance, HOME)
+    assert look.theme == "system" && look.appearance.labels && look.default_output_folder == "/x" && !look.keep_history && !look.check_updates
+    let rest = reset_part(s, .Downloads, HOME)
+    assert rest.default_output_folder == HOME && rest.keep_history && rest.theme == "dark" && !rest.appearance.labels && !rest.check_updates
+    let v = settings_view(s, HOME)
+    assert v.appearance_changed && v.downloads_changed
+    assert settings_view(look, HOME).downloads_changed && !settings_view(look, HOME).appearance_changed
+    assert settings_view(rest, HOME).appearance_changed && !settings_view(rest, HOME).downloads_changed
+    // Nothing is left over between the two.
+    assert reset_part(rest, .Appearance, HOME) == Settings { check_updates: false, ..new }
+}

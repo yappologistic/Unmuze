@@ -1,0 +1,264 @@
+/// `settings.json`: what is in it when it is missing, old, or changed by hand.
+namespace unmuze_core
+
+/// A saved file that is no JSON of the kind it should be.
+@derive(std.Eq, std.Show, Copy)
+pub struct Damaged {}
+
+/// The blue of the icon, light enough for a button.
+priv const ACCENT: str = "#1f4bff"
+
+/// The settings of a new installation.
+pub fn default_settings(download_dir: str) -> Settings {
+    Settings {
+        theme: "system",
+        default_output_folder: download_dir.clone(),
+        default_format: .Audio,
+        default_quality: "best",
+        platform_defaults: platform_defaults(.Audio, "best"),
+        playlist_concurrency: 2,
+        playlist_folder_mode: false,
+        keep_history: true,
+        auto_check: true,
+        file_name_pattern: "title",
+        playlist_numbers: true,
+        embed_metadata: true,
+        embed_thumbnail: true,
+        check_updates: true,
+        appearance: default_appearance(),
+    }
+}
+
+priv fn default_appearance() -> Appearance {
+    Appearance {
+        accent: ACCENT,
+        style: "content",
+        contrast: "standard",
+        glass: 50,
+        motion: "system",
+        density: "comfortable",
+        scale: 100,
+        start_page: "download",
+        backdrop: "picture",
+        navigation: "side",
+        labels: true,
+    }
+}
+
+/// Platforms with short clips start as video, the others follow the general default.
+priv fn platform_defaults(mode: Mode, quality: str) -> PlatformDefaults {
+    let general = normal_default(PlatformDefault { mode, quality: quality.clone() })
+    let clip = PlatformDefault { mode: .Video, quality: "best" }
+    PlatformDefaults {
+        you_tube: general.clone(),
+        sound_cloud: audio_default(general),
+        tik_tok: general,
+        instagram: clip.clone(),
+        twitter: clip.clone(),
+        pinterest: clip,
+    }
+}
+
+priv fn normal_default(d: PlatformDefault) -> PlatformDefault {
+    PlatformDefault { mode: d.mode, quality: normal_preset(d.quality, d.mode) }
+}
+
+/// SoundCloud has no video.
+priv fn audio_default(d: PlatformDefault) -> PlatformDefault {
+    normal_default(PlatformDefault { mode: .Audio, quality: d.quality.clone() })
+}
+
+/// `value` if it is one of `allowed`, otherwise the first of them.
+priv fn one_of(value: str, allowed: [str]) -> str {
+    for a in allowed {
+        if a == value { return a.clone() }
+    }
+    allowed[0].clone()
+}
+
+priv fn normal_accent(text: str) -> str {
+    if text.len() != 7 || text.byte(0) != '#' { return ACCENT }
+    for i in 1..7 {
+        if !std.text.is_ascii_hexdigit(text.byte(i)) { return ACCENT }
+    }
+    std.text.ascii_lower_str(text)
+}
+
+/// Puts settings in order that came from the window or from a file.
+pub fn normal_settings(move s: Settings, download_dir: str) -> Settings {
+    let folder = s.default_output_folder.trim()
+    let look = s.appearance.clone()
+    let each = s.platform_defaults.clone()
+    Settings {
+        theme: one_of(s.theme, ["system", "light", "dark"]),
+        default_output_folder: if folder.is_empty() { download_dir.clone() } else { folder.clone() },
+        default_format: s.default_format,
+        default_quality: normal_preset(s.default_quality, s.default_format),
+        platform_defaults: PlatformDefaults {
+            you_tube: normal_default(each.you_tube),
+            sound_cloud: audio_default(each.sound_cloud),
+            tik_tok: normal_default(each.tik_tok),
+            instagram: normal_default(each.instagram),
+            twitter: normal_default(each.twitter),
+            pinterest: normal_default(each.pinterest),
+        },
+        playlist_concurrency: std.num.clamp(s.playlist_concurrency, 1, 3),
+        playlist_folder_mode: s.playlist_folder_mode,
+        keep_history: s.keep_history,
+        auto_check: s.auto_check,
+        file_name_pattern: one_of(s.file_name_pattern, ["title", "creatorTitle", "titleCreator"]),
+        playlist_numbers: s.playlist_numbers,
+        embed_metadata: s.embed_metadata,
+        embed_thumbnail: s.embed_thumbnail,
+        check_updates: s.check_updates,
+        appearance: Appearance {
+            accent: normal_accent(look.accent),
+            style: one_of(look.style, ["content", "tonalSpot", "vibrant", "expressive", "neutral"]),
+            contrast: one_of(look.contrast, ["standard", "medium", "high"]),
+            glass: std.num.min(look.glass, 100),
+            motion: one_of(look.motion, ["system", "full", "reduced"]),
+            density: one_of(look.density, ["comfortable", "compact"]),
+            scale: std.num.clamp(look.scale, 80, 150),
+            start_page: one_of(look.start_page, ["download", "queue", "library"]),
+            backdrop: one_of(look.backdrop, ["picture", "accent", "plain"]),
+            navigation: one_of(look.navigation, ["side", "bottom"]),
+            labels: look.labels,
+        },
+    }
+}
+
+priv fn bool_at(n: std.json.DocNode, key: str, otherwise: bool) -> bool {
+    let .Some(v) = n.get(key) else { return otherwise }
+    v.as_bool() ?? otherwise
+}
+
+/// A whole number at `key`. Out of range it becomes the nearest end, which the caller clamps on.
+priv fn count_at(n: std.json.DocNode, key: str, otherwise: u32) -> u32 {
+    let .Some(x) = number_of(n, key) else { return otherwise }
+    (x + 0.5).to_u32()
+}
+
+priv fn text_at(n: std.json.DocNode, key: str, otherwise: str) -> str {
+    let text = text_of(n, key)
+    if text.is_empty() { otherwise.clone() } else { text }
+}
+
+priv fn mode_at(n: std.json.DocNode, key: str, otherwise: Mode) -> Mode {
+    match text_of(n, key) {
+        "audio" => .Audio
+        "video" => .Video
+        _ => otherwise
+    }
+}
+
+priv fn default_at(parent: Option<std.json.DocNode>, key: str, otherwise: PlatformDefault) -> PlatformDefault {
+    let .Some(all) = parent else { return otherwise.clone() }
+    let .Some(n) = all.get(key) else { return otherwise.clone() }
+    PlatformDefault { mode: mode_at(n, "mode", otherwise.mode), quality: text_at(n, "quality", otherwise.quality) }
+}
+
+/// Reads `settings.json`. A field that is missing or of the wrong kind gets its default, so one
+/// bad line does not cost the others.
+pub fn read_settings(text: str, download_dir: str) -> Settings fails { Damaged } {
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => fail Damaged {} }
+    let n = doc.root()
+    if !n.is_object() { fail Damaged {} }
+    let base = default_settings(download_dir)
+    let mode = mode_at(n, "defaultFormat", .Audio)
+    let quality = text_at(n, "defaultQuality", "best")
+    let general = platform_defaults(mode, quality)
+    let each = n.get("platformDefaults")
+    let look = default_appearance()
+    let empty = std.json.Doc.parse("{}") catch { std.json.Bad { .. } => fail Damaged {} }
+    let a = n.get("appearance") ?? empty.root()
+    normal_settings(
+        Settings {
+            theme: text_at(n, "theme", base.theme),
+            default_output_folder: text_of(n, "defaultOutputFolder"),
+            default_format: mode,
+            default_quality: quality,
+            platform_defaults: PlatformDefaults {
+                you_tube: default_at(each, "youTube", general.you_tube),
+                sound_cloud: default_at(each, "soundCloud", general.sound_cloud),
+                tik_tok: default_at(each, "tikTok", general.tik_tok),
+                instagram: default_at(each, "instagram", general.instagram),
+                twitter: default_at(each, "twitter", general.twitter),
+                pinterest: default_at(each, "pinterest", general.pinterest),
+            },
+            playlist_concurrency: count_at(n, "playlistConcurrency", base.playlist_concurrency),
+            playlist_folder_mode: bool_at(n, "playlistFolderMode", base.playlist_folder_mode),
+            keep_history: bool_at(n, "keepHistory", base.keep_history),
+            auto_check: bool_at(n, "autoCheck", base.auto_check),
+            file_name_pattern: text_of(n, "fileNamePattern"),
+            playlist_numbers: bool_at(n, "playlistNumbers", base.playlist_numbers),
+            embed_metadata: bool_at(n, "embedMetadata", base.embed_metadata),
+            embed_thumbnail: bool_at(n, "embedThumbnail", base.embed_thumbnail),
+            check_updates: bool_at(n, "checkUpdates", base.check_updates),
+            appearance: Appearance {
+                accent: text_of(a, "accent"),
+                style: text_of(a, "style"),
+                contrast: text_of(a, "contrast"),
+                glass: count_at(a, "glass", look.glass),
+                motion: text_of(a, "motion"),
+                density: text_of(a, "density"),
+                scale: count_at(a, "scale", look.scale),
+                start_page: text_of(a, "startPage"),
+                backdrop: text_of(a, "backdrop"),
+                navigation: text_of(a, "navigation"),
+                labels: bool_at(a, "labels", look.labels),
+            },
+        },
+        download_dir,
+    )
+}
+
+pub fn write_settings(s: Settings) -> str {
+    pretty_json(std.json.encode(s))
+}
+
+/// The default of a platform, or the general one for a platform without its own.
+pub fn default_for(s: Settings, p: Platform) -> PlatformDefault {
+    match p {
+        .YouTube => s.platform_defaults.you_tube.clone()
+        .SoundCloud => s.platform_defaults.sound_cloud.clone()
+        .TikTok => s.platform_defaults.tik_tok.clone()
+        .Instagram => s.platform_defaults.instagram.clone()
+        .Twitter => s.platform_defaults.twitter.clone()
+        .Pinterest => s.platform_defaults.pinterest.clone()
+        .Spotify | .Unsupported => PlatformDefault { mode: s.default_format, quality: s.default_quality.clone() }
+    }
+}
+
+/// `s` with one part of it as in a new installation.
+pub fn reset_part(s: Settings, part: SettingsPart, download_dir: str) -> Settings {
+    let new = default_settings(download_dir)
+    let old = s.clone()
+    match part {
+        .Appearance => Settings { theme: new.theme, appearance: new.appearance, ..old }
+        .Downloads => Settings { theme: old.theme, appearance: old.appearance, check_updates: old.check_updates, ..new }
+    }
+}
+
+/// What the settings page shows.
+pub fn settings_view(s: Settings, download_dir: str) -> SettingsView {
+    let name = item_name(s.file_name_pattern, "Song title", "Artist")
+    let extension = preset_extension(s.default_quality, s.default_format)
+    SettingsView {
+        settings: s.clone(),
+        audio_presets: presets(.Audio),
+        video_presets: presets(.Video),
+        file_name_example: "$name.$extension",
+        appearance_changed: reset_part(s, .Appearance, download_dir) != s,
+        downloads_changed: reset_part(s, .Downloads, download_dir) != s,
+    }
+}
+
+/// What to say about a saved file that had to be set aside.
+pub fn damaged_problem(label: str, backup: str) -> Problem {
+    let hint = if backup.is_empty() {
+        "Restore a valid file or remove the damaged one from the app data folder to start fresh."
+    } else {
+        "A backup was saved to $backup. Restore a valid file from it, or carry on with a fresh one."
+    }
+    problem("$label could not be read.", hint)
+}

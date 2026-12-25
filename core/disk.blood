@@ -1,0 +1,239 @@
+namespace unmuze_core
+
+/// Saved files are small. Anything bigger was not written by us.
+const SAVED_LIMIT: u64 = 16_777_216
+
+/// Blood's plain path functions only know `/`. These two follow the system: Explorer does not show
+/// a file whose path mixes both separators, and paths saved by 0.5 have none but `\`.
+pub fn path_in(dir: str, child: str) -> str {
+    std.path.join_in(std.path.host_flavor(), dir, child)
+}
+
+/// Empty for a bare name.
+pub fn folder_of(path: str) -> str {
+    (std.path.parent_view_in(std.path.host_flavor(), path) ?? "").to_owned()
+}
+
+@derive(Eq, Show)
+pub enum Loaded {
+    Missing
+    Text(str)
+    /// It is there and cannot be read: no rights, too large, or not text.
+    Damaged
+}
+
+pub fn read_saved(path: str) -> Loaded needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists(path)? { return .Missing }
+        let resolved = std.sys.Fs.resolve(path)?
+        if std.sys.Fs.stat(resolved)?.len > SAVED_LIMIT { return .Damaged }
+        .Text(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { kind, .. } => if kind == .NotFound { .Missing } else { .Damaged }
+        std.Malformed { .. } => .Damaged
+    }
+}
+
+/// Puts a damaged file aside as `<name>.invalid-<ms>.bak`. The answer is the new path, or nothing
+/// when the file is still in its old place.
+pub fn set_aside(path: str, now_ms: u64) -> Option<str> needs { std.sys.Fs } {
+    for step in 0..100u64 {
+        let backup = "$path.invalid-${now_ms + step}.bak"
+        if std.sys.Fs.exists(backup) ?? true { continue }
+        return try {
+            std.sys.Fs.rename(path, backup)?
+            .Some(backup)
+        } catch { std.sys.IoError { .. } => .None }
+    }
+    .None
+}
+
+/// A new file next to the old one, flushed, then renamed over it.
+pub fn save_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(folder_of(path))?
+        std.sys.write_text(path, text)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    is_kind(path, .File)
+}
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    is_kind(path, .Dir)
+}
+
+fn is_kind(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    try {
+        std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind == kind
+    } catch { std.sys.IoError { .. } => false }
+}
+
+const WORK_PREFIX: str = ".unmuze-"
+
+/// Everything a download writes goes into this folder first, under plain names. So a cancelled
+/// one leaves nothing behind, and nothing of the user's is ever in the way.
+pub fn work_dir(output_dir: str, id: str) -> str {
+    path_in(output_dir, "$WORK_PREFIX$id")
+}
+
+@derive(Copy, Eq, Show)
+pub enum DirError {
+    /// The folder the user chose is not there.
+    Missing
+    /// The folder for the playlist or for the work cannot be made.
+    Refused
+    /// The playlist's folder is a link that leads out of the chosen one.
+    Outside
+}
+
+/// Makes the folder a download saves to, and its work folder in there. `folder` is the playlist's
+/// folder name, or empty.
+pub fn prepare_dirs(base: str, folder: str, id: str) -> str needs { std.sys.Fs } fails { DirError } {
+    if !is_dir(base) { fail .Missing }
+    let dir = if folder.is_empty() { base.clone() } else { path_in(base, folder) }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        let root = std.sys.Fs.resolve(base)?
+        let real = std.sys.Fs.resolve(dir)?
+        if !folder.is_empty() && !std.path.is_under_in(std.path.host_flavor(), real, root) { fail .Outside }
+        std.sys.Fs.remove_tree(work_dir(dir, id))?
+        std.sys.Fs.create_dir(work_dir(dir, id))?
+    } catch {
+        std.sys.IoError { .. } => fail .Refused
+        DirError.Outside => fail .Outside
+        _ => ?
+    }
+    dir
+}
+
+/// Removes the work folder, and the playlist's folder when nothing was saved to it. On Windows a
+/// program that was just ended holds its files for a moment longer.
+pub fn drop_work(dir: str, base: str, id: str) needs { std.sys.Fs, std.sys.Clock } {
+    for _ in 0..20 {
+        if (try std.sys.Fs.remove_tree(work_dir(dir, id))).is_ok() { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS.to_i64() })
+    }
+    if dir == base { return }
+    let left = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    if left.is_empty() { let _ = try std.sys.Fs.remove_tree(dir) }
+}
+
+/// Leftovers a program may keep next to the media: half files, pictures, notes.
+fn is_leftover(leaf: str) -> bool {
+    let last = std.path.extension_view(leaf) ?? ""
+    for e in ["part", "ytdl", "temp", "tmp", "json", "jpg", "jpeg", "png", "webp", "description"] {
+        if last == e { return true }
+    }
+    leaf.contains(".temp.") || leaf.contains(".part-")
+}
+
+@derive(Copy, Eq, Show)
+pub enum PlaceError {
+    /// The program said it was done and there is no file.
+    Nothing
+    Refused
+}
+
+/// Moves the finished files out of the work folder and answers where the main one is. `wanted` is
+/// its name there as far as the program told it. A name that is taken gets " (2)": nothing is ever
+/// overwritten.
+pub fn place_files(work: str, dir: str, stem: str, wanted: str) -> str needs { std.sys.Fs } fails { PlaceError } {
+    let leaves: Vec<str> = []
+    let main: Option<u64> = .None
+    let main_rank: u64 = 0
+    for e in std.sys.Fs.list(work) catch { std.sys.IoError { .. } => fail .Refused } {
+        if e.kind != .File || is_leftover(e.name) { continue }
+        if read_part(e.name) is .None && subtitle_name(stem, e.name) is .None {
+            // Only one file is neither a chapter nor subtitles. Should there be more, then it is
+            // the one the program named, else the largest.
+            let size = try { std.sys.Fs.stat(path_in(work, e.name))?.len } catch { std.sys.IoError { .. } => 0 }
+            let rank = if e.name == wanted { std.u64.MAX } else { size }
+            if main is .Some(_) && rank <= main_rank { continue }
+            main = .Some(leaves.len())
+            main_rank = rank
+        }
+        leaves.push(e.name.clone())
+    }
+    let .Some(first) = main else { fail .Nothing }
+    for n in 1..10_000u64 {
+        let name = numbered_name(stem, n)
+        let targets = [path_in(dir, placed_name(name, leaf)) for leaf in leaves]
+        let free = true
+        for t in targets { if std.sys.Fs.exists(t) ?? true { free = false } }
+        if !free { continue }
+        // The main file goes first: when its name was taken in this moment, nothing has moved yet.
+        if !(move_new(path_in(work, leaves[first]), targets[first]) catch { std.sys.IoError { .. } => fail .Refused }) { continue }
+        for i in 0..leaves.len() {
+            if i != first { let _ = try move_new(path_in(work, leaves[i]), targets[i]) }
+        }
+        return targets[first].clone()
+    }
+    fail .Refused
+}
+
+fn placed_name(stem: str, leaf: str) -> str {
+    if read_part(leaf) is .Some(p) {
+        return "${chapter_name(stem, p.index, p.title)}.${p.extension}"
+    }
+    if subtitle_name(stem, leaf) is .Some(name) { return name.clone() }
+    "$stem.${std.path.extension_view(leaf) ?? ""}"
+}
+
+/// Moves a file to a name nobody has. False when the name is taken. A hard link says so without a
+/// gap; a disk that has no links gets a look first.
+fn move_new(from: str, to: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let linked = try std.sys.Fs.link_os(std.path.OsPath.from_str(from), std.path.OsPath.from_str(to))
+    match linked {
+        .Ok(_) => {
+            std.sys.Fs.remove(from)?
+            true
+        }
+        .Err(e) => {
+            if e.kind == .Exists || std.sys.Fs.exists(to)? { return false }
+            std.sys.Fs.rename(from, to)?
+            true
+        }
+    }
+}
+
+/// Work folders of a run that was killed. A day is longer than any download takes.
+const STALE_NS: i64 = 86_400_000_000_000
+
+pub fn sweep_work(dir: str, now: std.time.Timestamp) needs { std.sys.Fs } {
+    let listed = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    for e in listed {
+        if e.kind != .Dir || !is_work_name(e.name) { continue }
+        let path = path_in(dir, e.name)
+        let changed = try { std.sys.Fs.stat(path)?.modified.ns } catch { std.sys.IoError { .. } => continue }
+        if now.ns - changed > STALE_NS { let _ = try std.sys.Fs.remove_tree(path) }
+    }
+}
+
+fn is_work_name(name: str) -> bool {
+    if !name.starts_with(WORK_PREFIX) || name.len() != WORK_PREFIX.len() + ID_LEN { return false }
+    for i in WORK_PREFIX.len()..name.len() {
+        let c = name.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+const ID_LEN: u64 = 16
+
+/// An id no other download or record has, in this run or an earlier one: 48 bits of time, one step
+/// at least for each id, and 16 bits of `salt` against a second window.
+pub fn next_id(mut last_ms: u64, now_ms: u64, salt: u64) -> str {
+    last_ms = std.num.max(now_ms, last_ms + 1)
+    hex16((last_ms << 16) | (salt & 65_535))
+}
+
+fn hex16(value: u64) -> str {
+    let digits = b"0123456789abcdef"
+    let out = std.bytes.Bytes.with_capacity(ID_LEN)
+    for i in 0..ID_LEN { out.push_byte(digits[(value >> (60 - 4 * i)) & 15]) }
+    out.to_str() ?? ""
+}

@@ -1,0 +1,631 @@
+/// What the window and the core say to each other. One message is one line of JSON.
+/// `crates/unmuze-link/src/protocol.rs` declares the same types in the same order; the lines in
+/// `core/fixtures` hold both sides to one shape.
+namespace unmuze_core
+
+/// From the window to the core.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Msg {
+    /// Always first: where the core may write, and what it runs on.
+    Hello {
+        @std.Json(flatten: true)
+        value: Hello
+    }
+
+    /// The link field changed. The core answers with a `Draft` and touches no network.
+    SetUrl { url: str }
+    /// Look the link up.
+    Inspect
+    CancelInspect
+    /// Empty the page for the next link.
+    ClearDraft
+    SetMode { mode: Mode }
+    SetPreset { preset: str }
+    /// One exact format from the source, or `null` to let the preset choose.
+    SetFormat { id: Option<str> }
+    SetFileName { name: str }
+    SetOutputDir { dir: str }
+    SetSplitChapters { on: bool }
+    SetSubtitles { on: bool }
+    SetSubtitleLanguage { language: str }
+    SetPlaylistFolder { on: bool }
+    /// `index` is `Entry.index`.
+    SelectEntry { index: u32, on: bool }
+    /// Every entry from one `Entry.index` to another, both included, in either order. One
+    /// message, because a playlist can have thousands.
+    SelectRange { from: u32, to: u32, on: bool }
+    SelectAll { on: bool }
+    /// Queue the draft: one item, or the chosen ones of a playlist.
+    Start
+
+    Cancel { id: str }
+    CancelAll
+    Retry { id: str }
+    /// Take a waiting or finished item off the list. Its file stays.
+    Remove { id: str }
+    ClearFinished
+
+    /// `id` in these four is a download's or a record's.
+    OpenFile { id: str }
+    OpenFolder { id: str }
+    CopyPath { id: str }
+    CopySource { id: str }
+
+    SetFilter {
+        @std.Json(flatten: true)
+        value: Filter
+    }
+    /// Put a record's link back into the link field.
+    UseRecord { id: str }
+    RemoveRecord { id: str }
+    ClearLibrary
+    /// See again which saved files still exist.
+    RefreshLibrary
+
+    SetSettings {
+        @std.Json(flatten: true)
+        value: Settings
+    }
+    ResetSettings
+    /// One group back to its defaults.
+    ResetPart { part: SettingsPart }
+
+    CheckTools
+    InstallTools
+    CancelInstall
+    CheckUpdate
+    InstallUpdate
+
+    /// The answer to `Event.Host`. `progress` may come many times, any other reply once.
+    Host { id: u64, reply: HostReply }
+    /// Stop every child process and leave. The end of input means the same.
+    Quit
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Hello {
+    pub app_version: str
+    /// The folder with `settings.json`, `history.json` and `tools/`.
+    pub data_dir: str
+    /// The system's download folder.
+    pub download_dir: str
+    /// `linux`, `macos` or `windows`.
+    pub os: str
+    /// `x86_64` or `aarch64`.
+    pub arch: str
+    /// How this copy was installed: `appimage`, `deb`, `rpm`, `nsis`, `msi`, `app`, `portable`
+    /// or `dev`. The last two never update themselves.
+    pub install: str
+    /// Minutes east of UTC, for dates in the library.
+    pub utc_offset: i32
+}
+
+/// From the core to the window. All but `progress`, `notice` and `host` replace the whole section.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum Event {
+    /// The answer to `hello`, followed by every section once.
+    Ready { version: str }
+    Draft {
+        @std.Json(flatten: true)
+        value: Draft
+    }
+    Queue {
+        @std.Json(flatten: true)
+        value: Queue
+    }
+    /// Moves one row of the last `Queue`. At most ten a second for each download.
+    Progress {
+        @std.Json(flatten: true)
+        value: Progress
+    }
+    Library {
+        @std.Json(flatten: true)
+        value: Library
+    }
+    Settings {
+        @std.Json(flatten: true)
+        value: SettingsView
+    }
+    Tools {
+        @std.Json(flatten: true)
+        value: Tools
+    }
+    Update {
+        @std.Json(flatten: true)
+        value: Update
+    }
+    Notice {
+        @std.Json(flatten: true)
+        value: Notice
+    }
+    /// Something only the window can do. It answers with `Msg.Host` under the same id.
+    Host { id: u64, call: HostCall }
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub enum Platform {
+    YouTube
+    SoundCloud
+    TikTok
+    Instagram
+    Twitter
+    Pinterest
+    Spotify
+    Unsupported
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub enum Mode {
+    Audio
+    Video
+}
+
+/// A value with the words for it.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Choice {
+    pub value: str
+    pub label: str
+    pub detail: str
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub enum DraftStage {
+    /// No link, or one that has not been looked up.
+    Empty
+    Checking
+    /// One item is ready to download.
+    Single
+    /// A playlist is ready to choose from.
+    Playlist
+    /// The link was looked up and cannot be downloaded. `problem` says why.
+    Blocked
+}
+
+/// The Download page.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Draft {
+    pub url: str
+    pub stage: DraftStage
+    pub platform: Platform
+    /// "YouTube", or empty while there is no link.
+    pub platform_label: str
+    /// The link is complete and supported, so it can be looked up.
+    pub can_inspect: bool
+    /// Why not, in words, or why the lookup failed.
+    pub problem: Option<Problem>
+    pub media: Option<Media>
+    pub playlist: Option<Playlist>
+    pub options: Options
+    /// The state of the main button.
+    pub can_start: bool
+    /// Its words: "Download MP3", "Download 12 items".
+    pub start_label: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Problem {
+    pub message: str
+    pub suggestion: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Media {
+    pub title: str
+    pub creator: str
+    /// "3:41", or empty.
+    pub duration: str
+    /// An `https` address, or empty.
+    pub thumbnail: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Playlist {
+    pub title: str
+    pub creator: str
+    pub entries: Vec<Entry>
+    pub selected: u32
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Entry {
+    pub index: u32
+    pub title: str
+    pub creator: str
+    pub duration: str
+    pub thumbnail: str
+    pub selected: bool
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Options {
+    pub mode: Mode
+    /// SoundCloud has audio only.
+    pub modes: Vec<Mode>
+    pub preset: str
+    pub presets: Vec<Choice>
+    /// Exact formats of the source for this mode. Empty for a playlist.
+    pub formats: Vec<Choice>
+    pub format: Option<str>
+    /// Without its ending. Empty for a playlist.
+    pub file_name: str
+    /// ".mp3"
+    pub extension: str
+    pub output_dir: str
+    pub split_chapters: bool
+    pub subtitles: bool
+    /// Only video has subtitles.
+    pub subtitles_available: bool
+    pub subtitle_language: str
+    pub playlist_folder: bool
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub enum Status {
+    Waiting
+    Checking
+    Downloading
+    Converting
+    Completed
+    Failed
+    Cancelled
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Queue {
+    /// Newest first.
+    pub items: Vec<Download>
+    /// Waiting or running.
+    pub active: u32
+    /// "4 of 12 done", or empty with nothing to sum up.
+    pub summary: str
+    /// Across everything that is not finished, 0 to 1.
+    pub fraction: f64
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Download {
+    pub id: str
+    pub title: str
+    pub creator: str
+    pub thumbnail: str
+    pub platform: Platform
+    pub mode: Mode
+    /// "MP3 · Best"
+    pub format_label: str
+    /// "Road trip · 3 of 12", or empty.
+    pub playlist_label: str
+    pub status: Status
+    /// "Downloading", "Needs a sign-in, which Unmuze does not do".
+    pub message: str
+    /// What to try next after a failure, or empty.
+    pub suggestion: str
+    /// 0 to 1.
+    pub fraction: f64
+    /// "2.4 MB/s", or empty.
+    pub speed: str
+    /// "0:12 left", or empty.
+    pub eta: str
+    /// Where the file is, once there is one.
+    pub path: Option<str>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Progress {
+    pub id: str
+    pub status: Status
+    pub message: str
+    pub fraction: f64
+    pub speed: str
+    pub eta: str
+    /// `Queue.fraction` after this step.
+    pub total: f64
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub enum DateRange {
+    All
+    Today
+    Week
+    Month
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub enum Grouping {
+    None
+    Date
+    Platform
+    Playlist
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Filter {
+    pub query: str
+    pub platform: Option<Platform>
+    pub mode: Option<Mode>
+    pub dates: DateRange
+    pub grouping: Grouping
+}
+
+/// The records that pass the filter, in order.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Library {
+    pub filter: Filter
+    /// Records in all, before the filter.
+    pub total: u32
+    pub shown: u32
+    /// Platforms that have records, for the filter.
+    pub platforms: Vec<Choice>
+    pub groups: Vec<Group>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Group {
+    /// Empty when records are not grouped.
+    pub title: str
+    pub records: Vec<Record>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Record {
+    pub id: str
+    pub title: str
+    pub creator: str
+    pub thumbnail: str
+    pub duration: str
+    pub platform: Platform
+    pub platform_label: str
+    pub mode: Mode
+    pub format_label: str
+    pub playlist_label: str
+    pub path: str
+    /// "Today, 14:02", "12 Dec 2026"
+    pub saved_label: str
+    /// The file is no longer where it was saved.
+    pub missing: bool
+    /// Old records may have no link.
+    pub has_source: bool
+}
+
+/// `settings.json`. Field names up to `keep_history` are those of 0.5 and stay readable by it.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Settings {
+    /// `system`, `light` or `dark`.
+    pub theme: str
+    pub default_output_folder: str
+    pub default_format: Mode
+    pub default_quality: str
+    pub platform_defaults: PlatformDefaults
+    /// Downloads at once, 1 to 3.
+    pub playlist_concurrency: u32
+    pub playlist_folder_mode: bool
+    pub keep_history: bool
+
+    /// Look a link up as soon as it is pasted.
+    pub auto_check: bool
+    /// `title`, `creatorTitle` or `titleCreator`.
+    pub file_name_pattern: str
+    /// Put "01 - " before the names of playlist items.
+    pub playlist_numbers: bool
+    pub embed_metadata: bool
+    pub embed_thumbnail: bool
+    /// Look for a new version when the app starts.
+    pub check_updates: bool
+    pub appearance: Appearance
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Appearance {
+    /// `#rrggbb`, the seed of the colour scheme.
+    pub accent: str
+    /// `content` (the default, keeps the accent as it is), `tonalSpot`, `vibrant`, `expressive` or
+    /// `neutral`.
+    pub style: str
+    /// `standard`, `medium` or `high`.
+    pub contrast: str
+    /// How much glass, 0 (solid) to 100. 50 is the framework's own look.
+    pub glass: u32
+    /// `system`, `full` or `reduced`.
+    pub motion: str
+    /// `comfortable` or `compact`.
+    pub density: str
+    /// Percent, 80 to 150.
+    pub scale: u32
+    /// `download`, `queue` or `library`.
+    pub start_page: str
+    /// What lies behind the page: `picture`, `accent` or `plain`.
+    pub backdrop: str
+    /// Where the pages are listed: `side` or `bottom`.
+    pub navigation: str
+    /// The names of the pages stand next to their icons.
+    pub labels: bool
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct PlatformDefaults {
+    pub you_tube: PlatformDefault
+    pub sound_cloud: PlatformDefault
+    pub tik_tok: PlatformDefault
+    pub instagram: PlatformDefault
+    pub twitter: PlatformDefault
+    pub pinterest: PlatformDefault
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct PlatformDefault {
+    pub mode: Mode
+    pub quality: str
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct SettingsView {
+    /// What is saved, after the core has put it in order.
+    pub settings: Settings
+    pub audio_presets: Vec<Choice>
+    pub video_presets: Vec<Choice>
+    /// What a file would be called with this pattern.
+    pub file_name_example: str
+    /// Whether resetting that part would change anything.
+    pub appearance_changed: bool
+    pub downloads_changed: bool
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub enum SettingsPart {
+    /// The theme and everything in `appearance`.
+    Appearance
+    /// The rest, without the look for updates.
+    Downloads
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Tools {
+    /// False until the first look at the disk is over.
+    pub checked: bool
+    pub ready: bool
+    pub checking: bool
+    pub installing: bool
+    /// Of the install, 0 to 1.
+    pub fraction: f64
+    /// "Getting FFmpeg, 34 of 80 MB", "Both tools are ready".
+    pub message: str
+    pub problem: Option<Problem>
+    pub items: Vec<Tool>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Tool {
+    pub name: str
+    /// What it is for, in one line.
+    pub purpose: str
+    pub version: str
+    /// `managed`, `system` or `missing`.
+    pub source: str
+    pub ready: bool
+    pub message: str
+    /// The size of its download for this computer, or 0 where there is none.
+    pub bytes: u64
+    /// Of its own install, 0 to 1. 1 when it is ready.
+    pub fraction: f64
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub enum UpdateStage {
+    Idle
+    Checking
+    Current
+    Available
+    Downloading
+    /// In place. The app has to start again.
+    Installed
+    Failed
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Update {
+    pub stage: UpdateStage
+    pub current: str
+    /// The new version, or empty.
+    pub version: str
+    pub notes: str
+    pub fraction: f64
+    pub message: str
+    /// This copy can replace itself. Otherwise the button opens the release page.
+    pub can_install: bool
+}
+
+@derive(std.Json, std.Eq, std.Show, Copy)
+@std.Json(rename_all: "camelCase")
+pub enum Tone {
+    Success
+    Error
+}
+
+/// A line that shows for a few seconds.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Notice {
+    pub tone: Tone
+    pub message: str
+    pub suggestion: str
+    /// One button on the message, or nothing.
+    pub action: Option<NoticeAction>
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum NoticeAction {
+    OpenFile { id: str }
+    ShowQueue
+    ShowTools
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum HostCall {
+    /// Get a small text over HTTPS. Answers `text`.
+    FetchText { url: str, max_bytes: u64 }
+    /// Get a file over HTTPS. The host follows redirects to HTTPS only, writes `dest` and syncs
+    /// it. Answers `progress`, then `file`.
+    FetchFile { url: str, dest: str, max_bytes: u64 }
+    /// One request, without following. Answers `redirect`.
+    Redirect { url: str }
+    /// Stop the fetch with this id. No answer to this call; the fetch answers `failed`.
+    Abort { fetch: u64 }
+    /// Check a file against a signature with the release key. Answers `done` or `failed`.
+    Verify { path: str, signature: str }
+    /// Put a checked update in place. Answers `done` or `failed`.
+    InstallUpdate { path: str, install: str }
+    /// Open a file or an address with the system's app. Answers `done` or `failed`.
+    Open { target: str }
+    /// Show a file in its folder. Answers `done` or `failed`.
+    Reveal { path: str }
+    /// Answers `done`.
+    Copy { text: str }
+}
+
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase", rename_all_fields: "camelCase")
+pub enum HostReply {
+    Done
+    /// `total` is 0 when the server does not say. At most ten a second.
+    Progress { received: u64, total: u64 }
+    Text { status: u32, body: str }
+    /// `sha256` in lower-case hex, of the bytes on disk.
+    File { bytes: u64, sha256: str }
+    /// `location` is absolute, or `null` when the answer was not a redirect.
+    Redirect { location: Option<str> }
+    Failed { message: str }
+}

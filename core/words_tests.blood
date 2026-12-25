@@ -1,0 +1,24 @@
+namespace unmuze_core
+
+test "durations read like a clock" {
+    let rows: [(u64, str); 9] = [
+        (0, ""), (1, "0:01"), (59, "0:59"), (60, "1:00"), (221, "3:41"), (3599, "59:59"), (3600, "1:00:00"), (3729, "1:02:09"), (360000, "100:00:00"),
+    ]
+    for r in rows { assert duration_label(.Some(r.0)) == r.1 }
+    assert duration_label(.None) == ""
+}
+
+test "sizes have a unit that fits" {
+    let rows: [(f64, str); 13] = [
+        (0.0, ""), (-5.0, ""), (1.0, "1 B"), (999.0, "999 B"), (1536.0, "1.5 KB"), (2097152.0, "2.0 MB"), (10485760.0, "10 MB"),
+        (1048000.0, "1023 KB"), (1048570.0, "1.0 MB"), (1073700000.0, "1.0 GB"), (5368709120.0, "5.0 GB"), (std.f64.NAN, ""), (std.f64.INFINITY, ""),
+    ]
+    for r in rows { assert bytes_label(r.0) == r.1 }
+    assert bytes_label(1e30).ends_with(" TB")
+}
+
+test "a size never shows four digits below the last unit" (seed: u64, mut t: std.Tape) {
+    let label = bytes_label(t.uint_span(1, 1_099_511_627_776 - 1).to_f64())
+    let number = std.num.parse_f64(label.split(" ")[0])?
+    assert number < 1024.0 && number > 0.0
+}

@@ -1,0 +1,345 @@
+/// The command lines of yt-dlp and what it prints back. Every line meant for this program starts
+/// with a word of its own and carries JSON, so nothing is guessed from text made for people.
+namespace unmuze_core
+
+/// Longer playlists are cut here. Channels and mixes can go on without an end.
+pub const MAX_ENTRIES: u64 = 5000
+
+/// Everything yt-dlp has to know about one download. Kept for another try.
+@derive(std.Eq, std.Show)
+pub struct Recipe {
+    pub url: str
+    pub mode: Mode
+    pub preset: str
+    pub format: Option<str>
+    pub split_chapters: bool
+    pub subtitles: bool
+    pub subtitle_language: str
+    pub embed_metadata: bool
+    pub embed_thumbnail: bool
+}
+
+/// What to show after a line of output.
+@derive(std.Eq, std.Show)
+pub struct Step {
+    pub status: Status
+    pub message: str
+    /// Of the whole download, 0 to 1. Never goes back.
+    pub fraction: f64
+    pub speed: str
+    pub eta: str
+}
+
+/// One stream of a download: picture and sound often come apart.
+priv struct Stream {
+    id: str
+    /// Its share of the work, in any unit as long as all streams use the same.
+    weight: f64
+    bytes: f64
+}
+
+/// Follows the output of one download.
+pub struct Meter {
+    streams: Vec<Stream>
+    fraction: f64
+    converting: bool
+    /// The name of the finished file, empty until yt-dlp has put it in place.
+    pub file: str
+}
+
+/// The part of the bar for loading. The rest is for converting, which has no numbers.
+priv const LOADING_SHARE: f64 = 0.95
+
+priv fn add(mut args: Vec<str>, more: [str]) {
+    for a in more { args.push(a.clone()) }
+}
+
+/// The other programs yt-dlp may use. YouTube hides formats from a yt-dlp that cannot run
+/// JavaScript, and by itself it only looks for Deno. A copy from before `version` 2025.11.12 would
+/// stop at the unknown option.
+priv fn add_helpers(mut args: Vec<str>, ffmpeg: str, version: str) {
+    if !ffmpeg.is_empty() { add(mut args, ["--ffmpeg-location", ffmpeg.clone()]) }
+    if std.text.cmp(version, "2025.11.12") == .Less { return }
+    for name in ["deno", "node", "quickjs", "bun"] { add(mut args, ["--js-runtimes", name.clone()]) }
+}
+
+/// Prints one JSON document about the link: an item with its formats, or a list of entries.
+/// `version` is that of yt-dlp.
+pub fn inspect_args(link: Link, ffmpeg: str, version: str) -> Vec<str> {
+    let args: Vec<str> = []
+    add(mut args, ["--ignore-config", "--dump-single-json", "--flat-playlist", "--skip-download", "--no-warnings"])
+    add(mut args, [if link.playlist { "--yes-playlist" } else { "--no-playlist" }, "--playlist-end", "$MAX_ENTRIES"])
+    add_helpers(mut args, ffmpeg, version)
+    add(mut args, ["--", link.url.clone()])
+    args
+}
+
+/// Downloads one item into the folder the program is started in, as `media.<ending>`, with
+/// chapters as `part 001 Title.<ending>` and subtitles as `media.<language>.srt`. The folder and
+/// the final name are left out on purpose: yt-dlp expands `$HOME`, `%PATH%` and `~` in them.
+pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
+    let args: Vec<str> = []
+    // `--print` alone would send half of the lines to standard error.
+    add(mut args, ["--ignore-config", "--no-quiet", "--no-warnings", "--newline", "--progress", "--progress-delta", "0.1"])
+    add(mut args, ["--no-playlist", "--playlist-items", "1", "--no-overwrites"])
+    add(mut args, ["--print", "before_dl:unmuze-plan %(requested_formats.:.{format_id,filesize,filesize_approx,tbr}|[])j"])
+    add(mut args, [
+        "--progress-template",
+        "download:unmuze-load {\"id\":%(info.format_id|\"\")j,\"at\":%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta})j}",
+    ])
+    add(mut args, ["--progress-template", "postprocess:unmuze-work %(progress.{status,postprocessor})j"])
+    add(mut args, ["--print", "after_move:unmuze-file %(filepath)j"])
+    add(mut args, ["-o", "media.%(ext)s"])
+    add_helpers(mut args, ffmpeg, version)
+    if r.embed_metadata {
+        add(mut args, ["--embed-metadata", "--parse-metadata", "%(uploader|)s:%(meta_artist)s"])
+    }
+    // WAV files have no place for a picture, and yt-dlp would call the whole download failed.
+    if r.embed_thumbnail && preset_extension(r.preset, r.mode) != "wav" {
+        add(mut args, ["--embed-thumbnail", "--convert-thumbnails", "jpg"])
+    }
+    if r.split_chapters {
+        add(mut args, ["--split-chapters", "-o", "chapter:part %(section_number)03d %(section_title).80B.%(ext)s"])
+    }
+    let format = if r.format is .Some(id) { clean_format_id(id) } else { Option<str>.None }
+    match r.mode {
+        .Audio => {
+            let source = if format is .Some(id) { "$id/bestaudio/best" } else { "bestaudio/best" }
+            let quality = if r.preset == "balanced" { "5" } else { "0" }
+            add(mut args, ["-f", source, "-x", "--audio-format", preset_extension(r.preset, r.mode), "--audio-quality", quality])
+        }
+        .Video => {
+            if r.subtitles {
+                add(mut args, ["--write-subs", "--write-auto-subs", "--sub-langs", clean_language(r.subtitle_language)])
+                add(mut args, ["--sub-format", "srt/best", "--convert-subs", "srt"])
+            }
+            let source = if format is .Some(id) { "$id+bestaudio/$id/best" } else { video_selector(r.preset) }
+            add(mut args, ["-f", source, "--merge-output-format", "mp4"])
+        }
+    }
+    add(mut args, ["--", r.url.clone()])
+    args
+}
+
+priv fn video_selector(preset: str) -> str {
+    match preset {
+        "balanced" | "video-mp4-720" => height_selector("720")
+        "video-mp4-1080" => height_selector("1080")
+        _ => "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
+    }
+}
+
+priv fn height_selector(h: str) -> str {
+    "bv*[ext=mp4][height<=$h]+ba[ext=m4a]/b[ext=mp4][height<=$h]/bv*[height<=$h]+ba/b[height<=$h]"
+}
+
+/// A format name with only the characters yt-dlp uses for them, so it cannot become an expression.
+pub fn clean_format_id(id: str) -> Option<str> {
+    let name = id.trim()
+    if name.is_empty() || name.len() > 80 { return .None }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '.' && b != '_' && b != '-' { return .None }
+    }
+    .Some(name)
+}
+
+/// Languages as yt-dlp takes them: "en", "en,de", "en.*".
+pub fn clean_language(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if out.len() == 48 { break }
+        // A dash in front would read as "leave this language out".
+        if b == '-' && (out.is_empty() || out.ends_with(",")) { continue }
+        let used = std.text.is_ascii_alnum(b) || b == '-' || b == '_' || b == '.' || b == ',' || b == '*'
+        if b < 128 && used { std.text.push_byte(mut out, b) }
+    }
+    if out.is_empty() { "en" } else { out }
+}
+
+pub fn Meter.new() -> Meter {
+    Meter { streams: [], fraction: 0.0, converting: false, file: "" }
+}
+
+/// Reads one line of standard output. Most lines change nothing.
+pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
+    let space = line.find(" ") catch { NotFound => return .None }
+    let word = line[0..space]
+    if !word.starts_with("unmuze-") { return .None }
+    let text = line[space + 1..]
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => return .None }
+    match word {
+        "unmuze-plan" => {
+            m.streams = read_streams(doc.root())
+            .None
+        }
+        "unmuze-load" => load_step(mut m, doc.root())
+        "unmuze-work" => work_step(mut m, text_of(doc.root(), "postprocessor"))
+        "unmuze-file" => {
+            m.file = file_name(doc.root().as_str() ?? "")
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// The last part of a path of any system.
+priv fn file_name(path: str) -> str {
+    let start: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' || path.byte(i) == '\\' { start = i + 1 }
+    }
+    path[start..].clone()
+}
+
+priv fn read_streams(list: std.json.DocNode) -> Vec<Stream> {
+    let out: Vec<Stream> = []
+    let sized = true
+    let rated = true
+    let it = list.elems()
+    while it.next(list) is .Some(f) {
+        if out.len() == 8 { break }
+        let bytes = number_of(f, "filesize") ?? number_of(f, "filesize_approx") ?? 0.0
+        let rate = number_of(f, "tbr") ?? 0.0
+        if bytes <= 0.0 { sized = false }
+        if rate <= 0.0 { rated = false }
+        out.push(Stream { id: text_of(f, "format_id"), weight: rate, bytes })
+    }
+    for s in mut out {
+        if sized { s.weight = s.bytes } else if !rated { s.weight = 1.0 }
+    }
+    out
+}
+
+priv fn load_step(mut m: Meter, line: std.json.DocNode) -> Option<Step> {
+    let id = text_of(line, "id")
+    // Subtitles are loaded with the same report. They have no format and take no time.
+    if id.is_empty() || m.converting { return .None }
+    let .Some(at) = line.get("at") else { return .None }
+    let done = number_of(at, "downloaded_bytes") ?? 0.0
+    let total = number_of(at, "total_bytes") ?? number_of(at, "total_bytes_estimate") ?? 0.0
+    let part = if text_of(at, "status") == "finished" {
+        1.0
+    } else if total > 0.0 {
+        std.f64.clamp(done / total, 0.0, 1.0)
+    } else {
+        0.0
+    }
+    let before: f64 = 0.0
+    let own: f64 = 1.0
+    let sum: f64 = 0.0
+    let later: f64 = 0.0
+    let seen = false
+    for s in m.streams {
+        if s.id == id {
+            own = s.weight
+            seen = true
+        } else if seen {
+            later += s.bytes
+        } else {
+            before += s.weight
+        }
+        sum += s.weight
+    }
+    if !seen {
+        before = 0.0
+        sum = 1.0
+        later = 0.0
+    }
+    let whole = (before + own * part) / sum * LOADING_SHARE
+    if whole > m.fraction { m.fraction = whole }
+    let speed = number_of(at, "speed") ?? 0.0
+    let left = if speed > 0.0 && total > 0.0 { (total - done + later) / speed } else { number_of(at, "eta") ?? 0.0 }
+    let message = if total > 0.0 || done <= 0.0 { "Downloading" } else { "Downloading, ${bytes_label(done)} so far" }
+    .Some(Step {
+        status: .Downloading,
+        message,
+        fraction: m.fraction,
+        speed: if speed >= 1.0 { "${bytes_label(speed)}/s" } else { "" },
+        eta: if left >= 1.0 && left < 360000.0 { "${duration_label(.Some(left.to_u64()))} left" } else { "" },
+    })
+}
+
+priv fn work_step(mut m: Meter, name: str) -> Option<Step> {
+    // Those that run before the download, or that only move the file, are not worth a word.
+    let message = match name {
+        "Merger" => "Joining picture and sound"
+        "ExtractAudio" => "Converting"
+        "Metadata" => "Adding title and creator"
+        "EmbedThumbnail" => "Adding artwork"
+        "SplitChapters" => "Splitting chapters"
+        _ => return .None
+    }
+    m.converting = true
+    m.fraction = LOADING_SHARE
+    .Some(Step { status: .Converting, message, fraction: m.fraction, speed: "", eta: "" })
+}
+
+priv fn has_any(text: str, words: [str]) -> bool {
+    for w in words {
+        if text.contains(w) { return true }
+    }
+    false
+}
+
+/// Why yt-dlp failed, from its error output.
+pub fn failure_from(stderr: str) -> Problem {
+    // Only what it calls an error counts, if there is any: a warning may name a sign-in too.
+    let errors = ""
+    for line in stderr.lines() {
+        if line.starts_with("ERROR") { errors.push("$line\n") }
+    }
+    let text = std.text.ascii_lower_str(if errors.is_empty() { stderr } else { errors })
+    if has_any(text, ["no space left", "not enough space", "disk full"]) {
+        return problem("The disk is full.", "Free some space or choose another folder, then try again.")
+    }
+    if has_any(text, [
+        "login", "private", "forbidden", "http error 403", "cookies", "sign in", "sign-in", "age-restricted",
+        "http error 429", "rate limit", "rate-limit", "too many requests",
+    ]) {
+        return problem(
+            "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits.",
+            "Use a public URL that does not require protected access, or try again later if the platform is rate-limiting anonymous access.",
+        )
+    }
+    if has_any(text, ["no video formats", "no video could be found", "no formats", "requested format is not available", "no downloadable"]) {
+        return problem(
+            "No downloadable video was found at this URL.",
+            "Check that the URL points to a public video/media item and not an image-only post.",
+        )
+    }
+    if has_any(text, ["ffmpeg not found", "ffprobe and ffmpeg not found", "ffmpeg is not installed", "ffprobe not found"]) {
+        return missing_ffmpeg_problem()
+    }
+    if has_any(text, ["postprocessing:", "conversion failed"]) {
+        return problem("The file was downloaded but could not be converted.", "Try another preset, or refresh managed media tools in Settings.")
+    }
+    if has_any(text, [
+        "getaddrinfo", "name resolution", "name or service not known", "timed out", "connection refused",
+        "connection reset", "network is unreachable", "failed to resolve", "no route to host",
+    ]) {
+        return problem("The site could not be reached.", "Check your internet connection and try again.")
+    }
+    if has_any(text, ["video unavailable", "http error 404", "http error 410", "has been removed", "no longer available", "does not exist"]) {
+        return problem("This media is not available. It may have been removed.", "Open the URL in a browser to check that it still plays there.")
+    }
+    problem(
+        "yt-dlp could not read this URL. Update managed tools and try again.",
+        "Open Settings to refresh managed media tools, then retry the URL if it is public and permitted.",
+    )
+}
+
+pub fn missing_program_problem() -> Problem {
+    problem(
+        "yt-dlp is missing or unavailable.",
+        "Install managed tools from Settings, or install yt-dlp manually and make sure it is on your PATH.",
+    )
+}
+
+pub fn missing_ffmpeg_problem() -> Problem {
+    problem(
+        "FFmpeg is missing or unavailable.",
+        "Install managed tools from Settings, or install FFmpeg manually and make sure it is on your PATH.",
+    )
+}

@@ -1,0 +1,117 @@
+namespace unmuze_core
+
+test "a title becomes a safe name" {
+    let rows: [(str, str); 22] = [
+        ("Song", "Song"),
+        ("../bad:item?.mp3", "_bad_item_.mp3"),
+        ("../My/Playlist?", "_My_Playlist_"),
+        ("CON", "_CON"),
+        ("con.txt", "_con.txt"),
+        ("Lpt9 .x", "_Lpt9 .x"),
+        ("COM\u{b9}", "_COM\u{b9}"),
+        ("COM10", "COM10"),
+        ("Console", "Console"),
+        ("   ...   ", "download"),
+        ("", "download"),
+        ("..", "download"),
+        (".hidden", "hidden"),
+        ("Mr. Smith vs. Dr. No.", "Mr. Smith vs. Dr. No"),
+        ("a\tb\nc\u{7f}\u{0}", "a_b_c__"),
+        ("AC/DC \\ <live> |\"*\"|", "AC_DC _ _live_ _____"),
+        ("photo\u{202e}gpj.exe", "photo_gpj.exe"),
+        ("$$HOME %PATH% ~ %(title)s", "$$HOME %PATH% ~ %(title)s"),
+        ("--exec id", "--exec id"),
+        ("Привет 你好 😀", "Привет 你好 😀"),
+        (" spaced ", "spaced"),
+        ("a . . ", "a"),
+    ]
+    for r in rows { assert clean_name(r.0) == r.1 }
+}
+
+test "a long name is cut between characters" {
+    assert clean_name("a".repeat(200)).len() == 120
+    // Two bytes each: the limit of characters. Four bytes each: the limit of the file system.
+    assert clean_name("é".repeat(200)).len() == 180
+    assert clean_name("😀".repeat(200)).len() == 180
+    assert clean_name("${"a".repeat(119)} b") == "a".repeat(119)
+    // A cut that uncovers a dot, or a name of Windows.
+    assert clean_name("con.${"a".repeat(114)}.b") == "_con.${"a".repeat(114)}"
+    assert clean_name("con${" ".repeat(150)}b") == "_con"
+    // An accent and a family are not taken apart.
+    assert clean_name("${"a".repeat(119)}e\u{301}") == "a".repeat(119)
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"
+    assert clip(family.repeat(50), 120, 200) == family.repeat(11)
+}
+
+/// Pieces that names go wrong with, between any text at all.
+priv fn odd_text(mut t: std.Tape) -> str {
+    let pieces: [str; 14] = ["/", "\\", "..", ".", " ", "con", "LPT1", ":", "\u{202e}", "\u{0}", "😀", "é", "aux.", "%(x)s"]
+    let out = ""
+    for _ in 0..t.pick(12) { out.push(pieces[t.pick(14)]) }
+    out.push(t.utf8(if t.pick(4) == 0 { 400 } else { 10 }))
+    for _ in 0..t.pick(4) { out.push(pieces[t.pick(14)]) }
+    out
+}
+
+priv fn is_safe(name: str) -> bool {
+    if name.is_empty() || name.len() > 180 || name == "." || name == ".." { return false }
+    if name.ends_with(".") || name.ends_with(" ") || name.starts_with(" ") || name.starts_with(".") { return false }
+    let count: u64 = 0
+    for c in name.chars() {
+        count += 1
+        if c < ' ' || c == '/' || c == '\\' || c == ':' || c == 0x202e { return false }
+    }
+    let stem = std.text.upper(name.split(".")[0].trim())
+    count <= 120 && stem != "CON" && stem != "AUX" && stem != "LPT1"
+}
+
+test "every name is safe, and cleaning it again changes nothing" (seed: u64, mut t: std.Tape) {
+    for _ in 0..4 {
+        let name = clean_name(odd_text(mut t))
+        assert is_safe(name)
+        assert clean_name(name) == name
+        let numbered = playlist_name(name, 3, 12)
+        assert is_safe(numbered) && numbered.starts_with("03 - ")
+        assert is_safe(item_name("creatorTitle", odd_text(mut t), odd_text(mut t)))
+    }
+}
+
+test "a chapter fits the file system with its ending" (seed: u64, mut t: std.Tape) {
+    let stem = clean_name(odd_text(mut t))
+    let name = chapter_name(stem, t.uint_span(1, 999), odd_text(mut t))
+    assert name.starts_with("$stem - ") && name.len() + 5 < 255 && !name.contains("/")
+}
+
+test "names in use get a number, chapters theirs" {
+    assert numbered_name("Song", 1) == "Song" && numbered_name("Song", 2) == "Song (2)"
+    assert chapter_name("Talk", 1, "One / two") == "Talk - 01 - One _ two"
+    assert chapter_name("Talk", 12, " ") == "Talk - 12"
+}
+
+test "reads back the files of a download" {
+    assert read_part("part 001 One ⧸ two.mp4") == .Some(Part { index: 1, title: "One ⧸ two", extension: "mp4" })
+    assert read_part("part 012 .mp3") == .Some(Part { index: 12, title: "", extension: "mp3" })
+    assert read_part("part 002 v1.5 notes.m4a") == .Some(Part { index: 2, title: "v1.5 notes", extension: "m4a" })
+    for other in ["media.mp3", "part", "part x y.mp3", "part 001", "part 001 name", "part 001 name.", "part 99999999999999999999 a.mp3", "a.b part 1"] {
+        assert read_part(other) is .None
+    }
+    assert subtitle_name("Song", "media.en.srt") == .Some("Song.en.srt")
+    assert subtitle_name("Song", "media.en-US.srt") == .Some("Song.en-US.srt")
+    for other in ["media.srt", "media..srt", "media.mp4", "media.en.vtt", "media.../x.srt", "other.en.srt"] {
+        assert subtitle_name("Song", other) is .None
+    }
+}
+
+test "the pattern decides the order of title and creator" {
+    assert item_name("title", "Song", "Artist") == "Song"
+    assert item_name("creatorTitle", "Song", "Artist") == "Artist - Song"
+    assert item_name("titleCreator", "Song", " Artist ") == "Song - Artist"
+    assert item_name("creatorTitle", "Song", "") == "Song"
+    assert item_name("creatorTitle", "", "Artist") == "Artist - download"
+    assert item_name("nonsense", "Song", "Artist") == "Song"
+}
+
+test "playlist numbers sort as text" {
+    assert playlist_name("A", 1, 9) == "01 - A" && playlist_name("A", 12, 40) == "12 - A"
+    assert playlist_name("A", 7, 1200) == "0007 - A"
+}

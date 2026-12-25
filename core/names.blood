@@ -1,0 +1,121 @@
+/// File and folder names that are safe on Linux, macOS and Windows, whatever a title holds.
+namespace unmuze_core
+
+/// As in 0.5. Titles rarely come near it.
+priv const NAME_CHARS: u64 = 120
+/// File systems allow 255 bytes. The rest is for a chapter title, a number and the ending.
+priv const NAME_BYTES: u64 = 180
+priv const FILE_BYTES: u64 = 240
+
+/// A file that a download split off by chapter.
+@derive(std.Eq, std.Show)
+pub struct Part {
+    pub index: u64
+    pub title: str
+    pub extension: str
+}
+
+/// Slashes, controls, what Windows refuses, and marks that turn the reading direction around to
+/// hide an ending.
+priv fn is_unsafe(c: u32) -> bool {
+    if c < ' ' || (c >= 127 && c < 160) { return true }
+    if c == '<' || c == '>' || c == ':' || c == '"' || c == '/' || c == '\\' || c == '|' || c == '?' || c == '*' { return true }
+    (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || c == 0x200e || c == 0x200f || c == 0x2028 || c == 0x2029
+}
+
+/// Windows keeps these names for devices, also with an ending behind them.
+priv fn is_reserved(name: str) -> bool {
+    let stem = std.text.upper(name.split(".")[0]).trim()
+    if stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$" { return true }
+    if !stem.starts_with("COM") && !stem.starts_with("LPT") { return false }
+    let digit = stem[3..]
+    digit == "\u{b9}" || digit == "\u{b2}" || digit == "\u{b3}" || (digit.len() == 1 && digit.byte(0) >= '1' && digit.byte(0) <= '9')
+}
+
+/// The longest start of `text` within both limits. An accent stays with its letter, and an emoji
+/// made of several stays whole.
+pub fn clip(text: str, chars: u64, bytes: u64) -> str {
+    let end: u64 = 0
+    let count: u64 = 0
+    while end < text.len() {
+        let next = std.text.next_grapheme(text, end)
+        for _ in text[end..next].chars() { count += 1 }
+        if count > chars || next > bytes { break }
+        end = next
+    }
+    text[0..end].clone()
+}
+
+priv fn trim_ends(text: str) -> str {
+    std.text.trim_matches(text, ". ").trim()
+}
+
+/// The name of a file without its ending, or of a folder.
+pub fn clean_name(text: str) -> str {
+    let out = ""
+    let count: u64 = 0
+    for c in text.chars() {
+        // Enough for the longest name after spaces and dots are gone from its start.
+        if count == 4 * NAME_CHARS { break }
+        count += 1
+        if is_unsafe(c) { out.push("_") } else { std.text.push_scalar(mut out, c) }
+    }
+    let name = trim_ends(clip(trim_ends(out), NAME_CHARS, NAME_BYTES))
+    if name.is_empty() { return "download" }
+    if is_reserved(name) { return trim_ends(clip("_$name", NAME_CHARS, NAME_BYTES)) }
+    name
+}
+
+/// `stem` for the first file, "stem (2)" for the second with that name.
+pub fn numbered_name(stem: str, n: u64) -> str {
+    if n < 2 { stem.clone() } else { "$stem ($n)" }
+}
+
+/// The name of one chapter: "stem - 01 - Title".
+pub fn chapter_name(stem: str, index: u64, title: str) -> str {
+    let start = "$stem - ${padded(index, 2)}"
+    if title.trim().is_empty() { return start }
+    trim_ends(clip("$start - ${clean_name(title)}", FILE_BYTES, FILE_BYTES))
+}
+
+/// Reads back the plain names that `download_args` gives to chapters. Anything else is no chapter.
+pub fn read_part(file: str) -> Option<Part> {
+    let rest = std.text.strip_prefix(file, "part ") catch { NotFound => return .None }
+    let space = rest.find(" ") catch { NotFound => return .None }
+    let index = std.num.parse_u64(rest[0..space]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    let dot = std.text.rfind(rest, ".") catch { NotFound => return .None }
+    if dot < space + 1 || dot + 1 == rest.len() { return .None }
+    let title = rest[space + 1..dot].clone()
+    let extension = rest[dot + 1..].clone()
+    .Some(Part { index, title, extension })
+}
+
+/// "media.en.srt" becomes "stem.en.srt". Anything else is no subtitle file.
+pub fn subtitle_name(stem: str, file: str) -> Option<str> {
+    let rest = std.text.strip_prefix(file, "media.") catch { NotFound => return .None }
+    if !rest.ends_with(".srt") { return .None }
+    let language = rest[0..rest.len() - 4]
+    if language.is_empty() || language.len() > 40 { return .None }
+    for i in 0..language.len() {
+        let b = language.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { return .None }
+    }
+    .Some("$stem.$language.srt")
+}
+
+/// The name of one item by the pattern of the settings, without an ending.
+pub fn item_name(pattern: str, title: str, creator: str) -> str {
+    let named = if title.trim().is_empty() { "download" } else { title.trim() }
+    if creator.trim().is_empty() { return clean_name(named) }
+    match pattern {
+        "creatorTitle" => clean_name("${creator.trim()} - $named")
+        "titleCreator" => clean_name("$named - ${creator.trim()}")
+        _ => clean_name(named)
+    }
+}
+
+/// The number in front of the name of a playlist item, as wide as the highest one.
+pub fn playlist_name(name: str, position: u64, total: u64) -> str {
+    let width = std.num.max(2, std.text.decimal_len(total))
+    clean_name("${padded(position, width)} - $name")
+}

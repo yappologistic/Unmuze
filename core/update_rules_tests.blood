@@ -1,0 +1,89 @@
+namespace unmuze_core
+
+const BASE: str = "https://github.com/yappologistic/Unmuze/releases/download/v0.6.1"
+
+priv fn index_with(builds: str) -> str {
+    "{\"version\":\"0.6.1\",\"notes\":\"News\",\"pub_date\":\"2026-12-25T00:00:00Z\",\"platforms\":{$builds}}"
+}
+
+priv fn build(key: str, url: str) -> str {
+    "\"$key\":{\"signature\":\"sig-$key\",\"url\":\"$url\"}"
+}
+
+/// The keys and file names of the release 0.5.3.
+priv fn full_index() -> str {
+    let rows: [(str, str); 11] = [
+        ("darwin-aarch64", "Unmuze_aarch64.app.tar.gz"), ("darwin-aarch64-app", "Unmuze_aarch64.app.tar.gz"),
+        ("darwin-x86_64", "Unmuze_x64.app.tar.gz"), ("darwin-x86_64-app", "Unmuze_x64.app.tar.gz"),
+        ("linux-x86_64", "Unmuze_0.6.1_amd64.AppImage"), ("linux-x86_64-appimage", "Unmuze_0.6.1_amd64.AppImage"),
+        ("linux-x86_64-deb", "Unmuze_0.6.1_amd64.deb"), ("linux-x86_64-rpm", "Unmuze-0.6.1-1.x86_64.rpm"),
+        ("windows-x86_64", "Unmuze_0.6.1_x64_en-US.msi"), ("windows-x86_64-msi", "Unmuze_0.6.1_x64_en-US.msi"),
+        ("windows-x86_64-nsis", "Unmuze_0.6.1_x64-setup.exe"),
+    ]
+    let all = ""
+    for r in rows {
+        if !all.is_empty() { all.push(",") }
+        all.push(build(r.0, "$BASE/${r.1}"))
+    }
+    index_with(all)
+}
+
+test "each kind of installation gets its own file" {
+    let r = read_release(full_index())?
+    assert r.version == "0.6.1" && r.notes == "News"
+    let rows: [(str, str, str, str); 7] = [
+        ("linux", "x86_64", "appimage", "Unmuze_0.6.1_amd64.AppImage"), ("linux", "x86_64", "deb", "Unmuze_0.6.1_amd64.deb"),
+        ("linux", "x86_64", "rpm", "Unmuze-0.6.1-1.x86_64.rpm"), ("windows", "x86_64", "nsis", "Unmuze_0.6.1_x64-setup.exe"),
+        ("windows", "x86_64", "msi", "Unmuze_0.6.1_x64_en-US.msi"), ("macos", "aarch64", "app", "Unmuze_aarch64.app.tar.gz"),
+        ("macos", "x86_64", "app", "Unmuze_x64.app.tar.gz"),
+    ]
+    for w in rows {
+        let .Some(f) = release_file(r, w.0, w.1, w.2) else { assert false; return }
+        assert f.url == "$BASE/${w.3}" && f.signature.starts_with("sig-")
+    }
+    for w in [("linux", "x86_64", "portable"), ("linux", "x86_64", "dev"), ("linux", "aarch64", "deb"), ("windows", "x86_64", "deb"), ("macos", "x86_64", ""), ("", "", "app")] {
+        assert release_file(r, w.0, w.1, w.2) is .None
+    }
+}
+
+test "a key without a kind only serves the kind it holds" {
+    let r = read_release(index_with(build("windows-x86_64", "$BASE/Unmuze_x64_en-US.msi")))?
+    assert release_file(r, "windows", "x86_64", "msi") is .Some(_) && release_file(r, "windows", "x86_64", "nsis") is .None
+}
+
+test "a file from anywhere else is not offered" {
+    for url in [
+        "http://github.com/yappologistic/Unmuze/releases/download/v1/a.deb", "https://github.com/evil/Unmuze/releases/download/v1/a.deb",
+        "https://github.com@evil.example/yappologistic/Unmuze/releases/download/v1/a.deb", "$BASE/../../../../../evil/x/releases/download/v1/a.deb",
+        "$BASE/%2e%2e/%2e%2e/a.deb", "$BASE/..%2f..%2fa.deb", "$BASE/a.deb?x=.deb", "$BASE/x#a.deb", "",
+    ] {
+        assert release_file(read_release(index_with(build("linux-x86_64-deb", url)))?, "linux", "x86_64", "deb") is .None
+    }
+    let unsigned = index_with("\"linux-x86_64-deb\":{\"signature\":\"\",\"url\":\"$BASE/a.deb\"}")
+    assert release_file(read_release(unsigned)?, "linux", "x86_64", "deb") is .None
+}
+
+test "a damaged index is noticed" {
+    for text in ["", "[]", "Not Found", "{}", "{\"version\":\"next\"}", "{\"version\":6}"] { assert (try read_release(text)).is_err() }
+    // Without files there is still a version to tell about.
+    let r = read_release("{\"version\":\"v1.2.3\",\"platforms\":[]}")?
+    assert r.version == "1.2.3" && release_file(r, "linux", "x86_64", "deb") is .None
+    assert read_release("{\"version\":\"1.0.0\",\"notes\":\"${"n".repeat(20000)}\"}")?.notes.len() == 8000
+}
+
+test "versions are put in their order" {
+    let order: [str; 13] = ["0.5.3", "0.6.0-alpha", "0.6.0-alpha.1", "0.6.0-alpha.beta", "0.6.0-beta", "0.6.0-beta.2", "0.6.0-beta.11", "0.6.0-rc.1", "0.6.0", "0.6.1", "0.10.0", "1.0.0", "v1.0.1"]
+    for i in 0..13 {
+        for k in 0..13 { assert is_newer(order[i], order[k]) == (i > k) }
+    }
+    assert !is_newer("0.6.0+build2", "0.6.0+build1") && is_newer("0.6.1+1", "0.6.0")
+    for bad in ["", "1", "1.2", "1.2.3.4", "1.2.x", "01.2.3", "1.2.-3", "1.2.3-", "99999999999999999999.0.0", "é.0.0", "1.2.3-${"a".repeat(60)}"] {
+        assert !is_newer(bad, "0.0.1") && !is_newer("9.9.9", bad)
+    }
+}
+
+test "no version is newer than itself, and never both ways" (seed: u64, mut t: std.Tape) {
+    let a = "${t.pick(3)}.${t.pick(12)}.${t.pick(3)}${if t.bool() { "-rc.${t.pick(12)}" } else { "" }}"
+    let b = "${t.pick(3)}.${t.pick(12)}.${t.pick(3)}${if t.bool() { "-${t.ascii(4)}" } else { "" }}"
+    assert !is_newer(a, a) && !(is_newer(a, b) && is_newer(b, a))
+}

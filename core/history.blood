@@ -1,0 +1,275 @@
+/// `history.json`, and the library page made from it.
+namespace unmuze_core
+
+/// As many records as 0.5 kept.
+priv const MAX_RECORDS: u64 = 100
+priv const DAY_MS: i64 = 86_400_000
+
+/// One finished download as it is saved. The names in the file are those of 0.5.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct Saved {
+    pub id: str
+    pub url: Option<str>
+    pub title: str
+    pub creator: Option<str>
+    pub thumbnail: Option<str>
+    pub duration: Option<u64>
+    pub platform: Platform
+    pub path: str
+    pub mode: Mode
+    pub quality: Option<str>
+    pub file_name: Option<str>
+    pub output_dir: Option<str>
+    pub selected_format_id: Option<str>
+    pub playlist_title: Option<str>
+    pub playlist_index: Option<u64>
+    pub playlist_total: Option<u64>
+    /// RFC 3339 in UTC.
+    pub completed_at: str
+}
+
+/// The name of a platform in saved files and messages.
+priv fn platform_key(p: Platform) -> str {
+    std.text.trim_matches(std.json.encode(p), "\"")
+}
+
+priv const PLATFORMS: [Platform; 7] = [.YouTube, .SoundCloud, .TikTok, .Instagram, .Twitter, .Pinterest, .Spotify]
+
+priv fn platform_named(key: str) -> Platform {
+    for p in PLATFORMS {
+        if platform_key(p) == key { return p }
+    }
+    .Unsupported
+}
+
+/// Text that is there, or nothing: 0.5 wrote both `null` and "".
+priv fn some_text(text: str) -> Option<str> {
+    if text.is_empty() { .None } else { .Some(text.clone()) }
+}
+
+priv fn some_count(n: std.json.DocNode, key: str) -> Option<u64> {
+    let .Some(x) = number_of(n, key) else { return .None }
+    if x < 1.0 { .None } else { .Some((x + 0.5).to_u64()) }
+}
+
+priv fn read_record(n: std.json.DocNode) -> Option<Saved> {
+    let id = text_of(n, "id")
+    let path = text_of(n, "path")
+    if id.is_empty() || path.is_empty() { return .None }
+    let title = text_of(n, "title")
+    .Some(Saved {
+        id,
+        url: some_text(text_of(n, "url")),
+        title: if title.is_empty() { "Untitled media" } else { title },
+        creator: some_text(text_of(n, "creator")),
+        thumbnail: some_text(text_of(n, "thumbnail")),
+        duration: some_count(n, "duration"),
+        platform: platform_named(text_of(n, "platform")),
+        path,
+        mode: if text_of(n, "mode") == "video" { .Video } else { .Audio },
+        quality: some_text(text_of(n, "quality")),
+        file_name: some_text(text_of(n, "fileName")),
+        output_dir: some_text(text_of(n, "outputDir")),
+        selected_format_id: some_text(text_of(n, "selectedFormatId")),
+        playlist_title: some_text(text_of(n, "playlistTitle")),
+        playlist_index: some_count(n, "playlistIndex"),
+        playlist_total: some_count(n, "playlistTotal"),
+        completed_at: text_of(n, "completedAt"),
+    })
+}
+
+/// Reads `history.json`. A record without an id or a path is left out, and the others stay.
+pub fn read_history(text: str) -> Vec<Saved> fails { Damaged } {
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => fail Damaged {} }
+    let list = doc.root()
+    if !list.is_array() { fail Damaged {} }
+    let out: Vec<Saved> = []
+    let it = list.elems()
+    while it.next(list) is .Some(n) {
+        if out.len() == MAX_RECORDS { break }
+        let .Some(record) = read_record(n) else { continue }
+        if !(out.any { r => r.id == record.id }) { out.push(record) }
+    }
+    out
+}
+
+pub fn write_history(records: Vec<Saved>) -> str {
+    pretty_json(std.json.encode(records))
+}
+
+/// Puts a record on top. The oldest one falls off a full list.
+pub fn remember(mut records: Vec<Saved>, move record: Saved) {
+    let id = record.id.clone()
+    records.retain { r => r.id != id }
+    let rest = std.mem.replace(mut records, [])
+    records.push(record)
+    for r in move rest {
+        if records.len() < MAX_RECORDS { records.push(r) }
+    }
+}
+
+/// The record of a download that is done.
+pub fn saved_from(plan: Plan, id: str, path: str, now_ms: i64) -> Saved {
+    let listed = !plan.playlist_title.is_empty()
+    Saved {
+        id: id.clone(),
+        url: .Some(plan.recipe.url.clone()),
+        title: plan.title.clone(),
+        creator: some_text(plan.creator),
+        thumbnail: some_text(plan.thumbnail),
+        duration: plan.duration,
+        platform: plan.platform,
+        path: path.clone(),
+        mode: plan.recipe.mode,
+        quality: .Some(plan.recipe.preset.clone()),
+        file_name: some_text(plan.name),
+        output_dir: some_text(plan.folder),
+        selected_format_id: plan.recipe.format.clone(),
+        playlist_title: some_text(plan.playlist_title),
+        playlist_index: if listed { .Some(plan.playlist_index) } else { .None },
+        playlist_total: if listed { .Some(plan.playlist_total) } else { .None },
+        completed_at: iso_time(now_ms),
+    }
+}
+
+/// "2026-06-18T06:41:23.378Z", as 0.5 wrote it.
+priv fn iso_time(ms: i64) -> str {
+    let at = std.time.utc(std.time.Timestamp { ns: ms * 1_000_000 })
+    "${std.time.format_civil(at, "%FT%T")}.${std.time.format_civil(at, "%N")[0..3]}Z"
+}
+
+/// Milliseconds since 1970, or nothing when the date cannot be read.
+priv fn time_of(record: Saved) -> Option<i64> {
+    let at = std.time.parse_rfc3339(record.completed_at) catch { std.Malformed { .. } => return .None }
+    .Some(at.ns / 1_000_000)
+}
+
+/// A moment as the clock on the wall shows it.
+@derive(Copy)
+priv struct Local {
+    /// Days since 1970.
+    day: i64
+    shown: std.time.DateTime
+}
+
+priv fn local(ms: i64, utc_offset: i32) -> Local {
+    let shown = std.time.at_offset(std.time.Timestamp { ns: ms * 1_000_000 }, utc_offset.to_i64() * 60)
+    Local { day: std.time.days_from_civil(shown.date), shown }
+}
+
+/// "Today, 14:02", "Yesterday, 9:30", "12 Dec 2026".
+priv fn saved_label(at: Option<Local>, today: i64) -> str {
+    let .Some(t) = at else { return "" }
+    let clock = std.time.format_civil(t.shown, "%H:%M")
+    if t.day == today { return "Today, $clock" }
+    if t.day == today - 1 { return "Yesterday, $clock" }
+    std.time.format_civil(t.shown, "%e %b %Y").trim()
+}
+
+priv fn day_group(at: Option<Local>, today: i64) -> str {
+    let .Some(t) = at else { return "Unknown date" }
+    if t.day == today { return "Today" }
+    if t.day == today - 1 { return "Yesterday" }
+    if t.day < today && t.day > today - 7 { return "Last 7 days" }
+    std.time.format_civil(t.shown, "%B %Y")
+}
+
+/// Whole days on the wall clock. A record from the future, after a clock was set back, counts.
+priv fn in_range(at: Option<Local>, dates: DateRange, today: i64) -> bool {
+    let days: i64 = match dates {
+        .All => return true
+        .Today => 1
+        .Week => 7
+        .Month => 30
+    }
+    let .Some(t) = at else { return false }
+    t.day > today - days
+}
+
+/// Every word of the search is somewhere in the record.
+priv fn matches_query(record: Saved, words: Vec<str>) -> bool {
+    if words.is_empty() { return true }
+    let creator = or_empty(record.creator)
+    let url = or_empty(record.url)
+    let playlist = or_empty(record.playlist_title)
+    let all = std.text.lower("${record.title}\n$creator\n$url\n${record.path}\n$playlist")
+    words.all { w => all.contains(w) }
+}
+
+/// "Road trip · 3 of 12", or empty.
+pub fn playlist_label(title: str, index: u64, total: u64) -> str {
+    if title.is_empty() { return "" }
+    if index == 0 || total == 0 { return title.clone() }
+    "$title · $index of $total"
+}
+
+pub fn count_label(n: u64, one: str) -> str {
+    if n == 1 { "1 $one" } else { "$n ${one}s" }
+}
+
+priv fn row_of(record: Saved, at: Option<Local>, today: i64, missing: Set<str>) -> Record {
+    Record {
+        id: record.id.clone(),
+        title: record.title.clone(),
+        creator: or_empty(record.creator),
+        thumbnail: picture(or_empty(record.thumbnail)),
+        duration: duration_label(record.duration),
+        platform: record.platform,
+        platform_label: platform_label(record.platform),
+        mode: record.mode,
+        format_label: format_label(record.mode, or_empty(record.quality), record.selected_format_id),
+        playlist_label: playlist_label(or_empty(record.playlist_title), record.playlist_index ?? 0, record.playlist_total ?? 0),
+        path: record.path.clone(),
+        saved_label: saved_label(at, today),
+        missing: missing.contains(record.path),
+        has_source: record.url is .Some(_),
+    }
+}
+
+priv fn group_title(record: Saved, at: Option<Local>, today: i64, grouping: Grouping) -> str {
+    match grouping {
+        .None => ""
+        .Date => day_group(at, today)
+        .Platform => platform_label(record.platform)
+        .Playlist => if record.playlist_title is .Some(title) { title.clone() } else { "Individual saves" }
+    }
+}
+
+/// The records that pass the filter, newest first. `missing` holds the paths of files that are
+/// gone.
+pub fn library_view(records: Vec<Saved>, filter: Filter, missing: Set<str>, now_ms: i64, utc_offset: i32) -> Library {
+    let today = local(now_ms, utc_offset).day
+    let words = std.text.lower(filter.query).split(" ").filter { w => !w.trim().is_empty() }
+    let order: Vec<(i64, u64)> = []
+    for i in 0..records.len() { order.push((time_of(records[i]) ?? 0, i)) }
+    order.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }
+    let groups: Vec<Group> = []
+    let shown: u32 = 0
+    for entry in order {
+        let record = records[entry.1].clone()
+        if filter.platform is .Some(p) && p != record.platform { continue }
+        if filter.mode is .Some(m) && m != record.mode { continue }
+        let at = if time_of(record) is .Some(ms) { Option<Local>.Some(local(ms, utc_offset)) } else { Option<Local>.None }
+        if !in_range(at, filter.dates, today) || !matches_query(record, words) { continue }
+        shown += 1
+        let title = group_title(record, at, today, filter.grouping)
+        let row = row_of(record, at, today, missing)
+        if groups.find_index({ g => g.title == title }) is .Some(i) {
+            groups[i].records.push(row)
+        } else {
+            groups.push(Group { title, records: [row] })
+        }
+    }
+    Library { filter: filter.clone(), total: records.len().to_u32(), shown, platforms: used_platforms(records), groups }
+}
+
+priv fn used_platforms(records: Vec<Saved>) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    for p in PLATFORMS {
+        let count = records.count { r => r.platform == p }
+        if count == 0 { continue }
+        out.push(Choice { value: platform_key(p), label: platform_label(p), detail: count_label(count, "item") })
+    }
+    out
+}

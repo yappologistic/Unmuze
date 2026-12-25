@@ -1,0 +1,194 @@
+namespace unmuze_core
+
+priv fn accepted(text: str) -> bool {
+    check_link(text).is_ok()
+}
+
+priv fn refusal(text: str) -> str {
+    match check_link(text) {
+        .Ok(_) => ""
+        .Err(p) => p.message.clone()
+    }
+}
+
+priv fn link(text: str) -> Link {
+    let .Ok(l) = check_link(text) else { return Link { url: "refused", platform: .Unsupported, playlist: false, video: "" } }
+    l
+}
+
+test "each host belongs to its platform" {
+    let rows: [(str, Platform); 26] = [
+        ("https://www.youtube.com/watch?v=abc", .YouTube),
+        ("https://youtu.be/abc", .YouTube),
+        ("https://music.youtube.com/watch?v=abc", .YouTube),
+        ("https://user:pass@www.youtube.com:443/watch?v=abc", .YouTube),
+        ("https://soundcloud.com/artist/track", .SoundCloud),
+        (" https://www.soundcloud.com:443/artist/track ", .SoundCloud),
+        ("https://m.soundcloud.com/artist/track", .SoundCloud),
+        ("https://on.soundcloud.com/abc123", .SoundCloud),
+        ("https://www.tiktok.com/@artist/video/1234567890", .TikTok),
+        ("HTTPS://www.TikTok.com:443/@artist/video/1234567890", .TikTok),
+        ("https://m.tiktok.com/v/1234567890.html", .TikTok),
+        ("https://vm.tiktok.com/ZMabc123/", .TikTok),
+        ("https://www.instagram.com/reel/Abc123/", .Instagram),
+        ("https://help.instagram.com/p/Abc123/", .Unsupported),
+        ("https://x.com/someone/status/1234567890", .Twitter),
+        ("https://mobile.twitter.com/someone/statuses/1234567890", .Twitter),
+        ("https://api.x.com/someone/status/1234567890", .Unsupported),
+        ("https://www.pinterest.com/pin/1234567890/", .Pinterest),
+        ("https://ca.pinterest.com/pin/1234567890/", .Unsupported),
+        ("https://pin.it/abc123", .Pinterest),
+        ("https://open.spotify.com/track/abc", .Spotify),
+        ("https://example.com/file.mp4", .Unsupported),
+        ("not a url youtube.com/watch", .Unsupported),
+        ("ftp://www.youtube.com/watch?v=abc", .Unsupported),
+        ("https://", .Unsupported),
+        ("", .Unsupported),
+    ]
+    for r in rows { assert detect_platform(r.0) == r.1 }
+}
+
+test "a host that only looks like one of ours is not one" {
+    for text in [
+        "https://youtube.com@evil.example/watch?v=abc", "https://evil.example/https://youtube.com/watch?v=abc",
+        "https://evil.example#https://youtube.com/", "https://evilyoutube.com/watch?v=abc", "https://youtube.com.evil.example/watch?v=abc",
+        "https://youtube.com./watch?v=abc", "https://www.www.x.com/a/status/1", "https://y\u{43e}utube.com/watch?v=abc",
+        "https://evil.example\\@youtube.com/watch?v=abc", "javascript:alert('https://youtube.com/')", "file:///etc/passwd",
+        "//youtube.com/watch?v=abc", "https:/\\evil.example/youtube.com", "--exec=id", "-o https://youtu.be/abc",
+    ] {
+        assert !accepted(text)
+    }
+}
+
+test "single items are accepted" {
+    for text in [
+        "https://youtu.be/abc", "http://youtu.be/abc", "https://on.soundcloud.com/abc123", "https://www.tiktok.com/@artist/video/1234567890",
+        "https://m.tiktok.com/v/1234567890.html", "https://www.tiktok.com/t/ZT123/", "https://vm.tiktok.com/ZMabc123/", "https://vt.tiktok.com/ZMabc123/",
+        "https://www.instagram.com/p/Abc123/", "https://www.instagram.com/reel/Abc123/", "https://www.instagram.com/reels/Abc123/",
+        "https://www.instagram.com/tv/Abc123/?igsh=1", "https://x.com/someone/status/1234567890/video/1",
+        "https://twitter.com/someone/statuses/1234567890/photo/1", "https://mobile.twitter.com/i/web/status/1234567890",
+        "https://mobile.twitter.com/i/status/1234567890", "https://www.pinterest.com/pin/1234567890/", "https://pin.it/abc123",
+        "  https://youtu.be/abc\n",
+    ] {
+        assert refusal(text) == ""
+    }
+}
+
+test "profiles, boards, searches and the like are refused in words" {
+    let rows: [(str, str); 24] = [
+        ("https://www.tiktok.com/@artist", "individual public TikTok"),
+        ("https://www.tiktok.com/", "individual public TikTok"),
+        ("https://vm.tiktok.com/", "individual public TikTok"),
+        ("https://www.tiktok.com/@artist/video/", "individual public TikTok"),
+        ("https://www.instagram.com/someone/", "Instagram post"),
+        ("https://www.instagram.com/p/", "Instagram post"),
+        ("https://www.instagram.com/stories/someone/1234567890/", "Instagram post"),
+        ("https://x.com/someone", "Twitter/X post"),
+        ("https://twitter.com/search?q=someone", "Twitter/X post"),
+        ("https://x.com/someone/lists/123", "Twitter/X post"),
+        ("https://x.com/someone/status/12a", "Twitter/X post"),
+        ("https://x.com/someone/status/123/photo/x", "Twitter/X post"),
+        ("https://x.com/someone/status/123/likes", "Twitter/X post"),
+        ("https://www.pinterest.com/someone/board-name/", "Pinterest video Pin"),
+        ("https://www.pinterest.com/example/pin/1234567890/", "Pinterest video Pin"),
+        ("https://www.pinterest.com/search/pins/?q=someone", "Pinterest video Pin"),
+        ("https://www.pinterest.com/pin/123/sent/", "Pinterest video Pin"),
+        ("https://pin.it/abc123/extra", "Pinterest video Pin"),
+        ("https://open.spotify.com/track/abc", "Spotify links cannot"),
+        ("https://example.com/video", "currently supports"),
+        ("ftp://youtu.be/abc", "starts with https://"),
+        ("youtu.be/abc", "starts with https://"),
+        ("not a url", "complete media URL"),
+        ("https://youtu.be/abc https://youtu.be/def", "starts with https://"),
+    ]
+    for r in rows { assert refusal(r.0).contains(r.1) }
+    assert refusal("https://youtu.be/${"a".repeat(5000)}").contains("too long")
+}
+
+test "playlists are told from single items" {
+    for text in [
+        "https://www.youtube.com/playlist?list=PL123", "https://www.youtube.com/watch?v=abc&list=PL123",
+        "https://soundcloud.com/artist/sets/mix", "https://youtu.be/abc?list=PL123",
+    ] {
+        assert link(text).playlist
+    }
+    for text in [
+        "https://youtu.be/abc", "https://www.youtube.com/watch?v=abc&list=", "https://www.tiktok.com/@artist/video/1234567890",
+        "https://www.instagram.com/reel/Abc123/", "https://x.com/someone/status/1234567890", "https://www.pinterest.com/pin/1234567890/",
+        "https://www.youtube.com/watch?v=abc&list=RDabc", "https://www.youtube.com/watch?v=abc&list=WL",
+    ] {
+        assert accepted(text) && !link(text).playlist
+    }
+    assert link("https://www.youtube.com/watch?v=abc&list=PL123").video == "abc"
+    assert link("https://youtu.be/abc?list=PL123").video == "abc" && link("https://www.youtu.be/abc?list=PL123").video == "abc"
+    assert link("https://www.youtube.com/playlist?list=PL123").video == ""
+}
+
+test "a name and a password never stay in the link" {
+    assert link("https://me:secret@youtu.be/abc").url == "https://youtu.be/abc"
+    assert link("https://me@youtu.be/@me").url == "https://youtu.be/@me"
+}
+
+test "a short pin leads to a pin, and only over Pinterest" {
+    assert is_short_pin("https://pin.it/abc123") && !is_short_pin("pin.it/abc123")
+    assert !is_short_pin("https://pin.it/abc123/extra") && !is_short_pin("https://pin.it/") && !is_short_pin("https://www.pinterest.com/pin/1/")
+    let pin = "https://www.pinterest.com/pin/689050811784509468/"
+    let rows: [(str, PinHop); 11] = [
+        ("https://pin.it/abc123", .Follow("https://pin.it/abc123")),
+        ("http://pin.it/abc123?a=1", .Follow("https://pin.it/abc123?a=1")),
+        ("https://api.pinterest.com/url_shortener/abc/redirect/", .Follow("https://api.pinterest.com/url_shortener/abc/redirect/")),
+        ("https://www.pinterest.com/pin/689050811784509468/sent/?invite_code=abc", .Found(pin.clone())),
+        ("https://www.pinterest.com/pin/689050811784509468/", .Found(pin)),
+        ("https://www.pinterest.com/pin/689050811784509468/comments/", .Follow("https://www.pinterest.com/pin/689050811784509468/comments/")),
+        ("https://pin.it:8443/abc", .Follow("https://pin.it/abc")),
+        ("https://evil.example/pin/1/", .Refused),
+        ("https://pin.it@evil.example/a", .Refused),
+        ("file:///etc/passwd", .Refused),
+        ("/pin/1/", .Refused),
+    ]
+    for r in rows { assert pin_hop(r.0) == r.1 }
+}
+
+priv const SCHEMES: [str; 5] = ["https://", "HTTPS://", "http://", "", "ftp://"]
+priv const USERS: [str; 4] = ["", "a:b@", "youtube.com@", "@"]
+priv const HOSTS: [str; 12] = [
+    "youtube.com", "WWW.YouTube.com", "youtu.be", "soundcloud.com", "x.com", "pin.it", "pinterest.com", "instagram.com", "tiktok.com",
+    "evil.example", "youtube.com.evil.example", "xn--yutube-wqf.com",
+]
+priv const TAILS: [str; 10] = [
+    "/watch?v=abc", "/playlist?list=PL1", "/pin/12", "/a/status/12", "/p/x", "/@a/video/1", "/", "", "/a b", "/%2e%2e/%00",
+]
+
+/// Pieces of links put together in ways nobody would type.
+priv fn odd_link(mut t: std.Tape) -> str {
+    let port = if t.pick(4) == 0 { ":443" } else { "" }
+    let extra = if t.pick(3) == 0 { t.utf8(12) } else { "" }
+    "${SCHEMES[t.pick(5)]}${USERS[t.pick(4)]}${HOSTS[t.pick(12)]}$port${TAILS[t.pick(10)]}$extra"
+}
+
+test "what is accepted is a clean web address of the platform it names" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let seen: u64 = 0
+    for _ in 0..500 {
+        let text = odd_link(mut t)
+        let .Ok(l) = check_link(text) else { continue }
+        seen += 1
+        assert l.url.starts_with("https://") || l.url.starts_with("http://")
+        assert !(std.url.parse(l.url)?.userinfo.len() > 0)
+        assert !(l.platform is .Spotify | .Unsupported) && detect_platform(l.url) == l.platform
+        // Checked again, nothing changes: the page compares links this way.
+        assert check_link(l.url) == .Ok(l.clone())
+        for i in 0..l.url.len() { assert l.url.byte(i) > ' ' && l.url.byte(i) < 127 }
+    }
+    assert seen > 20
+}
+
+test "any text gets an answer" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    for _ in 0..200 {
+        let text = t.utf8(200)
+        let _ = check_link(text)
+        let _ = pin_hop(text)
+        assert typed_platform(text) == .Unsupported
+    }
+}

@@ -1,0 +1,73 @@
+namespace unmuze_core
+
+const ALL_STATES: [Status; 7] = [.Waiting, .Checking, .Downloading, .Converting, .Completed, .Failed, .Cancelled]
+
+priv fn row(status: Status, fraction: f64) -> Download {
+    Download { status, fraction, ..waiting_row("d1", test_plan("Song", "")) }
+}
+
+/// A download of `title`, from the playlist `playlist` unless that is empty.
+fn test_plan(title: str, playlist: str) -> Plan {
+    let listed = !playlist.is_empty()
+    Plan {
+        title: title.clone(),
+        creator: "Ana",
+        thumbnail: "",
+        duration: .Some(61),
+        platform: .YouTube,
+        format_label: "MP3 · Best",
+        playlist_label: playlist_label(playlist, 3, 12),
+        playlist_title: playlist.clone(),
+        playlist_index: if listed { 3 } else { 0 },
+        playlist_total: if listed { 12 } else { 0 },
+        folder: "/music",
+        subfolder: "",
+        name: title.clone(),
+        recipe: Recipe {
+            url: "https://youtu.be/abc",
+            mode: .Audio,
+            preset: "best",
+            format: .None,
+            split_chapters: false,
+            subtitles: false,
+            subtitle_language: "en",
+            embed_metadata: true,
+            embed_thumbnail: true,
+        },
+    }
+}
+
+test "only what ended without a file can be tried again" {
+    for s in ALL_STATES {
+        assert !(is_running(s) && is_finished(s)) && (s == .Waiting || is_running(s) || is_finished(s))
+        assert can_retry(s) == (is_finished(s) && s != .Completed)
+    }
+}
+
+test "a new row waits and says so" {
+    let r = waiting_row("d7", test_plan("Song", "Road trip"))
+    assert r.id == "d7" && r.status == .Waiting && r.message == "Waiting" && r.playlist_label == "Road trip · 3 of 12" && r.path is .None
+}
+
+test "the summary counts what was wanted" {
+    assert queue_view([]).summary == "" && queue_view([]).fraction == 0.0
+    let q = queue_view([row(.Downloading, 0.5), row(.Waiting, 0.0), row(.Completed, 1.0), row(.Failed, 0.3), row(.Failed, 0.0), row(.Cancelled, 0.9)])
+    assert q.active == 2
+    assert q.summary == "1 of 5 done, 2 failed" && q.fraction == 0.25
+    assert queue_view([row(.Cancelled, 0.0)]).summary == ""
+    assert queue_view([row(.Completed, 1.0), row(.Checking, 0.0)]).summary == "1 of 2 done"
+}
+
+test "every state has words" {
+    let seen = Set.new<str>()
+    for s in ALL_STATES { seen.insert(status_message(s)) }
+    assert seen.len() == 7 && !seen.contains("")
+}
+
+test "the counts of a queue add up" (seed: u64, mut t: std.Tape) {
+    let items: Vec<Download> = []
+    for _ in 0..t.pick(12) { items.push(row(ALL_STATES[t.pick(7)], t.uint_span(0, 200).to_f64() / 100.0)) }
+    let q = queue_view(items)
+    assert q.active.to_u64() == (items.count { d => d.status == .Waiting || is_running(d.status) })
+    assert q.fraction >= 0.0 && q.fraction <= 1.0 && (q.active > 0 || q.fraction == 0.0)
+}

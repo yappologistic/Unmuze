@@ -1,0 +1,61 @@
+/// Words for numbers, and careful reads from JSON that somebody else wrote.
+namespace unmuze_core
+
+pub fn problem(message: str, suggestion: str) -> Problem {
+    Problem { message: message.clone(), suggestion: suggestion.clone() }
+}
+
+/// The text at `key`, or empty.
+pub fn text_of(n: std.json.DocNode, key: str) -> str {
+    let .Some(v) = n.get(key) else { return "" }
+    v.as_str() ?? ""
+}
+
+/// The text, or empty for none.
+pub fn or_empty(text: Option<str>) -> str {
+    if text is .Some(t) { t.clone() } else { "" }
+}
+
+/// The number at `key`, if there is one that is finite.
+pub fn number_of(n: std.json.DocNode, key: str) -> Option<f64> {
+    let .Some(v) = n.get(key) else { return .None }
+    let .Some(x) = v.as_f64() else { return .None }
+    if std.f64.is_finite(x) { .Some(x) } else { .None }
+}
+
+/// `n` with zeros in front up to `width` digits.
+pub fn padded(n: u64, width: u64) -> str {
+    let out = ""
+    std.text.push_u64_pad_start(mut out, n, width, std.text.Char('0'))
+    out
+}
+
+/// "3:41", "1:02:09", or empty when it is not known.
+pub fn duration_label(seconds: Option<u64>) -> str {
+    let .Some(all) = seconds else { return "" }
+    if all == 0 { return "" }
+    let minutes = all / 60
+    let rest = padded(all % 60, 2)
+    if minutes < 60 { return "$minutes:$rest" }
+    "${minutes / 60}:${padded(minutes % 60, 2)}:$rest"
+}
+
+/// "2.0 MB", or empty for nothing.
+pub fn bytes_label(bytes: f64) -> str {
+    if !std.f64.is_finite(bytes) || bytes < 1.0 { return "" }
+    let units = ["B", "KB", "MB", "GB", "TB"]
+    let value = bytes
+    let unit: u64 = 0
+    // 1023.6 KB would read "1024 KB".
+    while value >= 1023.5 && unit + 1 < units.len() {
+        value = value / 1024.0
+        unit += 1
+    }
+    let decimals: u64 = if value >= 9.95 || unit == 0 { 0 } else { 1 }
+    "${std.text.fmt_f64_fixed(value, decimals)} ${units[unit]}"
+}
+
+/// Saved files are laid out for people to read.
+pub fn pretty_json(text: str) -> str {
+    std.json.format_pretty(text) catch { std.json.Bad { .. } => text.clone() }
+}

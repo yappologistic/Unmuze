@@ -1,0 +1,423 @@
+/// The download page: the link, what was found there, and how to save it.
+namespace unmuze_core
+
+/// More than any link that can be looked up, so that a longer one is still refused as too long.
+priv const MAX_TYPED: u64 = 8192
+priv const MAX_NAME_TYPED: u64 = 400
+
+/// What a look-up has led to so far.
+priv enum Stage {
+    Empty
+    Checking(Link)
+    /// `source` is the address to load: for a short link the one it leads to.
+    Single { link: Link, source: str, item: MediaItem }
+    Playlist { link: Link, list: MediaList }
+    Blocked { link: Link, problem: Problem }
+}
+
+pub struct DraftState {
+    text: str
+    stage: Stage
+    /// One mark for each entry of the playlist.
+    chosen: Vec<bool>
+    mode: Mode
+    preset: str
+    format: Option<str>
+    file_name: str
+    /// The name was typed, so a change of the pattern leaves it alone.
+    name_typed: bool
+    output_dir: str
+    split_chapters: bool
+    subtitles: bool
+    subtitle_language: str
+    playlist_folder: bool
+}
+
+/// One download that is ready to start. Kept for another try.
+@derive(std.Eq, std.Show)
+pub struct Plan {
+    pub title: str
+    pub creator: str
+    pub thumbnail: str
+    pub duration: Option<u64>
+    pub platform: Platform
+    pub format_label: str
+    pub playlist_label: str
+    pub playlist_title: str
+    pub playlist_index: u64
+    pub playlist_total: u64
+    /// The folder that was chosen. It has to exist.
+    pub folder: str
+    /// A folder to make in it for a playlist, or empty.
+    pub subfolder: str
+    /// The name of the file without its ending.
+    pub name: str
+    pub recipe: Recipe
+}
+
+pub fn DraftState.new(s: Settings) -> DraftState {
+    DraftState {
+        text: "",
+        stage: .Empty,
+        chosen: [],
+        mode: s.default_format,
+        preset: s.default_quality.clone(),
+        format: .None,
+        file_name: "",
+        name_typed: false,
+        output_dir: s.default_output_folder.clone(),
+        split_chapters: false,
+        subtitles: false,
+        subtitle_language: "en",
+        playlist_folder: s.playlist_folder_mode,
+    }
+}
+
+/// What the page is about, if anything was looked up.
+priv fn DraftState.link(d: DraftState) -> Option<Link> {
+    match d.stage {
+        .Empty => .None
+        .Checking(link) => .Some(link.clone())
+        .Single { link, .. } => .Some(link.clone())
+        .Playlist { link, .. } => .Some(link.clone())
+        .Blocked { link, .. } => .Some(link.clone())
+    }
+}
+
+/// The platform of what was found, or of what is being typed.
+priv fn DraftState.platform(d: DraftState) -> Platform {
+    if d.link() is .Some(link) { link.platform } else { typed_platform(d.text) }
+}
+
+/// SoundCloud has audio only.
+priv fn modes_of(p: Platform) -> Vec<Mode> {
+    if p == .SoundCloud { [.Audio] } else { [.Audio, .Video] }
+}
+
+/// Puts a link into the field.
+pub fn DraftState.set_url(mut d: DraftState, text: str) {
+    d.text = clip(text, MAX_TYPED, MAX_TYPED)
+    // The same address written another way keeps what was found.
+    let same = if check_link(d.text) is .Ok(link) && d.link() is .Some(old) { link.url == old.url } else { false }
+    if !same { d.empty_page() }
+}
+
+priv fn DraftState.empty_page(mut d: DraftState) {
+    d.stage = .Empty
+    d.chosen = []
+    d.format = .None
+    d.file_name = ""
+    d.name_typed = false
+}
+
+priv fn DraftState.set_mode(mut d: DraftState, mode: Mode) {
+    if mode == d.mode || !modes_of(d.platform()).contains(mode) { return }
+    d.mode = mode
+    d.preset = normal_preset(d.preset, mode)
+    d.format = .None
+}
+
+/// The exact formats that can be chosen now.
+priv fn DraftState.formats(d: DraftState) -> Vec<Choice> {
+    let .Single { item, .. } = d.stage else { return [] }
+    if d.mode == .Audio { item.formats.audio.clone() } else { item.formats.video.clone() }
+}
+
+/// Marks the entries whose place is from `low` to `high`.
+priv fn DraftState.choose(mut d: DraftState, low: u32, high: u32, on: bool) {
+    let .Playlist { list, .. } = d.stage else { return }
+    for i in 0..list.entries.len() {
+        let index = list.entries[i].index
+        if index >= low && index <= high { d.chosen[i] = on }
+    }
+}
+
+/// Takes a message about the page. False means the message is about something else.
+pub fn DraftState.apply(mut d: DraftState, msg: Msg, s: Settings) -> bool {
+    match msg {
+        .SetUrl(url) => d.set_url(url)
+        .ClearDraft => d = DraftState.new(s)
+        .SetMode(mode) => d.set_mode(mode)
+        .SetPreset(preset) => {
+            d.preset = normal_preset(preset, d.mode)
+            d.format = .None
+        }
+        .SetFormat(id) => {
+            let known = if id is .Some(want) { d.formats().any { c => c.value == want } } else { true }
+            if known { d.format = id.clone() }
+        }
+        .SetFileName(name) => {
+            d.file_name = clip(name, MAX_NAME_TYPED, MAX_NAME_TYPED)
+            d.name_typed = true
+        }
+        .SetOutputDir(dir) => d.output_dir = dir.clone()
+        .SetSplitChapters(on) => d.split_chapters = on
+        .SetSubtitles(on) => d.subtitles = on
+        .SetSubtitleLanguage(language) => d.subtitle_language = clip(language, 48, 48)
+        .SetPlaylistFolder(on) => d.playlist_folder = on
+        .SelectEntry { index, on } => d.choose(index, index, on)
+        .SelectRange { from, to, on } => d.choose(std.num.min(from, to), std.num.max(from, to), on)
+        .SelectAll(on) => d.choose(0, std.u32.MAX, on)
+        _ => return false
+    }
+    true
+}
+
+/// Follows changed settings where the page still shows the old ones.
+pub fn DraftState.settings_changed(mut d: DraftState, before: Settings, after: Settings) {
+    if d.output_dir == before.default_output_folder { d.output_dir = after.default_output_folder.clone() }
+    if before.playlist_folder_mode != after.playlist_folder_mode { d.playlist_folder = after.playlist_folder_mode }
+    match d.stage {
+        .Empty | .Blocked { .. } => {
+            let changed = before.default_format != after.default_format || before.default_quality != after.default_quality
+            if changed && modes_of(d.platform()).contains(after.default_format) {
+                d.mode = after.default_format
+                d.preset = after.default_quality.clone()
+            }
+        }
+        .Single { item, .. } => {
+            if !d.name_typed { d.file_name = item_name(after.file_name_pattern, item.title, item.creator) }
+        }
+        _ => {}
+    }
+}
+
+/// Starts a look-up. Nothing means the link cannot be looked up; the page already says why.
+pub fn DraftState.begin(mut d: DraftState) -> Option<Link> {
+    let .Ok(link) = check_link(d.text) else { return .None }
+    d.empty_page()
+    d.stage = .Checking(link.clone())
+    .Some(link)
+}
+
+priv fn DraftState.waits_for(d: DraftState, url: str) -> Option<Link> {
+    if d.stage is .Checking(link) && link.url == url { .Some(link.clone()) } else { .None }
+}
+
+/// The look-up of `url` is over; `source` is the address that was asked in the end. False means the
+/// page has moved on, and the answer is dropped.
+pub fn DraftState.finish(mut d: DraftState, url: str, source: str, move found: Inspection, s: Settings) -> bool {
+    let .Some(link) = d.waits_for(url) else { return false }
+    match move found {
+        .Refused(why) => {
+            d.stage = .Blocked { link, problem: why }
+            return true
+        }
+        .Single(item) => {
+            d.file_name = item_name(s.file_name_pattern, item.title, item.creator)
+            d.stage = .Single { link: link.clone(), source: source.clone(), item }
+        }
+        .List(list) => {
+            // A link to one video of a list means that video first of all.
+            let named = !link.video.is_empty() && (list.entries.any { e => e.id == link.video })
+            d.chosen = list.entries.map { e => !named || e.id == link.video }
+            d.stage = .Playlist { link: link.clone(), list }
+        }
+    }
+    let wanted = default_for(s, link.platform)
+    d.mode = if modes_of(link.platform).contains(wanted.mode) { wanted.mode } else { .Audio }
+    d.preset = normal_preset(wanted.quality, d.mode)
+    true
+}
+
+/// The look-up of `url` went wrong. False means the page has moved on.
+pub fn DraftState.fail(mut d: DraftState, url: str, move p: Problem) -> bool {
+    let .Some(link) = d.waits_for(url) else { return false }
+    d.stage = .Blocked { link, problem: p }
+    true
+}
+
+/// Stops waiting for a look-up. The link stays in its field.
+pub fn DraftState.cancel(mut d: DraftState) {
+    if d.stage is .Checking(_) { d.stage = .Empty }
+}
+
+priv fn DraftState.selected(d: DraftState) -> u64 {
+    d.chosen.count { on => on }
+}
+
+/// Why nothing can start although something was found.
+priv fn DraftState.start_problem(d: DraftState) -> Option<Problem> {
+    if !(d.stage is .Single { .. } | .Playlist { .. }) || !d.output_dir.trim().is_empty() { return .None }
+    .Some(problem("Choose an output folder before saving.", ""))
+}
+
+priv fn DraftState.can_start(d: DraftState) -> bool {
+    if d.output_dir.trim().is_empty() { return false }
+    match d.stage {
+        .Single { .. } => true
+        .Playlist { .. } => d.selected() > 0
+        _ => false
+    }
+}
+
+priv fn DraftState.recipe(d: DraftState, url: str, s: Settings) -> Recipe {
+    Recipe {
+        url: url.clone(),
+        mode: d.mode,
+        preset: d.preset.clone(),
+        format: d.format.clone(),
+        split_chapters: d.split_chapters,
+        subtitles: d.subtitles && d.mode == .Video,
+        subtitle_language: clean_language(d.subtitle_language),
+        embed_metadata: s.embed_metadata,
+        embed_thumbnail: s.embed_thumbnail,
+    }
+}
+
+/// The downloads the page stands for, in the order of the playlist, without changing it.
+priv fn DraftState.plans(d: DraftState, s: Settings) -> Vec<Plan> {
+    let label = format_label(d.mode, d.preset, d.format)
+    let folder = d.output_dir.trim().clone()
+    match d.stage {
+        .Single { link, source, item } => {
+            let typed = d.file_name.trim()
+            let name = if typed.is_empty() { item_name(s.file_name_pattern, item.title, item.creator) } else { clean_name(typed) }
+            let plan = Plan {
+                title: item.title.clone(),
+                creator: item.creator.clone(),
+                thumbnail: item.thumbnail.clone(),
+                duration: item.duration,
+                platform: link.platform,
+                format_label: label,
+                playlist_label: "",
+                playlist_title: "",
+                playlist_index: 0,
+                playlist_total: 0,
+                folder,
+                subfolder: "",
+                name,
+                recipe: d.recipe(source, s),
+            }
+            [plan]
+        }
+        .Playlist { link, list } => {
+            let title = if list.title.is_empty() { "Playlist" } else { list.title.clone() }
+            let subfolder = if d.playlist_folder { clean_name(title) } else { "" }
+            let total = d.selected()
+            let out: Vec<Plan> = []
+            for i in 0..list.entries.len() {
+                if !d.chosen[i] { continue }
+                let e = list.entries[i].clone()
+                let position = out.len() + 1
+                let name = item_name(s.file_name_pattern, e.title, e.creator)
+                out.push(Plan {
+                    recipe: d.recipe(e.url, s),
+                    title: e.title,
+                    creator: e.creator,
+                    thumbnail: e.thumbnail,
+                    duration: e.duration,
+                    platform: link.platform,
+                    format_label: label.clone(),
+                    playlist_label: playlist_label(title, position, total),
+                    playlist_title: title.clone(),
+                    playlist_index: position,
+                    playlist_total: total,
+                    folder: folder.clone(),
+                    subfolder: subfolder.clone(),
+                    name: if s.playlist_numbers { playlist_name(name, position, total) } else { name },
+                })
+            }
+            out
+        }
+        _ => []
+    }
+}
+
+/// Hands the downloads over and empties the page for the next link. The options stay. Nothing
+/// happens while the page cannot start.
+pub fn DraftState.take_plans(mut d: DraftState, s: Settings) -> Vec<Plan> {
+    if !d.can_start() { return [] }
+    let out = d.plans(s)
+    d.text = ""
+    d.empty_page()
+    out
+}
+
+priv fn DraftState.start_label(d: DraftState) -> str {
+    match d.stage {
+        .Single { .. } => "Download ${std.text.ascii_upper_str(preset_extension(d.preset, d.mode))}"
+        .Playlist { .. } => if d.selected() == 0 { "Nothing selected" } else { "Download ${count_label(d.selected(), "item")}" }
+        _ => "Download"
+    }
+}
+
+priv fn entry_view(e: ListEntry, selected: bool) -> Entry {
+    Entry {
+        index: e.index,
+        title: e.title.clone(),
+        creator: e.creator.clone(),
+        duration: duration_label(e.duration),
+        thumbnail: e.thumbnail.clone(),
+        selected,
+    }
+}
+
+/// The page as the window shows it.
+pub fn DraftState.view(d: DraftState) -> Draft {
+    let single = d.stage is .Single { .. }
+    let checked = check_link(d.text)
+    let media: Option<Media> = .None
+    let playlist: Option<Playlist> = .None
+    let problem = d.start_problem()
+    let stage: DraftStage = .Empty
+    match d.stage {
+        .Empty => {
+            if checked is .Err(why) && !d.text.trim().is_empty() { problem = .Some(why.clone()) }
+        }
+        .Checking(_) => stage = .Checking
+        .Single { item, .. } => {
+            stage = .Single
+            media = .Some(Media {
+                title: item.title.clone(),
+                creator: item.creator.clone(),
+                duration: duration_label(item.duration),
+                thumbnail: item.thumbnail.clone(),
+            })
+        }
+        .Playlist { list, .. } => {
+            stage = .Playlist
+            let entries: Vec<Entry> = []
+            for i in 0..list.entries.len() { entries.push(entry_view(list.entries[i], d.chosen[i])) }
+            playlist = .Some(Playlist {
+                title: list.title.clone(),
+                creator: list.creator.clone(),
+                entries,
+                selected: d.selected().to_u32(),
+            })
+        }
+        .Blocked { problem: why, .. } => {
+            stage = .Blocked
+            problem = .Some(why.clone())
+        }
+    }
+    let platform = d.platform()
+    Draft {
+        url: d.text.clone(),
+        stage,
+        platform,
+        platform_label: if platform == .Unsupported { "" } else { platform_label(platform) },
+        can_inspect: checked.is_ok() && stage != .Checking,
+        problem,
+        media,
+        playlist,
+        options: Options {
+            mode: d.mode,
+            modes: modes_of(platform),
+            preset: d.preset.clone(),
+            presets: presets(d.mode),
+            formats: d.formats(),
+            format: d.format.clone(),
+            file_name: if single { d.file_name.clone() } else { "" },
+            extension: ".${preset_extension(d.preset, d.mode)}",
+            output_dir: d.output_dir.clone(),
+            split_chapters: d.split_chapters,
+            subtitles: d.subtitles && d.mode == .Video,
+            subtitles_available: d.mode == .Video,
+            subtitle_language: d.subtitle_language.clone(),
+            playlist_folder: d.playlist_folder,
+        },
+        can_start: d.can_start(),
+        start_label: d.start_label(),
+    }
+}
