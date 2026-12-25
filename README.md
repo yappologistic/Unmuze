@@ -1,71 +1,79 @@
-# Unmuze
+<h1 align="center">Unmuze</h1>
 
 <p align="center">
-  <img src="docs/assets/unmuze-icon.png" alt="Unmuze app icon" width="220" />
+  Paste a link, choose a format, keep a copy.<br>
+  A small desktop app for Linux, Windows and macOS that saves public audio and video you are
+  allowed to keep.
 </p>
 
-Unmuze is a lightweight local desktop app for Windows, macOS, and Linux that lets a user paste a supported media URL, inspect it, and save permitted audio or video content locally.
+<p align="center">
+  <img src="assets/hero.webp" alt="Two windows of Unmuze: a song that is ready to be saved in the light theme, and the library with its covers in the dark theme behind it." width="900">
+</p>
 
-The app is local-first. It does not require an account, does not use a cloud backend, and stores only local preferences and Library records on the user device.
+## What it does
 
-## What It Does
+- Saves single public items from YouTube, SoundCloud, TikTok, Instagram, Twitter/X and Pinterest.
+- Opens YouTube playlists and SoundCloud sets, and saves the items you choose.
+- Writes MP3, M4A, Opus, WAV or MP4, or one exact format that the source offers.
+- Puts title, creator and picture into the file, splits by chapters, and saves subtitles as SRT.
+- Runs one to three downloads at once, and keeps a searchable library of the last 100.
+- Follows your taste: light or dark, any accent colour, a background from the cover, contrast, size,
+  spacing, motion, glass, and the pages at the side or at the bottom.
 
-- Accepts public YouTube, SoundCloud, TikTok, Instagram, Twitter/X, and Pinterest media URLs, including YouTube playlists and SoundCloud sets in Playlist mode.
-- Detects the platform automatically.
-- Shows available metadata when local tooling can inspect the URL.
-- Installs checksum-verified managed copies of `yt-dlp` and FFmpeg into the local app data folder.
-- Saves audio or video through managed or system media tooling when the content is legally permitted and technically available.
-- Runs playlist downloads concurrently with a configurable limit of 1, 2, or 3 items at a time.
-- Provides simple **Best** and **Balanced** presets plus explicit MP3, M4A, Opus, WAV, MP4 best, MP4 1080p, and MP4 720p choices.
-- Includes an advanced source format picker that can show available resolution, container, codecs, bitrate, fps, and size details after inspection.
-- Embeds title, uploader/artist metadata, source URL, and thumbnail artwork when the selected output format supports it.
-- Can split chaptered videos, podcasts, lectures, or albums into separate files by chapter.
-- Can save manual subtitles or auto-generated captions as SRT sidecar files for video downloads.
-- Shows progress, cancellation, completed downloads, and a searchable local Library with thumbnails, source metadata, format details, path status, and playlist grouping.
-- Supports platform-specific default format and preset choices for YouTube, SoundCloud, TikTok, Instagram, Twitter/X, and Pinterest.
-- Can place playlist downloads in a sanitized playlist-named folder.
-- Provides completed-download actions to open saved files or reveal their containing folder.
-- Supports light, dark, and system theme settings.
-- Checks for Tauri signature-verified app updates from inside Settings.
+## What it does not do
 
-## What It Does Not Do
+It does not sign in anywhere and does not get around DRM, paywalls, region locks or private links.
+Spotify and other protected services do not work, and neither do whole profiles, boards or
+timelines. [Features and limits](docs/features.md) has the details.
 
-- Does not bypass DRM, paywalls, login restrictions, private links, encryption, region locks, or other access controls.
-- Does not download profiles, timelines, boards, collections, hashtags, stories, searches, likes, lists, DMs, or bulk social media sources.
-- Does not download Spotify tracks, albums, or playlists. Spotify does not expose downloadable audio files for this kind of app without protected access.
-- Does not create accounts, collect analytics, or upload media URLs to an Unmuze service.
+You need the right to save what you download, such as your own work or media whose licence allows
+it.
 
-## Supported URL Types
+## Install
 
-| Platform | Inspect | Download |
-| --- | --- | --- |
-| YouTube public URLs | Yes, when local tools can access metadata | Yes, only when legally permitted |
-| YouTube public playlists | Yes, with per-item selection | Yes, selected public items only when legally permitted |
-| SoundCloud public URLs | Yes, when local tools can access metadata | Yes, only when legally permitted |
-| SoundCloud public sets | Yes, with per-item selection | Yes, selected public audio items only when legally permitted |
-| TikTok public video URLs | Yes, when local tools can access metadata | Yes, individual public videos only when legally permitted |
-| TikTok profiles/playlists | Unsupported message | No |
-| Instagram public post, reel, reels, and TV URLs | Yes, when local tools can access metadata | Yes, individual public video/media items only when legally permitted |
-| Instagram profiles, stories, hashtags, searches, collections | Unsupported message | No |
-| Twitter/X public status URLs | Yes, when local tools can access metadata | Yes, individual public posts only when legally permitted |
-| Twitter/X profiles, timelines, searches, lists, communities | Unsupported message | No |
-| Pinterest public Pin URLs under `pinterest.com/pin/{id}` and `pin.it` short links that resolve to pins | Yes, when local tools can access metadata | Yes, individual public video pins only when legally permitted |
-| Pinterest boards, profiles, searches, and short links that do not resolve to pins | Unsupported message | No |
-| Spotify | Protected-platform explanation only | No |
-| Other sites | Unsupported message | No |
+Get the file for your system from the
+[latest release](https://github.com/yappologistic/Unmuze/releases/latest).
 
-## Legal-Use Notice
+| System | File | Needs |
+|---|---|---|
+| Windows | `x64-setup.exe`, or `x64-portable.zip` without installing | Windows 10 or 11, 64 bit |
+| macOS | `aarch64.dmg` | macOS 14.4 or newer, Apple silicon |
+| Debian, Ubuntu | `amd64.deb` | Debian 12, Ubuntu 22.04 or newer |
+| Fedora, openSUSE | `x86_64.rpm` | a release from 2022 or newer |
+| Other Linux | `amd64.AppImage` | glibc 2.35 or newer |
 
-You are responsible for having the rights to download any content you save. Use Unmuze only when the source, your rights, and the platform terms permit downloading.
+At the first start, press **Install** to let Unmuze fetch yt-dlp and FFmpeg, which do the actual
+work. [Getting started](docs/getting-started.md) walks through it, and explains the warning that
+Windows and macOS show for an app without a paid certificate.
 
-## Basic Usage
+## Privacy
 
-1. Install Unmuze for your operating system.
-2. Open Unmuze.
-3. In Settings, choose **Install managed tools** if the app reports missing media tools.
-4. Use **Check for updates** in Settings when you want to install the latest verified release without visiting GitHub.
-5. Paste a supported public URL in Download mode, or open Playlist mode for a YouTube playlist or SoundCloud set.
-6. Select audio or video, choose a preset or an advanced source format, choose an output folder, and save locally.
-7. Open advanced options when you want chapter splitting or subtitles for sources that provide them.
+There is no account, no server and no tracking. Settings, library and tools stay in one folder on
+your computer. Unmuze talks to the site of your link, and to GitHub for the tools and for updates.
+Tools are checked against fixed checksums and updates against a signature before they are used.
 
-See [INSTALL.md](INSTALL.md) and [BUILD.md](BUILD.md) for setup and packaging instructions.
+## How it is built
+
+Unmuze is two programs. The window is written in Rust with
+[Rune](https://github.com/anomalyco/rune) and
+[Rusty Glass](https://github.com/yappologistic/rusty-glass). Every rule, every saved file and every
+process belongs to the core, written in [Blood](https://github.com/anomalyco/blood). The core
+declares what it may do, and the compiler holds it to that: it has no access to the network.
+[ARCHITECTURE.md](ARCHITECTURE.md) shows how the two work together.
+
+## Development
+
+With Rust and Blood 0.0.22 installed:
+
+```sh
+cargo xtask run      # build both programs and start the app
+cargo xtask check    # format, lints, rules and tests
+```
+
+[Development](docs/development.md) lists what each system needs, and
+[CONTRIBUTING.md](CONTRIBUTING.md) what a change should look like.
+
+## Licence
+
+[MIT](LICENSE). The parts made by others are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
