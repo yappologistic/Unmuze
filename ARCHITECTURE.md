@@ -79,9 +79,9 @@ step and goes straight to the bars, since it comes many times a second.
 
 The window is a grey desk with one sheet on it, and each page is written on that sheet. The places, the
 menus and the dialogs are opaque and follow Material 3. Only what floats over something that scrolls is
-glass from Rusty Glass, such as the bar for chosen records. The colours are made in `theme.rs`: greys,
-and an accent for what is on, how far something is and what the keyboard is at. A person can choose
-more colour in the settings.
+glass from Rusty Glass: the bar that holds the places in a small window. The colours are made in
+`theme.rs`: greys, and an accent for what is on, how far something is and what the keyboard is at. A
+person can choose more colour in the settings.
 
 If the core dies, the window says so, shows its last words and offers to start it again.
 

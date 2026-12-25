@@ -10,7 +10,7 @@ Unmuze is written anew: a native app instead of a web page in a window.
   to its signs, and in a small window the pages move to a bar of glass at the foot.
 - The title bar is Unmuze's own. Its field, or Ctrl+K, finds pages, actions and saved files, and
   takes a link.
-- A page for the queue, for single items and playlists alike. What runs now is shown large, and a line
+- A page for the queue, for single items and playlists alike, with what runs now at the top. A line
   at the foot of the window says on every page how far the downloads are.
 - The library shows its records as a list or as tiles. Arrow keys, Return and Delete work in it.
 - Subtitles for video from every site, not only YouTube.
