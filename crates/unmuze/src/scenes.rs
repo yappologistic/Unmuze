@@ -397,6 +397,8 @@ fn update() -> Update {
 /// Pixels of a made-up picture, 16 by 9.
 const WIDE: u16 = 320;
 const HIGH: u16 = 180;
+/// As many different ones there are. Each is kept, and a long playlist goes through them again.
+const MOST: u16 = 30;
 
 /// The sky above and at the horizon, the sun, and the hills from far to near.
 const VIEWS: [[u32; 6]; 6] = [
@@ -438,6 +440,7 @@ pub(crate) fn picture(url: &str) -> Option<Pixels> {
     static DRAWN: Mutex<BTreeMap<u16, Pixels>> = Mutex::new(BTreeMap::new());
 
     let at: u16 = url.strip_prefix(fixtures::PICTURE)?.parse().ok()?;
+    let at = at % MOST;
     let mut drawn = DRAWN.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(picture) = drawn.get(&at) {
         return Some(picture.clone());

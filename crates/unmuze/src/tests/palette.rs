@@ -1,5 +1,7 @@
 //! The field that finds everything.
 
+use unmuze_link::protocol::{Filter, Library, Mode};
+
 use super::*;
 
 /// Opens the palette over a full library, with `words` in its field.
@@ -69,6 +71,27 @@ fn a_search_for_a_new_version_shows_its_answer() {
     assert!(sent(&window).contains(&Msg::CheckUpdate));
     assert_eq!(window.state.page, Page::Settings);
     assert_eq!(*window.state.settings.section(), Section::Updates);
+}
+
+#[test]
+fn a_search_from_the_palette_goes_through_the_whole_library() {
+    let mut window = searching("");
+    window.update(|state, tx| {
+        let mut library = Library::clone(&state.core.library);
+        library.filter.mode = Some(Mode::Video);
+        library.filter.grouping = Grouping::Platform;
+        state.apply(Event::Library(library), tx);
+    });
+    for letter in "zzz".chars() {
+        press(&mut window, Key::Text(letter.into()), false);
+    }
+    press(&mut window, Key::Enter, false);
+    let filter = Filter {
+        query: "zzz".to_owned(),
+        grouping: Grouping::Platform,
+        ..Filter::default()
+    };
+    assert!(sent(&window).contains(&Msg::SetFilter(filter)));
 }
 
 #[test]

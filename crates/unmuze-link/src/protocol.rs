@@ -428,6 +428,8 @@ pub struct Library {
     /// Platforms that have records, for the filter.
     pub platforms: Vec<Choice>,
     pub groups: Vec<Group>,
+    /// The records that the filter leaves out, the newest first.
+    pub hidden: Vec<Record>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

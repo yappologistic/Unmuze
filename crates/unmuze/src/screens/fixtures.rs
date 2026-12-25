@@ -473,6 +473,7 @@ pub(crate) fn library(count: usize, grouping: Grouping) -> Library {
             choice("soundCloud", "SoundCloud", ""),
         ],
         groups,
+        hidden: Vec::new(),
     }
 }
 
