@@ -1,31 +1,24 @@
 # Contributing
 
-## Development Standards
+Bug reports and small fixes are welcome. For anything larger, open an issue first, so that nobody
+works for nothing. [Development](docs/development.md) has the setup, and
+[ARCHITECTURE.md](ARCHITECTURE.md) the map.
 
-- Keep the app local-first.
-- Do not add cloud accounts, analytics, or remote services.
-- Keep legal safeguards in both UI and backend command validation.
-- Do not add code that bypasses DRM, paywalls, login restrictions, encryption, region locks, or access controls.
-- Prefer small, focused dependencies.
+## What will not be merged
 
-## Before Committing
+- Anything that gets around DRM, paywalls, sign-ins, region locks or other protection
+- Accounts, analytics, or a server of our own
+- Network access for the core
 
-Run:
+## A good change
 
-```bash
-npm test
-npm run lint
-npm run build
-npm run check:versions
-npm run check:updater
-cd src-tauri
-cargo test
-```
+- does one thing, and says why in the commit message
+- passes `cargo xtask check`
+- has a test that fails without it
+- puts rules and words into the core, and only drawing into the window
+- shows no control that does nothing, and leaves no unfinished note behind
+- comes with a picture before and after, if it changes how something looks
 
-## Code Style
+Text in the app, the code and the docs is plain and short.
 
-- Use TypeScript for frontend code.
-- Use Tauri commands for privileged local operations.
-- Use fixed executables and explicit argument arrays for subprocesses.
-- Sanitize filenames and validate output paths.
-- Keep user-facing errors actionable and avoid raw stack traces.
+Security problems do not belong in a public issue. See [SECURITY.md](SECURITY.md).
