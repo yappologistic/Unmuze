@@ -2,7 +2,7 @@
 
 use rune::{El, Icon, Key, KeyEvent, TextEdit, Tx};
 use rusty_glass::material3::{Elevation, state as states};
-use unmuze_link::protocol::{Mode, Msg, Record, Settings};
+use unmuze_link::protocol::{Filter, Mode, Msg, Record, Settings};
 
 use crate::activity;
 use crate::app::{Page, State};
@@ -279,9 +279,11 @@ fn found(state: &State, query: &str) -> Vec<Entry> {
         .into_iter()
         .filter_map(|entry| Some((fit(query, &entry.name, entry.also)?, entry)))
         .collect();
-    let records = state.core.library.groups.iter();
-    let mut files: Vec<_> = records
-        .flat_map(|group| &group.records)
+    // The library page can be filtered, and what is searched here is not.
+    let library = &state.core.library;
+    let shown = library.groups.iter().flat_map(|group| &group.records);
+    let mut files: Vec<_> = shown
+        .chain(&library.hidden)
         .filter(|record| !record.missing || record.has_source)
         .filter_map(|record| Some((fit(query, &record.title, &record.creator)?, record)))
         .collect();
@@ -337,8 +339,12 @@ impl State {
             }
             Does::Change(change) => self.change(change),
             Does::Find(query) => {
-                let mut filter = self.core.library.filter.clone();
-                filter.query = query;
+                // In all of it, as it says, and not in what an older filter left.
+                let filter = Filter {
+                    query,
+                    grouping: self.core.library.filter.grouping,
+                    ..Filter::default()
+                };
                 self.go(Page::Library);
                 self.send(Msg::SetFilter(filter));
             }
@@ -558,6 +564,17 @@ mod tests {
         let last = library.groups.last_mut().unwrap();
         "Song of the sea".clone_into(&mut last.records.last_mut().unwrap().title);
         assert_eq!(found(&state, "song")[0].name, "Song of the sea");
+    }
+
+    #[test]
+    fn a_file_is_found_that_the_library_leaves_out() {
+        let mut state = full();
+        let library = Arc::make_mut(&mut state.core.library);
+        let mut record = library.groups.pop().unwrap().records.pop().unwrap();
+        record.missing = false;
+        "Song of the sea".clone_into(&mut record.title);
+        library.hidden.push(record);
+        assert_eq!(found(&state, "song of")[0].name, "Song of the sea");
     }
 
     #[test]

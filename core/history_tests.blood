@@ -202,3 +202,23 @@ test "a filter hides or shows, and groups lose nothing" (seed: u64, mut t: std.T
     }
     assert ids.len() == l.shown.to_u64() && l.total.to_u64() == records.len() && l.shown <= l.total
 }
+
+test "each record is either shown or hidden, whatever the filter" {
+    let clip = saved("a", "Clip", 0)
+    clip.mode = .Video
+    clip.platform = .TikTok
+    let records: Vec<Saved> = [clip, saved_from(test_plan("One", "Road trip"), "b", "/1.mp3", NOW - 1), saved("c", "Two", 40 * 24 * HOUR)]
+    let filters: [(Filter, Vec<str>); 6] = [
+        (everything(), []),
+        (Filter { mode: .Some(.Audio), ..everything() }, ["Clip"]),
+        (Filter { platform: .Some(.TikTok), ..everything() }, ["One", "Two"]),
+        (Filter { playlist: .Some(true), ..everything() }, ["Clip", "Two"]),
+        (Filter { dates: .Week, ..everything() }, ["Two"]),
+        (Filter { query: "nothing", ..everything() }, ["Clip", "One", "Two"]),
+    ]
+    for f in filters {
+        let l = library_view(records, f.0, Set.new<str>(), NOW, 0)
+        assert (l.hidden.map { r => r.title.clone() }) == f.1
+        assert l.shown + l.hidden.len().to_u32() == l.total
+    }
+}
