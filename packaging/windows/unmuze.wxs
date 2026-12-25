@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The package for administrators: for every user of the computer, without a question.
+  UpgradeCode, folder, registry keys and the ids of the components are those of the 0.5 MSI, so
+  this one replaces it. AUTOLAUNCHAPP is what the updater of 0.5 passes to start the app again.
+  Built by `cargo xtask package`, which defines Version, Files and Icon.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Unmuze" Manufacturer="unmuze" Version="$(var.Version)" Language="1033"
+           UpgradeCode="0027E7D7-683B-5D63-ADB2-19DF35C96619">
+    <Package InstallerVersion="450" Compressed="yes" InstallScope="perMachine"
+             Description="Unmuze" Manufacturer="unmuze" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Unmuze is already installed." />
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+
+    <Icon Id="ProductIcon" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="yes" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/yappologistic/Unmuze" />
+    <Property Id="REINSTALLMODE" Value="amus" />
+    <Property Id="AUTOLAUNCHAPP" Secure="yes" />
+
+    <!-- The folder of the last MSI, unless the command line names one. -->
+    <Property Id="INSTALLDIR">
+      <RegistrySearch Id="LastFolder" Root="HKCU" Key="Software\unmuze\Unmuze" Name="InstallDir" Type="raw" />
+    </Property>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder" Name="Desktop" />
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Unmuze" />
+      </Directory>
+      <Directory Id="ProgramFiles64Folder" Name="PFiles">
+        <Directory Id="INSTALLDIR" Name="Unmuze" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="Path" Guid="46E26FB4-9FC2-5C79-9904-3F9B159EC523" Win64="yes">
+        <File Id="Path" Name="unmuze.exe" Source="$(var.Files)/unmuze.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="Core" Guid="4D7B94B6-8C51-4C0B-9C0F-1A7C2E2F7F31" Win64="yes">
+        <File Id="Core" Name="unmuze-core.exe" Source="$(var.Files)/unmuze-core.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="Runtime" Guid="7F2A9D35-0C64-4E1B-9B7A-D3E85F16A048" Win64="yes">
+        <File Id="Runtime" Name="vcruntime140.dll" Source="$(var.Files)/vcruntime140.dll" KeyPath="yes" />
+      </Component>
+      <!-- The updater in the app reads this to know which package to fetch. -->
+      <Component Id="InstallKind" Guid="B1C7E2A4-6A0E-4D8E-8F43-5C0B7D9E6A12" Win64="yes">
+        <File Id="InstallKind" Name="install-kind" Source="$(var.Files)/install-kind" KeyPath="yes" />
+      </Component>
+      <Component Id="Texts" Guid="E95A3F0C-2B7D-4B19-A6C8-90D4F1B3C527" Win64="yes">
+        <File Id="License" Name="LICENSE" Source="$(var.Files)/LICENSE" KeyPath="yes" />
+        <File Id="Notices" Name="THIRD_PARTY_NOTICES.md" Source="$(var.Files)/THIRD_PARTY_NOTICES.md" />
+      </Component>
+      <Component Id="RegistryEntries" Guid="04AC8A01-08A7-5CFF-8C26-6C7971D016F9" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\unmuze\Unmuze" Name="InstallDir" Type="string"
+                       Value="[INSTALLDIR]" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="4AE2D2F6-FAE1-588C-8387-01221D16D0C7" Win64="yes">
+        <Shortcut Id="ApplicationStartMenuShortcut" Name="Unmuze" Target="[#Path]"
+                  Icon="ProductIcon" WorkingDirectory="INSTALLDIR" />
+        <RemoveFolder Id="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\unmuze\Unmuze" Name="Start Menu Shortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="ApplicationShortcutDesktop" Guid="E7964DC9-5FB3-5200-BCE3-24C40B2B3790" Win64="yes">
+        <Shortcut Id="ApplicationDesktopShortcut" Name="Unmuze" Target="[#Path]"
+                  Icon="ProductIcon" WorkingDirectory="INSTALLDIR" />
+        <RegistryValue Root="HKCU" Key="Software\unmuze\Unmuze" Name="Desktop Shortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MainProgram" Title="Unmuze" Level="1">
+      <ComponentRef Id="Path" />
+      <ComponentRef Id="Core" />
+      <ComponentRef Id="Runtime" />
+      <ComponentRef Id="InstallKind" />
+      <ComponentRef Id="Texts" />
+      <ComponentRef Id="RegistryEntries" />
+      <ComponentRef Id="ApplicationShortcut" />
+      <ComponentRef Id="ApplicationShortcutDesktop" />
+    </Feature>
+
+    <CustomAction Id="LaunchApplication" FileKey="Path" ExeCommand="" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchApplication" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

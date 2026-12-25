@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Unmuze
+GenericName=Media Saver
+Comment=Save permitted audio and video from a link
+Exec=unmuze
+Icon=unmuze
+Terminal=false
+Categories=AudioVideo;Audio;Video;
+Keywords=audio;video;music;playlist;save;download;
+StartupNotify=true
+StartupWMClass=Unmuze

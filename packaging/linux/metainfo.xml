@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.yappologistic.Unmuze</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Unmuze</name>
+  <summary>Save permitted audio and video from a link</summary>
+  <developer id="io.github.yappologistic">
+    <name>Unmuze contributors</name>
+  </developer>
+  <description>
+    <p>
+      Paste the link of a public video, track or playlist, choose a format, and keep a copy on your
+      own computer. There is no account, no server and no tracking.
+    </p>
+    <ul>
+      <li>YouTube, SoundCloud, TikTok, Instagram, X and Pinterest</li>
+      <li>Audio and video presets, or one exact format from the source</li>
+      <li>Playlists with a choice of items, and a queue that runs up to three at once</li>
+      <li>Chapters, subtitles, tags and cover art</li>
+      <li>A searchable list of what you saved</li>
+    </ul>
+    <p>Save only what you have the right to save. Protected media does not work.</p>
+  </description>
+  <launchable type="desktop-id">Unmuze.desktop</launchable>
+  <provides>
+    <binary>unmuze</binary>
+  </provides>
+  <url type="homepage">https://github.com/yappologistic/Unmuze</url>
+  <url type="bugtracker">https://github.com/yappologistic/Unmuze/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/yappologistic/Unmuze/main/assets/hero.webp</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.6.0" date="2026-12-25" />
+  </releases>
+</component>

@@ -1,237 +1,232 @@
 name: Release
 
+# A tag vX.Y.Z builds, tests, signs and publishes. Started by hand it does the same and stops
+# before publishing. A pull request that touches the packages builds and tests them unsigned.
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to build, for example vX.Y.Z"
-        required: true
-        type: string
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/**
+      - core/tool_rules.blood
+      - packaging/**
+      - xtask/src/package/**
+      - xtask/src/release.rs
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  group: release-${{ github.ref }}
+  # A release is never cut off halfway.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
 
 jobs:
-  readiness:
-    name: Release readiness
-    runs-on: ubuntu-22.04
-
+  version:
+    name: Version and notes
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - name: Resolve release tag
-        id: release
-        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the tag with the version
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          rustup toolchain install
+          version=$(cargo xtask version)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME and the version is $version"
+            exit 1
           fi
+          cargo xtask notes
 
-      - name: Check out release tag
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ steps.release.outputs.tag }}
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Check release tag matches app version
-        env:
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: node scripts/check-release-tag.mjs
-
-      - name: Check release notes exist
+  # Only pull requests use a cache: a release is built from its sources and from nothing else.
+  linux:
+    name: Build for Linux
+    needs: version
+    if: ${{ !cancelled() && needs.version.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    # Its C library is old enough for every system the README names, and its clang new enough
+    # for Blood. The runner's own systems have one or the other.
+    container: debian:12-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+    timeout-minutes: 90
+    defaults:
+      run:
         shell: bash
+    steps:
+      - name: Install tools
         run: |
-          notes_file=".github/release-notes/${{ steps.release.outputs.tag }}.md"
-          test -s "$notes_file"
-
-      - name: Install Linux dependencies
+          apt-get update -q
+          apt-get install -q --yes --no-install-recommends binutils ca-certificates clang-16 curl \
+            gcc git libc6-dev lld-16 python3-minimal rpm squashfs-tools xz-utils
+          echo /usr/lib/llvm-16/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+      - name: Install Rust
+        env:
+          RUSTUP: https://static.rust-lang.org/rustup/archive/1.29.0/x86_64-unknown-linux-gnu/rustup-init
+          SHA256: 4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libgtk-3-dev
+          curl --fail --silent --show-error --proto '=https' --retry 3 --output /tmp/rustup-init "$RUSTUP"
+          echo "$SHA256  /tmp/rustup-init" | sha256sum --check
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.event_name == 'pull_request'
+        with:
+          cache-on-failure: true
+      - name: Build the packages
+        run: cargo xtask package
+      - name: Install the real yt-dlp and FFmpeg
+        run: packaging/test-tools.sh target/release/unmuze
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-linux
+          path: target/dist
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Run lint
-        run: npm run lint
-
-      - name: Run frontend tests
-        run: npm test
-
-      - name: Build frontend
-        run: npm run build
-
-      - name: Check version alignment
-        run: npm run check:versions
-
-      - name: Check updater artifact readiness
-        run: npm run check:updater
-
-      - name: Run Rust tests
-        working-directory: src-tauri
-        run: cargo test
-
-  build:
-    name: Build ${{ matrix.platform }}
-    needs: readiness
-    runs-on: ${{ matrix.platform }}
+  desktop:
+    name: Build for ${{ matrix.name }}
+    needs: version
+    if: ${{ !cancelled() && needs.version.result != 'failure' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos-latest, ubuntu-22.04, windows-latest]
-
+        include:
+          - { name: Windows, runner: windows-2025, artifact: programs-windows }
+          - { name: macOS, runner: macos-15, artifact: packages-macos }
     steps:
-      - name: Resolve release tag
-        id: release
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.event_name == 'pull_request'
+        with:
+          cache-on-failure: true
+      - name: Build
+        run: cargo xtask package
+      - name: Install the real yt-dlp and FFmpeg
         shell: bash
+        run: packaging/test-tools.sh target/release/unmuze
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: target/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    name: Windows packages, signatures, checksums
+    needs: [linux, desktop]
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.desktop.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install tools
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          rustup toolchain install
+          sudo apt-get update -q
+          sudo apt-get install -q --yes --no-install-recommends minisign msitools nsis wixl
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: parts
+      - name: Build the Windows packages
+        run: |
+          cargo xtask package windows-installers parts/programs-windows
+          mkdir release
+          mv target/dist/* parts/packages-linux/* parts/packages-macos/* release/
+      - name: Sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          cargo xtask release release
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ ! -f release/latest.json ]; then
+            echo "::error::a release needs the secret TAURI_SIGNING_PRIVATE_KEY"
+            exit 1
           fi
-
-      - name: Check out release tag
-        uses: actions/checkout@v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          ref: ${{ steps.release.outputs.tag }}
+          name: release
+          path: release
+          if-no-files-found: error
+          retention-days: 14
 
-      - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libgtk-3-dev
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
+  try:
+    name: Install on ${{ matrix.name }}
+    needs: assemble
+    if: ${{ !cancelled() && needs.assemble.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            runner: ubuntu-24.04
+            test: packaging/linux/test.sh release
+          - name: Windows
+            runner: windows-2025
+            test: pwsh -NoProfile -File packaging/windows/test.ps1 release
+          - name: macOS
+            runner: macos-15
+            test: packaging/macos/test.sh release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
-          cache: npm
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Build Tauri bundles
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          tagName: ${{ steps.release.outputs.tag }}
-          releaseName: "Unmuze ${{ steps.release.outputs.tag }}"
-          releaseBody: |
-            Cross-platform release bundles for Unmuze.
-
-            This draft is published only after all platform assets upload and
-            the matching .github/release-notes file is applied.
-          releaseDraft: true
-          prerelease: false
-
-      - name: Verify updater artifacts were generated
+          name: release
+          path: release
+      - name: Install, update from 0.5.3, start, remove
         shell: bash
-        run: |
-          find src-tauri/target/release/bundle -name "*.sig" -print -quit | grep -q .
-
-      - name: Upload portable Windows executable
-        if: matrix.platform == 'windows-latest'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          $version = $env:RELEASE_TAG -replace '^v', ''
-          $portable = "Unmuze_${version}_x64-portable.exe"
-          Copy-Item "src-tauri/target/release/unmuze.exe" $portable
-          gh release upload $env:RELEASE_TAG $portable --clobber
+        run: ${{ matrix.test }}
 
   publish:
-    name: Publish release
-    needs: build
-    runs-on: ubuntu-22.04
-
+    name: Publish
+    needs: try
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.try.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
-      - name: Resolve release tag
-        id: release
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Check out release tag
-        uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.release.outputs.tag }}
-
-      - name: Verify release assets and updater metadata
-        shell: bash
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      # As a draft first: installed apps ask for the newest release's latest.json, and must not
+      # meet a release whose files are still on their way.
+      - name: Publish
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          assets="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
-          expected_version="${RELEASE_TAG#v}"
-          printf '%s\n' "$assets" | grep -qx "latest.json"
-          printf '%s\n' "$assets" | grep -qx "Unmuze_${expected_version}_x64-portable.exe"
-          printf '%s\n' "$assets" | grep -Eiq '\.(exe|msi)$'
-          printf '%s\n' "$assets" | grep -Eiq '\.(dmg|app\.tar\.gz)$'
-          printf '%s\n' "$assets" | grep -Eiq '\.(AppImage|deb|rpm)$'
-          mkdir -p release-check
-          gh release download "$RELEASE_TAG" -p latest.json -D release-check
-          jq -e --arg version "$expected_version" '.version == $version and (.platforms | length > 0)' release-check/latest.json
-
-      - name: Upload checksum manifest
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: |
-          rm -rf checksum-assets
-          mkdir -p checksum-assets
-          gh release download "$RELEASE_TAG" -D checksum-assets
-          (
-            cd checksum-assets
-            find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\0' | sort -z | xargs -0 sha256sum
-          ) > SHA256SUMS.txt
-          gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber
-          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' | grep -qx "SHA256SUMS.txt"
-
-      - name: Publish release notes
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          notes_file=".github/release-notes/${{ steps.release.outputs.tag }}.md"
-          test -f "$notes_file"
-          gh release edit "${{ steps.release.outputs.tag }}" --notes-file "$notes_file" --draft=false
+          rustup toolchain install
+          cargo xtask notes > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Unmuze ${GITHUB_REF_NAME#v}" --notes-file notes.md release/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
