@@ -1,0 +1,7 @@
+# A test that cannot go on should stop where it is.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+# Names that look like code and are not.
+doc-valid-idents = ["YouTube", "SoundCloud", "TikTok", "FFmpeg", "AppImage", ".."]
