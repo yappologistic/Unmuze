@@ -2,8 +2,8 @@
 //! from right to left, missing pictures, one row and thousands.
 
 use unmuze_link::protocol::{
-    Choice, DateRange, Download, Draft, DraftStage, Entry, Event, Filter, Group, Grouping, Library,
-    Media, Mode, Options, Platform, Playlist, Problem, Queue, Record, Status,
+    Appearance, Choice, DateRange, Download, Draft, DraftStage, Entry, Event, Filter, Group,
+    Grouping, Library, Media, Mode, Options, Platform, Playlist, Problem, Queue, Record, Status,
 };
 
 use crate::app::{Page, State};
@@ -154,6 +154,7 @@ pub(crate) fn draft_checking() -> Draft {
 
 pub(crate) fn draft_failed() -> Draft {
     Draft {
+        stage: DraftStage::Blocked,
         problem: Some(Problem {
             message: "The link could not be read: the site did not answer in time.".into(),
             suggestion: "Check the connection and try again.".into(),
@@ -525,11 +526,15 @@ fn saved(state: &mut State, library: Library) {
     show(state, Page::Library, Event::Library(library));
 }
 
+fn look(state: &mut State, change: fn(&mut Appearance)) {
+    let mut view = scenes::settings();
+    change(&mut view.settings.appearance);
+    scenes::put(state, Event::Settings(view));
+}
+
 /// Less room around everything, as the settings offer it.
 fn compact(state: &mut State) {
-    let mut view = scenes::settings();
-    "compact".clone_into(&mut view.settings.appearance.density);
-    scenes::put(state, Event::Settings(view));
+    look(state, |look| "compact".clone_into(&mut look.density));
 }
 
 type Scene = (&'static str, fn(&mut State));
@@ -564,12 +569,14 @@ pub(crate) const SCENES: &[Scene] = &[
     ("download-german", |state| {
         let mut german = draft_single(2, Mode::Audio);
         german.media = Some(abroad(0));
+        german.options.file_name = abroad(0).title;
         german.options.output_dir = "/home/mira/Musik/Aufnahmen aus dem Rundfunk".into();
         draft(state, german);
     }),
     ("download-japanese", |state| {
         let mut japanese = draft_single(2, Mode::Video);
         japanese.media = Some(abroad(1));
+        japanese.options.file_name = abroad(1).title;
         draft(state, japanese);
     }),
     ("download-more", |state| {
@@ -659,6 +666,22 @@ pub(crate) const SCENES: &[Scene] = &[
     ("download-compact", |state| {
         draft(state, draft_single(0, Mode::Audio));
         compact(state);
+    }),
+    ("download-large", |state| {
+        draft(state, draft_single(0, Mode::Video));
+        look(state, |look| look.scale = 150);
+    }),
+    ("download-contrast", |state| {
+        draft(state, draft_single(0, Mode::Audio));
+        look(state, |look| "high".clone_into(&mut look.contrast));
+    }),
+    ("playlist-large", |state| {
+        draft(state, draft_playlist(12, 4));
+        look(state, |look| look.scale = 150);
+    }),
+    ("playlist-more", |state| {
+        draft(state, draft_playlist(12, 4));
+        state.pages.further = true;
     }),
     ("playlist-compact", |state| {
         draft(state, draft_playlist(12, 4));

@@ -248,9 +248,9 @@ static SITES: [Site; 6] = [
 
 fn sites_head(look: &Look, open: bool) -> El {
     let (sign, label) = if open {
-        (&icons::KEYBOARD_ARROW_UP, "Hide the sites")
+        (&icons::CHEVRON_UP, "Hide the sites")
     } else {
-        (&icons::KEYBOARD_ARROW_DOWN, "Show the sites")
+        (&icons::CHEVRON_DOWN, "Show the sites")
     };
     let button = IconButton::new(look, "sites", sign, label)
         .ground(look.scheme.on_surface_variant.alpha(0.0))

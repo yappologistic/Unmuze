@@ -191,12 +191,12 @@ fn menu(state: &State, look: &Look, view: &SettingsView) -> El {
     let mut actions = Vec::new();
     if let Some((label, part)) = back {
         actions.push(Action::new(
-            &icons::REPLAY,
+            &icons::ROTATE_CCW,
             label,
             move |state: &mut State, tx: &mut Tx| state.reset(part, tx),
         ));
     }
-    actions.push(Action::new(&icons::RESTART_ALT, "Reset all settings", ask_to_reset).danger());
+    actions.push(Action::new(&icons::ROTATE_CCW, "Reset all settings", ask_to_reset).danger());
     more(state, look, "settings/more", "the settings", 0, actions)
 }
 

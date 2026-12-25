@@ -50,6 +50,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(look.desk())
+        .overlay_target(widgets::MENUS)
         .on_drop_text(State::take_link)
         .on_drop_hover(|state: &mut State, over, _| state.dropping = over)
         .on_paste(State::take_link)
@@ -172,7 +173,7 @@ fn snackbar(state: &State, look: &Look) -> El {
     };
     let dismiss = button("dismiss", "Dismiss", ink)
         .on_press(|state: &mut State| state.notice_shown = false)
-        .child(rune::icon(&icons::CLOSE, 20.0).color(ink));
+        .child(rune::icon(&icons::X, 20.0).color(ink));
     let mut bar = rune::row()
         .key("message")
         .w((look.width - 2.0 * EDGE).clamp(200.0, 440.0))
@@ -249,7 +250,7 @@ fn stopped(look: &Look, dead: &Dead) -> El {
     let quiet = scheme.on_surface_variant;
     let again = Button::new(look, "stopped/again", "Start again")
         .kind(Kind::Filled)
-        .icon(&icons::RESTART_ALT)
+        .icon(&icons::ROTATE_CCW)
         .on_press(State::restart)
         .el()
         .autofocus();
@@ -267,7 +268,7 @@ fn stopped(look: &Look, dead: &Dead) -> El {
         .role("alertdialog")
         .label(TITLE)
         .modal(false, |_: &mut State| {})
-        .child(rune::icon(&icons::ERROR, 28.0).color(scheme.error))
+        .child(rune::icon(&icons::CIRCLE_ALERT, 28.0).color(scheme.error))
         .child(words(TITLE, type_scale::TITLE, scheme.on_surface))
         .child(words(&*dead.message, type_scale::BODY_MEDIUM, quiet))
         .children(detail)

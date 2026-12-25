@@ -1,15 +1,19 @@
-//! What is asked before a download: its format, its file, and the extras.
+//! What is asked before a download, as one form: its format, its file, and the extras. And the foot
+//! of the page, which says what comes out of it.
 
-use rune::{El, Icon, Transition, Tx};
-use rusty_glass::material3::{shape, state};
+use std::f32::consts::PI;
+
+use rune::{Align, El, TextStyle, Transition, Tx};
+use rusty_glass::material3::state;
 use unmuze_link::protocol::{Choice, Draft, Mode, Msg, Options};
 
-use super::download::{NARROW, WIDEST};
 use crate::app::State;
 use crate::icons;
-use crate::theme::Look;
+use crate::theme::{Look, corner};
 use crate::type_scale;
-use crate::widgets::{Button, Kind, RING, Segments, Select, TextField, card, line, switch, words};
+use crate::widgets::{
+    Button, Kind, RING, Select, TextField, hairline, line, list_row, spinner, switch, words,
+};
 
 /// Languages of subtitles, as the core writes them, and their names.
 const LANGUAGES: [(&str, &str); 8] = [
@@ -23,44 +27,79 @@ const LANGUAGES: [(&str, &str); 8] = [
     ("all", "All available"),
 ];
 
-/// Audio or video, if there is a choice.
-pub(super) fn modes(look: &Look, options: &Options) -> Option<El> {
-    if options.modes.len() < 2 {
-        return None;
+/// Numbers that stand below each other.
+pub(super) const NUMBERS: TextStyle = TextStyle {
+    features: "'tnum' 1",
+    ..type_scale::SECOND
+};
+/// The columns of the form and of the qualities.
+pub(super) const LABEL: f32 = 72.0;
+const NAME: f32 = 92.0;
+const KIND: f32 = 48.0;
+const SIZE: f32 = 88.0;
+
+/// A row of the page that is pressed.
+pub(super) fn pressed(look: &Look, height: f32, on: bool) -> El {
+    list_row(look, height, on)
+        .focus_ring(RING[0], -RING[0], look.scheme.primary)
+        .focusable(true)
+        .press_on_return()
+}
+
+/// Audio or video as tabs over the qualities, or the name of the one there is. Both take the same
+/// height.
+fn modes(look: &Look, options: &Options) -> El {
+    let scheme = &look.scheme;
+    let mut tabs = rune::row()
+        .key("mode")
+        .w_full()
+        .h(look.row_line())
+        .gap(20.0);
+    let alone = options.modes.len() < 2;
+    if !alone {
+        tabs = tabs
+            .role("radiogroup")
+            .label("Audio or video")
+            .focus_group();
     }
-    let modes = options.modes.clone();
-    let now = modes.iter().position(|mode| *mode == options.mode);
-    let mut segments = Segments::new(look, "mode", "Audio or video", now.unwrap_or_default());
-    for mode in &modes {
-        segments = match mode {
-            Mode::Audio => segments.icon_item(&icons::MUSIC_NOTE, "Audio"),
-            Mode::Video => segments.icon_item(&icons::MOVIE, "Video"),
+    for (index, mode) in options.modes.iter().copied().enumerate() {
+        let on = mode == options.mode;
+        let (icon, name) = match mode {
+            Mode::Audio => (&icons::MUSIC, "Audio"),
+            Mode::Video => (&icons::FILM, "Video"),
         };
+        let ink = if on {
+            scheme.on_surface
+        } else {
+            scheme.on_surface_variant
+        };
+        let mut tab = rune::row()
+            .key(format!("mode/{index}"))
+            .h_full()
+            .gap(8.0)
+            .items_center()
+            .child(rune::icon(icon, 18.0).color(ink))
+            .child(line(name, type_scale::LABEL, ink).nowrap());
+        if !alone {
+            tab = tab
+                .role("radio")
+                .label(name)
+                .checked(on)
+                .radius(6.0)
+                .focus_ring(RING[0], RING[1], scheme.primary)
+                .focus_selected(on)
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |state: &mut State| state.send(Msg::SetMode { mode }));
+            if on {
+                // It lies on the hairline below.
+                let mark = rune::el().h(2.0).radius(1.0).fill(scheme.on_surface);
+                tab = tab.child(mark.pin(Some(0.0), None, Some(0.0), Some(-1.0)));
+            }
+        }
+        tabs = tabs.child(tab);
     }
-    Some(
-        segments
-            .wide()
-            .on_choose(move |state: &mut State, index, _| {
-                if let Some(mode) = modes.get(index).copied() {
-                    state.send(Msg::SetMode { mode });
-                }
-            }),
-    )
-}
-
-/// The height of one quality.
-pub(super) fn quality_height(look: &Look) -> f32 {
-    if look.compact { 48.0 } else { 56.0 }
-}
-
-/// How many qualities stand beside each other: two where there are many and room for it, so that
-/// audio and video take about the same height.
-pub(super) fn abreast(look: &Look, qualities: usize) -> usize {
-    if qualities > 3 && look.room(WIDEST) >= NARROW {
-        2
-    } else {
-        1
-    }
+    rune::col().w_full().child(tabs).child(hairline(look))
 }
 
 /// Presets that each give another file, and which of them is chosen. For video the core has two
@@ -84,256 +123,117 @@ pub(super) fn offered(options: &Options) -> (Vec<Choice>, String) {
     (kept, now)
 }
 
-/// Audio or video, and how good.
+/// Audio or video, and how good: a table, so that the qualities can be compared.
 pub(super) fn format(look: &Look, options: &Options) -> El {
     let exact = options.format.is_some();
     let (rows, now) = offered(options);
-    let across = abreast(look, rows.len());
-    let last = rows.len().div_ceil(across).saturating_sub(1);
     let list = rune::col()
         .key("presets")
         .w_full()
-        .gap(2.0)
         .role("radiogroup")
         .label("Quality")
         .focus_group()
-        .children(rows.chunks(across).enumerate().map(|(line, some)| {
-            let end = some.len() - 1;
-            // One that is left over takes the whole line.
-            rune::row()
-                .w_full()
-                .gap(2.0)
-                .children(some.iter().enumerate().map(|(at, preset)| {
-                    let on = !exact && preset.value == now;
-                    let [first, last] = [line == 0, line == last];
-                    let [left, right] = [at == 0, at == end];
-                    // Round where it is a corner of them all.
-                    let corners = [first && left, first && right, last && right, last && left];
-                    quality(look, preset, on, corners)
-                }))
+        .children(rows.iter().map(|preset| {
+            let on = !exact && preset.value == now;
+            quality(look, preset, on)
         }));
-    card(look).children(modes(look, options)).child(list)
+    rune::col()
+        .w_full()
+        .gap(8.0)
+        .child(modes(look, options))
+        .child(list)
 }
 
-/// The size of a file, which people compare, apart from what else its quality says: at the end of
-/// the first line nothing cuts it. "About" at the front is meant for the size too.
-fn apart(detail: &str) -> (&str, Option<String>) {
-    match detail.rsplit_once(" · ") {
-        Some((kind, size)) if ["KB", "MB", "GB"].iter().any(|unit| size.ends_with(unit)) => {
-            let about = if kind.starts_with("About ") {
-                "about "
-            } else {
-                ""
-            };
-            (kind, Some(format!("{about}{size}")))
-        }
-        _ => (detail, None),
+/// What is known of a quality, a column for each: how good it is, its kind of file, and its size.
+/// Only the size is there in every case where the core could work it out.
+#[derive(Debug, PartialEq, Eq)]
+struct Facts<'a> {
+    good: &'a str,
+    kind: &'a str,
+    size: Option<String>,
+}
+
+fn facts(detail: &str) -> Facts<'_> {
+    let whole = Facts {
+        good: detail,
+        kind: "",
+        size: None,
+    };
+    let Some((rest, size)) = detail.rsplit_once(" · ") else {
+        return whole;
+    };
+    let unit = size.rsplit(' ').next().unwrap_or_default();
+    let sized = ["B", "KB", "MB", "GB", "TB"].contains(&unit);
+    let rest = if sized { rest } else { detail };
+    let (good, kind) = rest.rsplit_once(" · ").unwrap_or((rest, ""));
+    // "About" at the front is meant for the size too, and is said there.
+    let (good, about) = match good.strip_prefix("About ") {
+        Some(good) if sized => (good, "about "),
+        _ => (good, ""),
+    };
+    Facts {
+        good,
+        kind,
+        size: sized.then(|| format!("{about}{size}")),
     }
 }
 
 /// One quality: its name and what one gets for it.
-fn quality(look: &Look, choice: &Choice, on: bool, corners: [bool; 4]) -> El {
+fn quality(look: &Look, choice: &Choice, on: bool) -> El {
     let scheme = &look.scheme;
-    let quiet = scheme.on_surface_variant;
-    let (fill, ink) = if on {
-        look.selected()
-    } else {
-        (scheme.surface_container_high, scheme.on_surface)
-    };
-    let mark = if on { scheme.primary } else { quiet };
+    let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
     let value = choice.value.clone();
-    let (kind, size) = apart(&choice.detail);
-    let corners = corners.map(|outer| {
-        if on || outer {
-            shape::LARGE
-        } else {
-            shape::EXTRA_SMALL
-        }
-    });
+    let Facts { good, kind, size } = facts(&choice.detail);
+    let mark = if on { scheme.primary } else { scheme.outline };
     let mut dot = rune::row()
-        .size(20.0, 20.0)
+        .size(16.0, 16.0)
         .center()
-        .radius(shape::full(20.0))
-        .border(2.0, mark)
+        .radius(8.0)
+        .border(if on { 5.0 } else { 1.5 }, mark)
         .a11y_hidden();
     if on {
-        dot = dot.child(
-            rune::el()
-                .size(10.0, 10.0)
-                .radius(5.0)
-                .fill(mark)
-                .transition(Transition::opacity().combined(Transition::scale(0.4))),
-        );
+        dot = dot.fill(scheme.on_primary);
     }
-    rune::row()
+    pressed(look, look.row_line(), on)
         .key(format!("preset/{}", choice.value))
-        .w_frac(1.0)
-        .shrink()
-        .min_w(0.0)
-        .h(quality_height(look))
-        .px(14.0)
-        .gap(12.0)
-        .items_center()
-        .corners(corners)
-        .fill(fill)
-        .hover_fill(state::layer(fill, ink, state::HOVER))
-        .press_fill(state::layer(fill, ink, state::PRESSED))
-        .motion(look.motion.fast_spatial)
-        .focus_ring(RING[0], -RING[0], scheme.primary)
         .role("radio")
         .label(format!("{} {}", choice.label, choice.detail))
         .checked(on)
         .focus_selected(on)
-        .focusable(true)
-        .press_on_return()
         .on_press(move |state: &mut State| {
             let preset = value.clone();
             state.send(Msg::SetPreset { preset });
         })
         .child(dot)
+        .child(line(&*choice.label, type_scale::TEXT, ink).w(NAME))
         .child(
-            rune::col()
+            line(good, type_scale::SECOND, quiet)
                 .min_w(0.0)
                 .grow(1.0)
-                .child(
-                    rune::row()
-                        .w_full()
-                        .gap(8.0)
-                        .items_center()
-                        .child(
-                            line(&*choice.label, type_scale::TITLE_SMALL, ink)
-                                .min_w(0.0)
-                                .grow(1.0),
-                        )
-                        .children(
-                            size.map(|size| line(size, type_scale::BODY_SMALL, quiet).nowrap()),
-                        ),
-                )
-                .child(line(kind, type_scale::BODY_SMALL, quiet).help_when_truncated(kind)),
+                .help_when_truncated(good),
         )
+        .children((!kind.is_empty()).then(|| line(kind, type_scale::SECOND, quiet).w(KIND)))
+        .children(size.map(|size| line(size, NUMBERS, quiet).w(SIZE).align(Align::End)))
 }
 
-/// What the extras are, or which of them are on. Short enough for the narrow column.
-fn hint(options: &Options) -> String {
-    let set = [
-        options.format.is_some().then_some("exact format"),
-        options.split_chapters.then_some("chapters"),
-        (options.subtitles && options.subtitles_available).then_some("subtitles"),
-    ];
-    let set: Vec<&str> = set.into_iter().flatten().collect();
-    match &*set {
-        [] if options.subtitles_available => "Chapters, subtitles".to_owned(),
-        [] => "Chapters, exact format".to_owned(),
-        [one] => format!("On: {one}"),
-        more => format!("{} are on", more.len()),
-    }
-}
-
-/// What few people change, folded away until it is asked for. It stays open for the next link.
-pub(super) fn further(state: &State, look: &Look, options: &Options) -> El {
-    let scheme = &look.scheme;
-    let quiet = scheme.on_surface_variant;
-    let open = state.pages.further;
-    let detail = hint(options);
-    let fill = scheme.surface_container_low;
-    let head = rune::row()
-        .key("further")
-        .w_full()
-        .h(if look.compact { 48.0 } else { 56.0 })
-        .px(look.inset())
-        .gap(12.0)
-        .items_center()
-        .radius(look.corner())
-        .fill(fill)
-        .hover_fill(state::layer(fill, scheme.on_surface, state::HOVER))
-        .press_fill(state::layer(fill, scheme.on_surface, state::PRESSED))
-        .focus_ring(RING[0], -RING[0], scheme.primary)
-        .role("button")
-        .label(format!("More options {detail}"))
-        .expanded(open)
-        .focusable(true)
-        .press_on_return()
-        .on_press(|state: &mut State| state.pages.further = !state.pages.further)
-        .child(rune::icon(&icons::TUNE, 22.0).color(quiet))
-        .child(line("More options", type_scale::TITLE_SMALL, scheme.on_surface).nowrap())
-        .child(
-            line(detail, type_scale::BODY_MEDIUM, quiet)
-                .min_w(0.0)
-                .grow(1.0),
-        )
-        .child(
-            rune::icon(&icons::KEYBOARD_ARROW_DOWN, 24.0)
-                .color(quiet)
-                .icon_rotation(if open { std::f32::consts::PI } else { 0.0 }),
-        );
-    let mut card = rune::col()
-        .w_full()
-        .radius(look.corner())
-        .fill(fill)
-        .child(head);
-    if open {
-        card = card.child(
-            extras(state, look, options)
-                .key("extras")
-                .px(look.inset())
-                .pb(look.inset())
-                .transition(Transition::opacity().combined(Transition::offset(0.0, -8.0))),
-        );
-    }
-    card
-}
-
-/// One exact format of the source, for those who want it.
-fn exact(state: &State, look: &Look, options: &Options) -> Option<El> {
-    if options.formats.is_empty() {
-        return None;
-    }
-    let mut formats = vec![plain("", "Chosen by the quality")];
-    formats.extend(options.formats.iter().cloned());
-    let menu = Select::new(
-        state,
-        look,
-        "exact",
-        "Exact source format",
-        &formats,
-        options.format.as_deref().unwrap_or_default(),
-    )
-    .on_choose(|state: &mut State, value, _| {
-        let id = (!value.is_empty()).then(|| value.to_owned());
-        state.send(Msg::SetFormat { id });
-    });
-    Some(labelled(look, "Exact source format", menu))
-}
-
-fn plain(value: &str, label: &str) -> Choice {
-    Choice {
-        value: value.to_owned(),
-        label: label.to_owned(),
-        detail: String::new(),
-    }
-}
-
-/// A control with its name above it.
-pub(super) fn labelled(look: &Look, name: &str, control: El) -> El {
+/// The name of a control in the first column, and the control in the second.
+fn field(look: &Look, name: &str, control: El) -> El {
     let quiet = look.scheme.on_surface_variant;
-    rune::col()
+    rune::row()
         .w_full()
         .min_w(0.0)
-        .gap(6.0)
-        .child(
-            line(name, type_scale::LABEL_MEDIUM, quiet)
-                .px(4.0)
-                .a11y_hidden(),
-        )
-        .child(control)
+        .items_center()
+        .child(line(name, type_scale::TEXT, quiet).w(LABEL).a11y_hidden())
+        .child(control.min_w(0.0).grow(1.0).flex_basis(0.0))
 }
 
-/// What the file is called and where it goes.
-pub(super) fn file(state: &State, look: &Look, options: &Options) -> El {
-    let name = TextField::new(look, "file-name", &state.pages.file_name.edit, "File name")
+/// What the file is called.
+pub(super) fn name(state: &State, look: &Look, options: &Options) -> El {
+    let edit = &state.pages.file_name.edit;
+    let control = TextField::new(look, "file-name", edit, "File name")
         .placeholder("Named by its title")
         .suffix(&*options.extension)
-        .fill(look.scheme.surface_container_high)
+        .height(look.control())
         .el(
             |state: &mut State| &mut state.pages.file_name.edit,
             |state: &mut State, _| {
@@ -348,10 +248,7 @@ pub(super) fn file(state: &State, look: &Look, options: &Options) -> El {
                 state.pages.file_name.left();
             }
         });
-    card(look)
-        .key("file")
-        .child(name.w_full())
-        .child(folder(look, options))
+    field(look, "Name", control)
 }
 
 /// The last part of a path, which is what people call a folder.
@@ -363,52 +260,146 @@ fn folder_name(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-/// The folder, with a button that opens the system's dialog.
-pub(super) fn folder(look: &Look, options: &Options) -> El {
+/// Where the file goes: a field that opens the system's dialog. The whole path is in it where there
+/// is `room`.
+pub(super) fn folder(look: &Look, options: &Options, room: bool) -> El {
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
+    let fill = scheme.surface_container_highest;
     let now = options.output_dir.clone();
-    let (name, path) = if options.output_dir.is_empty() {
-        ("No folder yet", "Choose where the file goes")
+    let none = now.is_empty();
+    let (name, path, change) = if none {
+        ("No folder yet", "", "Choose")
     } else {
-        (folder_name(&options.output_dir), &*options.output_dir)
+        (folder_name(&now), &*now, "Change")
     };
-    let path = rune::text(path)
-        .font(type_scale::BODY_SMALL)
+    let shown = if room { path } else { "" };
+    let path = rune::text(shown)
+        .font(type_scale::TEXT)
         .color(quiet)
-        .truncate_middle()
-        .help_when_truncated(path);
-    let change = Button::new(look, "folder", "Change")
-        .kind(Kind::Outlined)
+        .truncate_middle();
+    // All that is seen, in its order, so that it can be called by any part of it.
+    let label = if shown.is_empty() {
+        format!("{name} {change} the folder")
+    } else {
+        format!("{name} {shown} {change} the folder")
+    };
+    let from = now.clone();
+    let control = rune::row()
+        .key("folder")
+        .h(look.control())
+        .px(12.0)
+        .gap(8.0)
+        .items_center()
+        .radius(corner::CONTROL)
+        .fill(fill)
+        .hover_fill(state::layer(fill, scheme.on_surface, state::HOVER))
+        .press_fill(state::layer(fill, scheme.on_surface, state::PRESSED))
+        .focus_ring(RING[0], -RING[0], scheme.primary)
+        .role("button")
+        .label(label)
+        .help(now.clone())
+        .focusable(true)
+        .press_on_return()
         .on_press(move |_: &mut State, tx: &mut Tx| {
-            State::pick_folder(tx, "Save to", &now, |state, dir, _| {
+            State::pick_folder(tx, "Save to", &from, |state, dir, _| {
                 state.send(Msg::SetOutputDir { dir });
             });
         })
-        .el()
-        .label("Change the folder");
-    rune::row()
-        .w_full()
-        .min_w(0.0)
-        .gap(12.0)
-        .items_center()
-        .child(rune::icon(&icons::FOLDER, 22.0).color(quiet))
+        .child(rune::icon(&icons::FOLDER, 18.0).color(quiet))
         .child(
-            rune::col()
+            line(name, type_scale::TEXT, scheme.on_surface)
                 .min_w(0.0)
-                .grow(1.0)
-                .child(line(name, type_scale::BODY_LARGE, scheme.on_surface))
-                .child(path),
+                .shrink(),
         )
-        .child(change)
+        .child(path.min_w(0.0).grow(1.0).flex_basis(0.0))
+        .child(line(change, type_scale::LABEL, scheme.on_surface).nowrap());
+    field(look, "Folder", control)
 }
 
-/// A line with a switch.
+/// What the extras are, or which of them are on.
+fn hint(options: &Options) -> String {
+    let set = [
+        options.format.is_some().then_some("exact format"),
+        options.split_chapters.then_some("chapters"),
+        (options.subtitles && options.subtitles_available).then_some("subtitles"),
+    ];
+    let set: Vec<&str> = set.into_iter().flatten().collect();
+    if !set.is_empty() {
+        return format!("On: {}", set.join(", "));
+    }
+    if options.subtitles_available {
+        "Chapters, subtitles".to_owned()
+    } else {
+        "Chapters, exact format".to_owned()
+    }
+}
+
+/// What few people change, folded away until it is asked for. It is the end of the form, so that
+/// nothing moves when it opens, and stays open for the next link.
+pub(super) fn further(state: &State, look: &Look, options: &Options) -> El {
+    let scheme = &look.scheme;
+    let quiet = scheme.on_surface_variant;
+    let open = state.pages.further;
+    let detail = hint(options);
+    let head = pressed(look, look.row_line(), false)
+        .key("further")
+        .role("button")
+        .label(format!("More options {detail}"))
+        .expanded(open)
+        .on_press(|state: &mut State| state.pages.further = !state.pages.further)
+        .child(line("More options", type_scale::SECTION, scheme.on_surface).nowrap())
+        .child(
+            line(detail, type_scale::SECOND, quiet)
+                .min_w(0.0)
+                .grow(1.0)
+                .align(Align::End),
+        )
+        .child(
+            rune::icon(&icons::CHEVRON_DOWN, 20.0)
+                .color(quiet)
+                .icon_rotation(if open { PI } else { 0.0 }),
+        );
+    let extras = open.then(|| {
+        extras(state, look, options)
+            .key("extras")
+            .transition(Transition::opacity())
+    });
+    rune::col().w_full().gap(4.0).child(head).children(extras)
+}
+
+/// One exact format of the source, for those who want it.
+fn exact(state: &State, look: &Look, options: &Options) -> Option<El> {
+    if options.formats.is_empty() {
+        return None;
+    }
+    let mut formats = vec![plain("", "Chosen by the quality")];
+    formats.extend(options.formats.iter().cloned());
+    let now = options.format.as_deref().unwrap_or_default();
+    let menu = Select::new(state, look, "exact", "Exact source format", &formats, now).on_choose(
+        |state: &mut State, value, _| {
+            let id = (!value.is_empty()).then(|| value.to_owned());
+            state.send(Msg::SetFormat { id });
+        },
+    );
+    Some(field(look, "Format", menu).min_h(look.row_line() + 8.0))
+}
+
+fn plain(value: &str, label: &str) -> Choice {
+    Choice {
+        value: value.to_owned(),
+        label: label.to_owned(),
+        detail: String::new(),
+    }
+}
+
+/// A line of the form with a switch at its end, and `between` before it.
 pub(super) fn toggle(
     look: &Look,
     key: &str,
-    (icon, title, detail): (&'static Icon, &str, &str),
+    [title, detail]: [&str; 2],
     on: bool,
+    between: Option<El>,
     change: fn(bool) -> Msg,
 ) -> El {
     let scheme = &look.scheme;
@@ -416,54 +407,55 @@ pub(super) fn toggle(
     rune::row()
         .w_full()
         .min_w(0.0)
-        .gap(12.0)
+        .min_h(if look.compact { 44.0 } else { 52.0 })
+        .gap(16.0)
         .items_center()
-        .child(rune::icon(icon, 22.0).color(quiet))
         .child(
             rune::col()
                 .min_w(0.0)
                 .grow(1.0)
-                .child(words(title, type_scale::BODY_LARGE, scheme.on_surface))
-                .child(words(detail, type_scale::BODY_SMALL, quiet).wrap_anywhere()),
+                .child(words(title, type_scale::TEXT, scheme.on_surface))
+                .child(words(detail, type_scale::META, quiet).wrap_anywhere()),
         )
+        .children(between)
         .child(switch(look, key, title, on, move |state: &mut State| {
             state.send(change(!on));
         }))
 }
 
-pub(super) fn extras(state: &State, look: &Look, options: &Options) -> El {
-    let mut card = rune::col()
+fn extras(state: &State, look: &Look, options: &Options) -> El {
+    let rows = rune::col()
         .w_full()
-        .gap(16.0)
         .children(exact(state, look, options))
         .child(toggle(
             look,
             "chapters",
-            (
-                &icons::SPLITSCREEN,
+            [
                 "Split by chapters",
                 "One more file for each chapter, where the source has them.",
-            ),
+            ],
             options.split_chapters,
+            None,
             |on| Msg::SetSplitChapters { on },
         ));
     if !options.subtitles_available {
-        return card;
+        return rows;
     }
-    card = card.child(toggle(
+    rows.child(toggle(
         look,
         "subtitles",
-        (
-            &icons::SUBTITLES,
+        [
             "Save subtitles",
             "Beside the video, where the source has them.",
-        ),
+        ],
         options.subtitles,
+        // In the same line, so that the switch moves nothing.
+        options.subtitles.then(|| language(state, look, options)),
         |on| Msg::SetSubtitles { on },
-    ));
-    if !options.subtitles {
-        return card;
-    }
+    ))
+}
+
+fn language(state: &State, look: &Look, options: &Options) -> El {
     let now = &options.subtitle_language;
     let mut languages: Vec<Choice> = LANGUAGES
         .iter()
@@ -473,19 +465,13 @@ pub(super) fn extras(state: &State, look: &Look, options: &Options) -> El {
     if !languages.iter().any(|language| language.value == *now) {
         languages.push(plain(now, now));
     }
-    let menu = Select::new(
-        state,
-        look,
-        "language",
-        "Language of the subtitles",
-        &languages,
-        now,
-    )
-    .on_choose(|state: &mut State, language, _| {
-        let language = language.to_owned();
-        state.send(Msg::SetSubtitleLanguage { language });
-    });
-    card.child(menu.pl(34.0))
+    let name = "Language of the subtitles";
+    Select::new(state, look, "language", name, &languages, now)
+        .width(136.0)
+        .on_choose(|state: &mut State, language, _| {
+            let language = language.to_owned();
+            state.send(Msg::SetSubtitleLanguage { language });
+        })
 }
 
 /// Puts what is on the page into the queue.
@@ -497,61 +483,105 @@ fn start(state: &mut State) {
     }
 }
 
-/// What will be saved, in few words.
-fn summary(options: &Options) -> String {
-    let ending = options.extension.trim_start_matches('.').to_uppercase();
-    let label = |choices: &[Choice], value: &str| {
-        choices
-            .iter()
-            .find(|choice| choice.value == value)
-            .map(|choice| choice.label.clone())
+/// What comes out, as people say it: "2160p MP4, 512 MB".
+fn result(options: &Options) -> String {
+    let kind = options.extension.trim_start_matches('.').to_uppercase();
+    let of = |choices: &[Choice], value: &str| -> Option<Choice> {
+        let mut choices = choices.iter();
+        choices.find(|choice| choice.value == value).cloned()
     };
-    let quality = match &options.format {
-        Some(id) => label(&options.formats, id),
-        None => label(&options.presets, &options.preset),
+    if let Some(id) = &options.format {
+        let label = of(&options.formats, id).map_or_else(|| id.clone(), |format| format.label);
+        let source = label.split(" · ").next().unwrap_or_default();
+        return format!("{kind}, exact format {source}");
+    }
+    let Some(preset) = of(&options.presets, &options.preset) else {
+        return kind;
     };
-    match quality {
-        // "MP4 1080p" says the ending already.
-        Some(quality) if quality.starts_with(&ending) => quality,
-        Some(quality) => format!("{ending} · {quality}"),
-        None => ending,
+    let Facts { good, size, .. } = facts(&preset.detail);
+    match size {
+        Some(size) => format!("{good} {kind}, {size}"),
+        // Only general words are known, and some of them name the kind already.
+        None if good.starts_with(&kind) => kind,
+        None if preset.label.to_uppercase().starts_with(&kind) => preset.label,
+        None => format!("{} {kind}", preset.label),
     }
 }
 
 /// What comes out, where it goes, and the name of the button.
 fn outcome(draft: &Draft) -> (String, String, &str) {
-    let to = format!("to {}", folder_name(&draft.options.output_dir));
+    let options = &draft.options;
     // Why it cannot start is said where it can be read, not on a button that is greyed out.
     match &draft.problem {
-        _ if draft.can_start => (summary(&draft.options), to, &*draft.start_label),
-        Some(problem) => ("No folder yet".into(), problem.message.clone(), "Download"),
-        None => (draft.start_label.clone(), to, "Download"),
+        _ if draft.can_start => {
+            let mut to = format!("to {}", folder_name(&options.output_dir));
+            if let Some(playlist) = &draft.playlist
+                && options.playlist_folder
+                && !playlist.folder.is_empty()
+            {
+                to = format!(
+                    "{to}, in \u{201c}\u{2068}{}\u{2069}\u{201d}",
+                    playlist.folder
+                );
+            }
+            (result(options), to, &*draft.start_label)
+        }
+        Some(problem) => (
+            problem.message.clone(),
+            problem.suggestion.clone(),
+            "Download",
+        ),
+        None => (
+            draft.start_label.clone(),
+            "Choose at least one item.".to_owned(),
+            "Download",
+        ),
     }
 }
 
-/// The one thing to do, at the foot of the page: what comes out, where it goes, and the button.
+/// The one thing to do, with what comes out of it. It is always in sight at the foot of the page.
 pub(super) fn foot(look: &Look, draft: &Draft) -> El {
-    let scheme = &look.scheme;
     let (said, to, label) = outcome(draft);
+    let scheme = &look.scheme;
+    let lines = rune::col()
+        .min_w(0.0)
+        .grow(1.0)
+        .child(line(said, type_scale::LABEL, scheme.on_surface))
+        .children(
+            (!to.is_empty()).then(|| line(to, type_scale::SECOND, scheme.on_surface_variant)),
+        );
+    ending(look, lines, label, draft.can_start)
+}
+
+/// The same while nobody knows what the link leads to.
+pub(super) fn waiting(look: &Look) -> El {
+    let quiet = look.scheme.on_surface_variant;
+    let said = rune::row()
+        .min_w(0.0)
+        .grow(1.0)
+        .gap(12.0)
+        .items_center()
+        .role("status")
+        .label("Looking the link up")
+        .child(spinner(look, 16.0, look.scheme.primary))
+        .child(line("Looking the link up", type_scale::TEXT, quiet));
+    ending(look, said, "Download", false)
+}
+
+fn ending(look: &Look, said: El, label: &str, ready: bool) -> El {
     let button = Button::new(look, "start", label)
         .kind(Kind::Filled)
         .icon(&icons::DOWNLOAD)
-        .disabled(!draft.can_start)
+        .disabled(!ready)
         .on_press(start)
         .el()
         .h(look.field());
     rune::row()
         .key("act")
         .w_full()
-        .gap(look.gap())
+        .gap(24.0)
         .items_center()
-        .child(
-            rune::col()
-                .min_w(0.0)
-                .grow(1.0)
-                .child(line(said, type_scale::LABEL, scheme.on_surface))
-                .child(line(to, type_scale::META, scheme.on_surface_variant)),
-        )
+        .child(said)
         .child(button)
 }
 
@@ -591,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hint_beside_more_options_is_short_and_names_no_extra_that_is_not_there() {
+    fn the_hint_beside_more_options_names_no_extra_that_is_not_there() {
         for at in 0..16 {
             let on = |bit: u32| at & (1 << bit) != 0;
             let options = Options {
@@ -602,45 +632,89 @@ mod tests {
                 ..Options::default()
             };
             let hint = hint(&options);
-            assert!(hint.chars().count() <= 22, "{hint} is cut at 1120 wide");
             assert!(on(3) || !hint.contains("subtitles"), "{hint}");
+            assert_eq!(hint.starts_with("On: "), on(0) || on(1) || on(2) && on(3));
         }
     }
 
     #[test]
-    fn the_size_of_a_file_stands_apart_where_it_is_known() {
-        for (detail, kind, size) in [
-            ("2160p · MP4 · 512 MB", "2160p · MP4", Some("512 MB")),
+    fn what_is_known_of_a_quality_goes_into_its_columns() {
+        for (detail, good, kind, size) in [
+            ("2160p · MP4 · 512 MB", "2160p", "MP4", Some("512 MB")),
             (
                 "720p · MP4 · about 1.2 GB",
-                "720p · MP4",
+                "720p",
+                "MP4",
                 Some("about 1.2 GB"),
             ),
             (
                 "About 240 kbps · MP3 · 5.7 MB",
-                "About 240 kbps · MP3",
+                "240 kbps",
+                "MP3",
                 Some("about 5.7 MB"),
             ),
             (
                 "Uncompressed · about 900 KB",
                 "Uncompressed",
+                "",
                 Some("about 900 KB"),
             ),
-            ("129 kbps · M4A", "129 kbps · M4A", None),
-            ("MP3, plays everywhere", "MP3, plays everywhere", None),
-            ("", "", None),
+            ("129 kbps · M4A", "129 kbps", "M4A", None),
+            ("MP3, plays everywhere", "MP3, plays everywhere", "", None),
+            ("", "", "", None),
         ] {
-            assert_eq!(apart(detail), (kind, size.map(str::to_owned)));
+            let size = size.map(str::to_owned);
+            assert_eq!(facts(detail), Facts { good, kind, size }, "{detail}");
+        }
+    }
+
+    /// The core leaves out what it does not know, and has these units.
+    #[test]
+    fn a_size_is_in_its_column_whatever_else_is_known() {
+        for unit in ["B", "KB", "MB", "GB", "TB"] {
+            for about in ["", "about "] {
+                for (rest, good, kind) in [
+                    (&["1080p", "WEBM"][..], "1080p", "WEBM"),
+                    (&["129 kbps", "M4A"], "129 kbps", "M4A"),
+                    (&["M4A"], "M4A", ""),
+                    (&["Uncompressed"], "Uncompressed", ""),
+                ] {
+                    let size = format!("{about}12 {unit}");
+                    let detail = format!("{} · {size}", rest.join(" · "));
+                    let size = Some(size);
+                    assert_eq!(facts(&detail), Facts { good, kind, size }, "{detail}");
+                }
+            }
         }
     }
 
     #[test]
     fn the_foot_says_what_comes_out() {
+        let mut options = fixtures::draft_single(0, Mode::Video).options;
+        assert_eq!(result(&options), "2160p MP4, 512 MB");
+        options.format = Some("137".into());
+        assert_eq!(result(&options), "MP4, exact format 1080p");
         let mut options = fixtures::draft_single(0, Mode::Audio).options;
-        assert_eq!(summary(&options), "MP3 · Best");
-        options.preset = "audio-mp3".into();
-        assert_eq!(summary(&options), "MP3");
-        options.format = Some("140".into());
-        assert_eq!(summary(&options), "MP3 · AAC");
+        assert_eq!(result(&options), "240 kbps MP3, about 5.7 MB");
+        options.preset = "audio-wav".into();
+        options.extension = ".wav".into();
+        assert_eq!(result(&options), "Uncompressed WAV, about 37 MB");
+        for (label, detail, says) in [
+            ("Best", "The highest there is", "Best MP4"),
+            ("MP4 1080p", "Up to 1080p", "MP4 1080p"),
+            ("Balanced", "MP4, smaller file", "MP4"),
+        ] {
+            let options = Options {
+                preset: "one".into(),
+                presets: vec![Choice {
+                    value: "one".into(),
+                    label: label.into(),
+                    detail: detail.into(),
+                }],
+                extension: ".mp4".into(),
+                ..Options::default()
+            };
+            assert_eq!(result(&options), says);
+        }
     }
 }

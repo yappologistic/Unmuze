@@ -1,5 +1,7 @@
 //! Where things stand at the sizes that a window can have.
 
+use crate::theme::ratio;
+
 use super::*;
 
 #[test]
@@ -23,7 +25,7 @@ fn a_narrow_window_cuts_no_button_and_no_word_of_its_own() {
     let size = (507.0, 900.0);
     let runtime = open("playlist", size);
     let width = |key: &str| by_key(&runtime, key).unwrap().rect[2];
-    assert!(width("preset") > 300.0, "{}", width("preset"));
+    assert!(width("presets") > 300.0, "{}", width("presets"));
 
     let runtime = open("download-returning", size);
     let [first, second] = ["lately/r0", "lately/r1"].map(|key| by_key(&runtime, key).unwrap());
@@ -34,76 +36,188 @@ fn a_narrow_window_cuts_no_button_and_no_word_of_its_own() {
     assert!(!texts(&runtime).iter().any(|text| text == "Downloading"));
 }
 
-/// However much is asked, the button is at the foot of the page, and the page goes by above it.
 #[test]
-fn the_button_is_always_at_the_foot_of_the_page() {
-    for (scene, size) in [
-        ("download-video", (1120.0, 760.0)),
-        ("download-video", (507.0, 373.0)),
-        ("download-more", (1600.0, 960.0)),
-        ("playlist-5000", (760.0, 560.0)),
-    ] {
-        let mut runtime = open(scene, size);
-        let page = runtime.state.look().page();
-        let act = by_key(&runtime, "act").unwrap().rect;
-        assert!(act[0] >= page[0] && act[0] + act[2] <= page[0] + page[2]);
-        assert!(act[1] > size.1 * 0.5 && act[1] + act[3] <= page[1] + page[3]);
-        runtime.wheel(size.0 * 0.6, size.1 * 0.4, -400.0);
-        settle(&mut runtime);
-        assert_eq!(by_key(&runtime, "act").unwrap().rect, act, "{scene}");
-    }
-}
-
-#[test]
-fn both_columns_about_one_link_end_at_the_same_line() {
-    for scene in ["download-audio", "download-video", "download-german"] {
-        let mut runtime = open(scene, (1120.0, 760.0));
-        runtime.state.pages.further = false;
-        runtime.invalidate();
-        settle(&mut runtime);
-        let even = |runtime: &Runtime<State>| {
-            let end = |key: &str| {
-                let [_, y, _, height] = by_key(runtime, key).unwrap().rect;
-                y + height
+fn the_button_and_the_link_are_always_in_sight() {
+    for size in SIZES {
+        for scene in ["download-more", "playlist-5000", "download-german"] {
+            let mut runtime = open(scene, size);
+            let place = |runtime: &Runtime<State>| {
+                ["link", "start"].map(|key| by_key(runtime, key).unwrap().rect)
             };
-            let [left, right] = [end("further"), end("file")];
-            assert!((left - right).abs() < 1.0, "{scene}: {left} and {right}");
-        };
-        even(&runtime);
-        // A source with one quality alone.
-        let mut draft = Draft::clone(&runtime.state.core.draft);
-        draft.options.presets.truncate(1);
-        hear(&mut runtime, Event::Draft(draft));
-        settle(&mut runtime);
-        even(&runtime);
+            let before = place(&runtime);
+            for [_, y, _, height] in before {
+                assert!(y >= 0.0 && y + height <= size.1, "{scene} at {size:?}: {y}");
+            }
+            for _ in 0..20 {
+                runtime.wheel(size.0 * 0.5, size.1 * 0.5, -200.0);
+                runtime.frame(1.0 / 60.0);
+            }
+            settle(&mut runtime);
+            assert_eq!(place(&runtime), before, "{scene} at {size:?}");
+        }
     }
 }
 
 #[test]
-fn no_card_is_stretched_to_an_empty_one() {
-    let height = |runtime: &Runtime<State>, key: &str| by_key(runtime, key).unwrap().rect[3];
-    let mut runtime = open("download-audio", (1120.0, 760.0));
-    // The cover takes what the short title leaves.
-    let long = open("download-video", (1120.0, 760.0));
-    assert!(height(&runtime, "cover") > height(&long, "cover") + 10.0);
-
-    let file = |runtime: &Runtime<State>| by_key(runtime, "file").unwrap().rect[1];
-    let before = file(&runtime);
+fn more_options_and_the_other_kind_move_nothing_above_them() {
+    let mut runtime = open("download-video", (1120.0, 760.0));
+    let place = |runtime: &Runtime<State>, keys: &[&str]| -> Vec<[f32; 4]> {
+        let place = |key: &&str| by_key(runtime, key).unwrap().rect;
+        keys.iter().map(place).collect()
+    };
+    let form = ["cover", "mode", "presets", "file", "further", "act"];
+    let before = place(&runtime, &form);
     runtime.click("further");
     settle(&mut runtime);
-    let after = file(&runtime);
-    assert!((before - after).abs() < 1.0, "from {before} to {after}");
+    assert!(by_key(&runtime, "extras").is_some());
+    assert_eq!(place(&runtime, &form), before);
+
+    let above = ["cover", "mode", "act"];
+    let before = place(&runtime, &above);
+    let audio = fixtures::draft_single(1, Mode::Audio);
+    hear(&mut runtime, Event::Draft(audio));
+    settle(&mut runtime);
+    assert_eq!(place(&runtime, &above), before);
 }
 
 #[test]
-fn audio_and_video_take_the_same_height() {
-    let height = |scene| {
-        by_key(&open(scene, (1120.0, 760.0)), "presets")
-            .unwrap()
-            .rect[3]
-    };
-    let [audio, video] = [height("download-audio"), height("download-video")];
-    assert!((audio - video).abs() < 1.0, "{audio} and {video}");
+fn the_field_keeps_its_place_whatever_is_said_below_it() {
+    for size in SIZES {
+        let place = |scene| by_key(&open(scene, size), "link/field").unwrap().rect;
+        let empty = place("download-empty");
+        for scene in [
+            "download-typed",
+            "download-unsupported",
+            "download-failed",
+            "download-blocked",
+            "download-sent",
+            "download-returning",
+        ] {
+            assert_eq!(place(scene), empty, "{scene} at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn a_look_up_that_went_wrong_can_be_tried_again_and_a_refused_link_cannot() {
+    let mut runtime = open("download-failed", (1120.0, 760.0));
+    runtime.click("again");
+    assert_eq!(sent(&runtime), [Msg::Inspect]);
+    let runtime = open("download-blocked", (1120.0, 760.0));
+    assert!(by_key(&runtime, "again").is_none());
+    assert!(by_key(&runtime, "another").is_some());
+}
+
+#[test]
+fn the_columns_of_the_qualities_are_aligned() {
+    let runtime = open("download-video", (1120.0, 760.0));
+    let elements = runtime.elements();
+    let ends: Vec<f32> = ["512 MB", "about 64 MB", "128 MB"]
+        .iter()
+        .map(|size| {
+            let mut all = elements.iter();
+            let one = all.find(|element| element.text.as_deref() == Some(size));
+            let [x, _, width, _] = one.unwrap().rect;
+            x + width
+        })
+        .collect();
+    let row = by_key(&runtime, "presets").unwrap().rect;
+    for end in ends {
+        assert!((end - row[0] - row[2]).abs() < 1.0, "{end} and {row:?}");
+    }
+}
+
+/// The foot of the page neither covers a menu nor takes what is pressed in it.
+#[test]
+fn a_menu_that_reaches_over_the_foot_can_be_pressed_there() {
+    let mut runtime = open("download-exact", (1120.0, 760.0));
+    let [_, foot, _, _] = by_key(&runtime, "act").unwrap().rect;
+    let [x, y, width, height] = by_key(&runtime, "exact/4").unwrap().rect;
+    assert!(y + height > foot, "{y} is over the foot at {foot}");
+    let (x, y) = (x + width * 0.5, y + height - 4.0);
+    runtime.pointer_move(x, y);
+    runtime.frame(1.0 / 60.0);
+    runtime.pointer_down(x, y);
+    runtime.frame(1.0 / 60.0);
+    runtime.pointer_up(x, y);
+    runtime.frame(1.0 / 60.0);
+    assert!(
+        matches!(&*sent(&runtime), [Msg::SetFormat { id: Some(_) }]),
+        "{:?}",
+        sent(&runtime)
+    );
+}
+
+/// The link, the name, the choices and the button end at one line, however wide the window is.
+#[test]
+fn the_rows_of_a_playlist_keep_to_the_columns_below_them() {
+    for size in [(1120.0, 760.0), (1600.0, 1000.0), (2400.0, 1200.0)] {
+        let runtime = open("playlist", size);
+        let end = |key: &str| {
+            let [x, _, width, _] = by_key(&runtime, key).unwrap().rect;
+            x + width
+        };
+        let choices = end("choices");
+        for key in ["act", "link/field"] {
+            assert!((end(key) - choices).abs() < 1.0, "{key} at {size:?}");
+        }
+        let name = runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.text.as_deref() == Some("Songs for a long train ride"));
+        let [name, ..] = name.unwrap().rect;
+        let [left, ..] = by_key(&runtime, "choices").unwrap().rect;
+        assert!((name - left).abs() < 1.0, "{name} and {left} at {size:?}");
+    }
+}
+
+/// Whether a screen reader is told that the switch `key` is on.
+fn told(runtime: &Runtime<State>, key: &str) -> bool {
+    let tree = runtime.accessibility_json();
+    let mut left = vec![&tree];
+    while let Some(node) = left.pop() {
+        if node["key"] == key {
+            assert_eq!(node["role"], "switch");
+            let states = node["states"].as_array().unwrap();
+            let on = states.iter().any(|state| *state == "checked");
+            assert!(on || states.iter().any(|state| *state == "unchecked"));
+            return on;
+        }
+        left.extend(node["children"].as_array().into_iter().flatten());
+    }
+    panic!("nothing is said of {key}")
+}
+
+#[test]
+fn a_switch_looks_and_reads_as_what_holds() {
+    for dark in [false, true] {
+        let place = |on: bool| {
+            let mut runtime = open_in("playlist", (1120.0, 760.0), dark);
+            let mut draft = Draft::clone(&runtime.state.core.draft);
+            draft.options.playlist_folder = on;
+            hear(&mut runtime, Event::Draft(draft));
+            settle(&mut runtime);
+            assert_eq!(told(&runtime, "own-folder"), on);
+            let [x, y, width, height] = by_key(&runtime, "own-folder").unwrap().rect;
+            assert!(width >= 24.0 && height >= 24.0);
+            let inside: Vec<_> = runtime
+                .elements()
+                .into_iter()
+                .filter(|element| {
+                    let [left, top, _, high] = element.rect;
+                    left >= x && left < x + width && top >= y && top + high < y + height
+                })
+                .collect();
+            let [track, knob] = &inside[..] else {
+                panic!("{inside:?}")
+            };
+            let ground = runtime.state.look().sheet();
+            let seen = ratio(track.effective_fill.unwrap(), ground);
+            assert!(seen >= 3.0, "{seen} {on} {dark}");
+            knob.rect[0] - x
+        };
+        assert!(place(true) > place(false) + 10.0);
+    }
 }
 
 /// A row keeps its columns through every state, and so they stand below each other.
@@ -182,5 +296,40 @@ fn only_a_link_that_can_be_looked_up_is() {
         settle(&mut runtime);
         let check = by_key(&runtime, "check").unwrap();
         assert_eq!(check.disabled, !can_inspect);
+    }
+}
+
+/// The place that is open is read first.
+#[test]
+fn the_open_place_is_written_in_the_stronger_ink() {
+    for dark in [false, true] {
+        let mut runtime = open_in("library", (1120.0, 760.0), dark);
+        settle(&mut runtime);
+        let desk = runtime.state.look().desk();
+        let ink = |name: &str| {
+            let mut elements = runtime.elements().into_iter();
+            let written =
+                elements.find(|el| el.text.as_deref() == Some(name) && el.rect[0] < 200.0);
+            ratio(written.unwrap().text_color.unwrap(), desk)
+        };
+        for other in ["Download", "Queue", "Settings", "Help"] {
+            assert!(ink("Library") > ink(other) * 1.5, "{other} {dark}");
+        }
+    }
+}
+
+/// In the dark no shadow can be seen, and only the line tells a panel from the page.
+#[test]
+fn what_floats_has_a_line_around_it() {
+    for dark in [false, true] {
+        let mut runtime = open_in("library", (1120.0, 760.0), dark);
+        press(&mut runtime, Key::Command('k'));
+        settle(&mut runtime);
+        let look = runtime.state.look();
+        let panel = runtime.elements().into_iter().find(|element| {
+            element.effective_fill == Some(look.raised()) && element.border_color.is_some()
+        });
+        let line = panel.expect("a line").border_color.unwrap();
+        assert!(ratio(line, look.raised()) > 1.1, "{dark}");
     }
 }

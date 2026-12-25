@@ -26,7 +26,7 @@ use self::pick::Anchor;
 use self::running::Runs;
 
 /// How many files the Download page shows again.
-const RECENT: usize = 3;
+const RECENT: usize = 5;
 
 /// What went into the queue last, for the line that says so on the page it came from.
 #[derive(Clone, Debug, PartialEq, Eq)]

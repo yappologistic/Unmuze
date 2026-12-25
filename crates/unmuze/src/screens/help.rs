@@ -170,7 +170,7 @@ fn links(look: &Look) -> El {
         .flex_wrap()
         .child(link(
             "help/issues",
-            &icons::EDIT,
+            &icons::PENCIL,
             "Report a problem",
             ISSUES,
         ))
@@ -181,5 +181,5 @@ fn links(look: &Look) -> El {
             "All versions",
             RELEASES,
         ))
-        .child(link("help/source", &icons::PUBLIC, "Source code", SOURCE))
+        .child(link("help/source", &icons::GLOBE, "Source code", SOURCE))
 }

@@ -139,8 +139,8 @@ pub(crate) fn thumbnail(
         return frame.pixels_fit(picture.pixels(), SurfaceFit::Fill);
     }
     let sign = match mode {
-        Mode::Audio => &icons::MUSIC_NOTE_FILLED,
-        Mode::Video => &icons::MOVIE_FILLED,
+        Mode::Audio => &icons::MUSIC,
+        Mode::Video => &icons::FILM,
     };
     let side = (height * 0.45).clamp(18.0, 48.0);
     frame.child(rune::icon(sign, side).color(scheme.on_surface_variant.alpha(0.6)))

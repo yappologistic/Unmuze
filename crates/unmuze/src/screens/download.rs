@@ -1,49 +1,47 @@
 //! The page a link is put in, and what is asked about it before it goes into the queue.
 
-use rune::{Align, Color, Cx, El, GridTrack, Icon, InputCause, LiveRegion, Transition, Tx};
-use rusty_glass::material3::shape;
+use rune::{Color, Cx, El, InputCause, LiveRegion, TextStyle, Transition, Tx};
 use unmuze_link::protocol::{Draft, DraftStage, Media, Msg, Problem, Record};
 
-use super::more::see_through;
 use super::names::{name, title};
-use super::options::{abreast, file, foot, format, further, quality_height};
+use super::options::{
+    LABEL, NUMBERS, folder, foot, format, further, name as file_name, pressed, waiting,
+};
 use super::{Sent, playlist};
 use crate::app::{Page, State};
 use crate::icons;
-use crate::theme::Look;
+use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
-    Button, Frame, IconButton, Kind, RING, TextField, badge, card, line, list_row, mascot, section,
-    setup, skeleton, spinner, thumbnail, words,
+    Button, Frame, IconButton, Kind, TextField, badge, hairline, line, mascot, renewal, section,
+    setup, skeleton, thumbnail, words,
 };
 
 /// The key of the link field.
 pub(crate) const LINK: &str = "link";
 
 /// Where links may come from, as people know the names.
-const SOURCES: [(&Icon, &str); 6] = [
-    (&icons::SMART_DISPLAY, "YouTube"),
-    (&icons::CLOUD, "SoundCloud"),
-    (&icons::MUSIC_NOTE, "TikTok"),
-    (&icons::PHOTO_CAMERA, "Instagram"),
-    (&icons::ALTERNATE_EMAIL, "Twitter/X"),
-    (&icons::KEEP, "Pinterest"),
-];
+const SOURCES: &str = "Works with YouTube, SoundCloud, TikTok, Instagram, Twitter/X and Pinterest";
 
-/// The height of the picture of what a link leads to, where it is large.
-const COVER: f32 = 208.0;
-
-/// The widest the page gets: a picture beside the options.
-pub(super) const WIDEST: f32 = 1080.0;
-/// From this width of the content on, two columns stand beside each other.
-const TWO: f32 = 820.0;
-/// The width of the narrower one.
-pub(super) const SIDE: f32 = 376.0;
-/// The width of the picture where it stands beside the words.
-const SMALL: f32 = 208.0;
+/// The widest the page gets.
+pub(super) const WIDEST: f32 = 1360.0;
+/// From this width of the content on, what a link leads to stands beside the choices.
+const TWO: f32 = 600.0;
+/// Points between the two.
+pub(super) const APART: f32 = 40.0;
+/// Points between the edge of a button without a fill and its words, which stand at the edge of the
+/// page.
+const TEXT_PAD: f32 = 10.0;
+/// The widest the page with nothing but the field gets.
+const ALONE: f32 = 640.0;
 
 pub(super) fn is_wide(look: &Look) -> bool {
     look.room(WIDEST) >= TWO
+}
+
+/// The width of the narrower of two regions.
+pub(super) fn narrower(look: &Look) -> f32 {
+    (look.room(WIDEST) * 0.36).clamp(216.0, 400.0).round()
 }
 
 pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
@@ -51,9 +49,9 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     let look = &*look;
     let draft = &*state.core.draft;
     match draft.stage {
-        DraftStage::Empty => hero(state, look, draft),
+        // A link that cannot be read is said to be so where it was typed.
+        DraftStage::Empty | DraftStage::Blocked => start(state, look, draft),
         DraftStage::Checking => checking(state, look),
-        DraftStage::Blocked => blocked(state, look, draft),
         DraftStage::Single => single(state, look, draft),
         DraftStage::Playlist => playlist::view(state, look, draft),
     }
@@ -81,27 +79,28 @@ fn clear(state: &mut State, tx: &mut Tx) {
 }
 
 /// The link, over every state of the page.
-pub(super) fn link(state: &State, look: &Look) -> El {
+fn link(state: &State, look: &Look) -> El {
     let draft = &*state.core.draft;
-    let (height, widest) = if draft.stage == DraftStage::Empty {
-        (look.field() + 12.0, WIDEST)
+    let alone = matches!(draft.stage, DraftStage::Empty | DraftStage::Blocked);
+    let fill = look.scheme.surface_container_highest;
+    // One filled button at a time: without the tools nothing else helps.
+    let main = if setup(state, look).is_some() {
+        Kind::Tonal
     } else {
-        // Here it is at the top of the page.
-        (look.field(), look.room(WIDEST))
+        Kind::Filled
     };
-    let fill = look.scheme.surface_container_high;
     let mut end = rune::row().items_center().gap(4.0);
     if state.pages.link.text().is_empty() {
         end = end.child(
             Button::new(look, "paste", "Paste")
-                .kind(Kind::Filled)
-                .icon(&icons::CONTENT_PASTE)
+                .kind(main)
+                .icon(&icons::CLIPBOARD_PASTE)
                 .on_press(paste)
                 .el(),
         );
     } else {
         end = end.child(
-            IconButton::new(look, "clear", &icons::CLOSE, "Clear the link")
+            IconButton::new(look, "clear", &icons::X, "Clear the link")
                 .ground(fill)
                 .on_press(clear)
                 .el(),
@@ -109,8 +108,7 @@ pub(super) fn link(state: &State, look: &Look) -> El {
         end = end.children(match draft.stage {
             DraftStage::Empty => Some(
                 Button::new(look, "check", "Check")
-                    .kind(Kind::Filled)
-                    .icon(&icons::SEARCH)
+                    .kind(main)
                     .ground(fill)
                     .disabled(!draft.can_inspect)
                     .on_press(|state: &mut State| state.send(Msg::Inspect))
@@ -118,144 +116,215 @@ pub(super) fn link(state: &State, look: &Look) -> El {
             ),
             DraftStage::Checking => Some(
                 Button::new(look, "cancel", "Cancel")
+                    .kind(Kind::Text)
+                    .ground(fill)
                     .on_press(|state: &mut State| state.send(Msg::CancelInspect))
                     .el(),
             ),
             _ => None,
         });
     }
-    TextField::new(look, LINK, &state.pages.link.edit, "Link")
-        .placeholder("Paste a link here")
+    let field = TextField::new(look, LINK, &state.pages.link.edit, "Link")
+        .placeholder("https://")
         .icon(&icons::LINK)
-        .height(height)
+        .height(if alone { 48.0 } else { look.field() })
         .fill(fill)
-        .trailing(end)
+        .trailing(end);
+    field
         .el(
             |state: &mut State| &mut state.pages.link.edit,
             typed,
             |state: &mut State, _| state.send(Msg::Inspect),
         )
         .w_full()
-        .max_w(widest)
 }
 
-/// Nothing is looked up yet: the field, and what happens next.
-fn hero(state: &State, look: &Look, draft: &Draft) -> El {
+/// Nothing is looked up yet: the field, and what was saved last.
+fn start(state: &State, look: &Look, draft: &Draft) -> El {
+    let scheme = &look.scheme;
+    let tools = setup(state, look);
+    let head = rune::row()
+        .w_full()
+        .gap(12.0)
+        .mb(16.0)
+        .items_center()
+        .child(mascot(look, 32.0))
+        .child(
+            words(
+                "Paste a link to save it",
+                type_scale::TITLE,
+                scheme.on_surface,
+            )
+            .grow(1.0)
+            .role("heading"),
+        );
+    let missing = tools.is_some();
+    let column = rune::col()
+        .w_full()
+        .max_w(ALONE)
+        .children(tools.map(|tools| tools.mb(40.0)))
+        .child(head)
+        .child(link(state, look))
+        .child(match &draft.problem {
+            // Only what was asked for and went wrong. While a link is typed one line is enough.
+            Some(problem) if draft.can_inspect || draft.stage == DraftStage::Blocked => {
+                trouble(look, draft, problem)
+            }
+            _ => said(state, look, draft),
+        })
+        .children((!missing && !state.pages.recent.is_empty()).then(|| lately(state, look)))
+        .children(renewal(state, look).map(|renewal| renewal.mt(24.0)));
+    // The field keeps its place whatever is said below it.
+    let above = if missing {
+        16.0
+    } else {
+        (look.height * 0.16).max(16.0)
+    };
+    Frame::new(state, look, "download", "")
+        .widest(WIDEST)
+        .el(rune::col().w_full().items_center().pt(above).child(column))
+}
+
+/// The line below the field. It is always there, so that nothing moves while a link is typed.
+fn said(state: &State, look: &Look, draft: &Draft) -> El {
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
-    // In a low window the cat sits beside the words and not over them.
-    let low = look.height < LOW || setup(state, look).is_some();
-    let align = if low { Align::Start } else { Align::Center };
-    let title = words(
-        "Keep what you love",
-        if look.is_wide() {
-            type_scale::DISPLAY_SMALL_EMPHASIZED
-        } else {
-            type_scale::HEADLINE_LARGE_EMPHASIZED
-        },
-        scheme.on_surface,
-    )
-    .align(align)
-    .role("heading");
-    let body = words(
-        "Paste a link to the sound or video you want to keep.",
-        type_scale::BODY_LARGE,
-        quiet,
-    )
-    .align(align);
-    let head = if low {
-        rune::row()
-            .max_w(FIELD)
-            .gap(20.0)
-            .items_center()
-            .child(mascot(look, 80.0))
-            .child(
-                rune::col()
-                    .min_w(0.0)
-                    .grow(1.0)
-                    .gap(4.0)
-                    .child(title)
-                    .child(body),
-            )
-    } else {
-        rune::col()
-            .items_center()
-            .gap(8.0)
-            .child(mascot(look, 112.0).mb(12.0))
-            .child(title)
-            .child(body)
-    };
-    let focused = state.pages.link.edit.focused;
-    let mut column = rune::col()
+    let line_below = rune::row()
+        .key("said")
         .w_full()
-        .max_w(720.0)
+        .min_h(48.0)
+        .py(8.0)
+        .gap(8.0)
         .items_center()
-        .child(head.w_full())
-        .child(
-            // It opens up a little for whoever is in it.
-            rune::row()
-                .w_full()
-                .max_w(if focused { FIELD + 24.0 } else { FIELD })
-                .mt(28.0)
-                .motion(look.motion.default_spatial)
-                .child(link(state, look)),
-        )
-        .child(hint(look, draft).max_w(FIELD));
-    if draft.can_inspect
-        && let Some(problem) = &draft.problem
-    {
-        let again = Button::new(look, "again", "Try again")
-            .icon(&icons::REFRESH)
-            .on_press(|state: &mut State| state.send(Msg::Inspect))
-            .el();
-        column = column.child(
-            trouble(look, &icons::CLOUD_OFF, problem, again)
-                .mt(16.0)
-                .max_w(FIELD),
-        );
-    } else {
-        let sent = state.pages.sent.as_ref();
-        column = column
-            .children(sent.map(|sent| went(look, sent).mt(8.0).mb(40.0).max_w(FIELD)))
-            .child(sources(look))
-            .child(if state.pages.recent.is_empty() {
-                steps(look)
-            } else {
-                lately(state, look)
-            });
+        .live_region(LiveRegion::Polite);
+    if let Some(sent) = &state.pages.sent {
+        return went(look, line_below, sent);
     }
-    Frame::new(state, look, "download", "")
-        .centred()
-        .el(rune::col().w_full().items_center().child(column))
+    let (icon, text, ink, sign) = match &draft.problem {
+        _ if draft.can_inspect => (
+            Some(&icons::CHECK),
+            format!("{} link", draft.platform_label),
+            quiet,
+            quiet,
+        ),
+        Some(problem) => (
+            Some(&icons::CIRCLE_ALERT),
+            format!("{} {}", problem.message, problem.suggestion),
+            scheme.on_surface,
+            scheme.error,
+        ),
+        None => (None, SOURCES.to_owned(), quiet, quiet),
+    };
+    line_below
+        .children(icon.map(|icon| rune::icon(icon, 18.0).color(sign)))
+        .child(words(text, type_scale::TEXT, ink).grow(1.0))
 }
 
-/// Below this width there is no room for two things beside each other. Large text makes a small
-/// window that narrow.
-pub(super) const NARROW: f32 = 560.0;
-/// The width of the field, and of what stands below it.
-const FIELD: f32 = 680.0;
-/// Below this height the hero is laid out flat.
-const LOW: f32 = 680.0;
+/// It is in the queue now, and the field is free again.
+fn went(look: &Look, row: El, sent: &Sent) -> El {
+    let scheme = &look.scheme;
+    let detail = match sent.items {
+        0 => "In the queue".to_owned(),
+        1 => "1 item is in the queue".to_owned(),
+        items => format!("{items} items are in the queue"),
+    };
+    let show = Button::new(look, "show-queue", "Show queue")
+        .kind(Kind::Text)
+        .ground(super::more::see_through(scheme.on_surface))
+        .on_press(|state: &mut State| state.go(Page::Queue))
+        .el()
+        .mr(-TEXT_PAD);
+    row.child(rune::icon(&icons::CIRCLE_CHECK, 18.0).color(scheme.on_surface_variant))
+        .child(
+            line(&*sent.title, type_scale::LABEL, scheme.on_surface)
+                .min_w(0.0)
+                .help_when_truncated(&*sent.title),
+        )
+        .child(
+            rune::text(detail)
+                .font(type_scale::TEXT)
+                .color(scheme.on_surface_variant)
+                .nowrap(),
+        )
+        .child(rune::el().grow(1.0))
+        .child(show)
+}
+
+/// Why a link leads to nothing, and what to do about it.
+fn trouble(look: &Look, draft: &Draft, problem: &Problem) -> El {
+    let scheme = &look.scheme;
+    let quiet = scheme.on_surface_variant;
+    let again = draft.can_inspect.then(|| {
+        Button::new(look, "again", "Try again")
+            .kind(Kind::Filled)
+            .icon(&icons::REFRESH_CW)
+            .on_press(|state: &mut State| state.send(Msg::Inspect))
+            .el()
+    });
+    let another = Button::new(look, "another", "Try another link")
+        .kind(Kind::Outlined)
+        .on_press(clear)
+        .el();
+    let text = |text: &str, font, ink| words(text, font, ink);
+    let message = text(&problem.message, type_scale::LABEL, scheme.on_surface);
+    let suggestion = (!problem.suggestion.is_empty())
+        .then(|| text(&problem.suggestion, type_scale::TEXT, quiet));
+    rune::row()
+        .key("problem")
+        .w_full()
+        .pt(16.0)
+        .gap(12.0)
+        .items_start()
+        .role("alert")
+        .child(rune::icon(&icons::CIRCLE_ALERT, 20.0).color(scheme.error))
+        .child(
+            rune::col()
+                .min_w(0.0)
+                .grow(1.0)
+                .gap(2.0)
+                .child(message)
+                .children(suggestion)
+                .child(
+                    rune::row()
+                        .mt(14.0)
+                        .gap(8.0)
+                        .flex_wrap()
+                        .children(again)
+                        .child(another),
+                ),
+        )
+}
 
 /// The newest files, to open them or to go where the others are.
 fn lately(state: &State, look: &Look) -> El {
     let scheme = &look.scheme;
-    let recent = &state.pages.recent;
+    let quiet = scheme.on_surface_variant;
     let all = Button::new(look, "to-library", "See all")
         .kind(Kind::Text)
-        .ground(see_through(scheme.primary))
+        .ground(super::more::see_through(scheme.on_surface))
         .on_press(|state: &mut State| state.go(Page::Library))
-        .el();
+        .el()
+        .mr(-TEXT_PAD);
+    // Where there is little room the name matters more than the day.
+    let day = look.room(ALONE) >= 480.0;
     let one = |record: &Record| {
         let id = record.id.clone();
-        list_row(look, look.row(), false)
+        let mut spoken = vec![&*record.title];
+        spoken.extend((!record.creator.is_empty()).then_some(&*record.creator));
+        spoken.extend(day.then_some(&*record.saved_label));
+        let mut said = rune::col().min_w(0.0).grow(1.0).child(name(
+            &record.title,
+            type_scale::TEXT,
+            scheme.on_surface,
+        ));
+        if !record.creator.is_empty() {
+            said = said.child(name(&record.creator, type_scale::META, quiet));
+        }
+        pressed(look, look.row(), false)
             .key(format!("lately/{}", record.id))
-            .focus_ring(RING[0], RING[1], scheme.primary)
             .role("button")
-            .label(format!("{} {}", record.title, record.format_label))
+            .label(spoken.join(" "))
             .description("Opens the file")
-            .focusable(true)
-            .press_on_return()
             .on_press(move |state: &mut State| {
                 let id = id.clone();
                 state.send(Msg::OpenFile { id });
@@ -264,413 +333,230 @@ fn lately(state: &State, look: &Look) -> El {
                 state,
                 look,
                 &record.thumbnail,
-                [64.0, 36.0],
+                small(look),
                 record.mode,
             ))
-            .child(
-                rune::col()
-                    .min_w(0.0)
-                    .grow(1.0)
-                    .child(name(
-                        &record.title,
-                        type_scale::TITLE_SMALL,
-                        scheme.on_surface,
-                    ))
-                    .child(line(
-                        &*record.format_label,
-                        type_scale::BODY_SMALL,
-                        scheme.on_surface_variant,
-                    )),
-            )
+            .child(said)
+            .children(day.then(|| line(&*record.saved_label, SMALL, quiet).nowrap()))
     };
     rune::col()
         .key("lately")
         .w_full()
-        .max_w(FIELD)
         .mt(24.0)
         .gap(4.0)
         .child(section(look, "Lately saved", all))
-        .child(rune::col().w_full().children(recent.iter().map(one)))
+        .children(state.pages.recent.iter().map(one))
 }
 
-/// One line below the field that is always there, so that nothing moves while a link is typed.
-fn hint(look: &Look, draft: &Draft) -> El {
-    let scheme = &look.scheme;
-    let (icon, text, ink) = match &draft.problem {
-        _ if draft.can_inspect => (
-            Some(&icons::CHECK_CIRCLE_FILLED),
-            format!("{} link", draft.platform_label),
-            scheme.primary,
-        ),
-        Some(problem) => (
-            Some(&icons::ERROR_FILLED),
-            format!("{} {}", problem.message, problem.suggestion),
-            scheme.error,
-        ),
-        None => (None, String::new(), scheme.on_surface_variant),
-    };
-    rune::row()
-        .key("hint")
-        .w_full()
-        .min_h(40.0)
-        .pt(10.0)
-        .px(16.0)
-        .gap(8.0)
-        .items_start()
-        .live_region(LiveRegion::Polite)
-        .children(icon.map(|icon| rune::icon(icon, 18.0).mt(1.0).color(ink)))
-        .child(words(text, type_scale::BODY_MEDIUM, ink).grow(1.0))
-}
+/// Small numbers that stand below each other.
+pub(super) const SMALL: TextStyle = TextStyle {
+    features: NUMBERS.features,
+    ..type_scale::META
+};
 
-fn sources(look: &Look) -> El {
-    let scheme = &look.scheme;
-    rune::row()
-        .w_full()
-        .mt(8.0)
-        .justify_center()
-        .flex_wrap()
-        .gaps(6.0, 8.0)
-        .role("list")
-        .label("Where links may come from")
-        .children(SOURCES.map(|(icon, name)| {
-            rune::row()
-                .h(32.0)
-                .pl(8.0)
-                .pr(12.0)
-                .gap(6.0)
-                .items_center()
-                .radius(shape::full(32.0))
-                .fill(scheme.surface_container_low)
-                .role("listitem")
-                .child(rune::icon(icon, 18.0).color(scheme.primary))
-                .child(line(
-                    name,
-                    type_scale::LABEL_LARGE,
-                    scheme.on_surface_variant,
-                ))
-        }))
-}
-
-fn steps(look: &Look) -> El {
-    let scheme = &look.scheme;
-    let step = |icon: &'static Icon, title: &str, body: &str| {
-        let sign = rune::row()
-            .size(40.0, 40.0)
-            .center()
-            .mb(8.0)
-            .radius(shape::full(40.0))
-            .fill(scheme.surface_container_high)
-            .child(rune::icon(icon, 20.0).color(scheme.primary));
-        rune::col()
-            .min_w(0.0)
-            .items_center()
-            .gap(4.0)
-            .child(sign)
-            .child(words(title, type_scale::TITLE_SMALL, scheme.on_surface).align(Align::Center))
-            .child(
-                words(body, type_scale::BODY_SMALL, scheme.on_surface_variant).align(Align::Center),
-            )
-    };
-    rune::row()
-        .w_full()
-        .mt(32.0)
-        .grid_columns(&[GridTrack::new(0.0, 1.0); 3])
-        .gap(24.0)
-        .child(step(
-            &icons::SEARCH,
-            "Unmuze looks it up",
-            "One item or a whole playlist.",
-        ))
-        .child(step(
-            &icons::TUNE,
-            "You choose",
-            "Audio or video, and how good.",
-        ))
-        .child(step(
-            &icons::FOLDER,
-            "It lands in your folder",
-            "On this computer only.",
-        ))
-}
-
-/// It is in the queue now, and the field is free again.
-fn went(look: &Look, sent: &Sent) -> El {
-    let scheme = &look.scheme;
-    let detail = match sent.items {
-        0 => "In the queue".to_owned(),
-        1 => "1 item is in the queue".to_owned(),
-        items => format!("{items} items are in the queue"),
-    };
-    let said = rune::col()
-        .min_w(0.0)
-        .grow(1.0)
-        .child(name(
-            &sent.title,
-            type_scale::TITLE_MEDIUM,
-            scheme.on_surface,
-        ))
-        .child(line(
-            detail,
-            type_scale::BODY_MEDIUM,
-            scheme.on_surface_variant,
-        ));
-    let show = Button::new(look, "show-queue", "Show queue")
-        .on_press(|state: &mut State| state.go(Page::Queue))
-        .el();
-    rune::row()
-        .key("sent")
-        .w_full()
-        .pl(20.0)
-        .pr(12.0)
-        .py(12.0)
-        .gap(16.0)
-        .items_center()
-        .radius(shape::LARGE_INCREASED)
-        .fill(scheme.surface_container_low)
-        .live_region(LiveRegion::Polite)
-        .child(rune::icon(&icons::CHECK_CIRCLE_FILLED, 24.0).color(scheme.primary))
-        .child(said)
-        .child(show)
-}
-
-/// Something is wrong, in words, and what to do about it.
-fn trouble(look: &Look, icon: &'static Icon, problem: &Problem, action: El) -> El {
-    let scheme = &look.scheme;
-    let sign = rune::row()
-        .size(48.0, 48.0)
-        .center()
-        .radius(shape::LARGE)
-        .fill(scheme.error_container)
-        .child(rune::icon(icon, 24.0).color(scheme.on_error_container));
-    let mut said = rune::col().min_w(0.0).grow(1.0).gap(4.0).child(words(
-        &*problem.message,
-        type_scale::TITLE_MEDIUM,
-        scheme.on_surface,
-    ));
-    if !problem.suggestion.is_empty() {
-        said = said.child(words(
-            &*problem.suggestion,
-            type_scale::BODY_MEDIUM,
-            scheme.on_surface_variant,
-        ));
+/// The size of the picture in such a row.
+pub(super) fn small(look: &Look) -> [f32; 2] {
+    if look.compact {
+        [50.0, 28.0]
+    } else {
+        [64.0, 36.0]
     }
-    let said = said.child(rune::row().mt(12.0).child(action));
-    card(look).key("problem").role("alert").child(
+}
+
+/// The page with a link in it: the link at its head, and the main button at its foot.
+/// `controls` is a row that stays below the link.
+pub(super) fn page(state: &State, look: &Look, controls: Option<El>, foot: El, content: El) -> El {
+    let tools = setup(state, look).map(|tools| tools.mb(32.0));
+    let mut frame = Frame::new(state, look, "download", "")
+        .widest(WIDEST)
+        .head(link(state, look).max_w(WIDEST))
+        .foot(foot.max_w(WIDEST));
+    if let Some(controls) = controls {
+        frame = frame.bar(controls.max_w(WIDEST));
+    }
+    frame.el(rune::col()
+        .w_full()
+        .children(tools)
+        .child(content.transition(Transition::opacity())))
+}
+
+/// What a link leads to beside the choices, or above them where there is no room.
+fn regions(look: &Look, about: El, form: El) -> El {
+    if is_wide(look) {
+        rune::row()
+            .w_full()
+            .gap(APART)
+            .items_start()
+            .child(about.w(narrower(look)))
+            .child(form.min_w(0.0).grow(1.0))
+    } else {
+        rune::col().w_full().gap(24.0).child(about).child(form)
+    }
+}
+
+/// The size of the picture of what a link leads to.
+fn cover(look: &Look) -> [f32; 2] {
+    let width = if is_wide(look) { narrower(look) } else { 160.0 };
+    [width, (width * 9.0 / 16.0).round()]
+}
+
+/// The picture with the words below it, or beside it where there is no room for two regions.
+fn beside(look: &Look, picture: El, said: El) -> El {
+    if is_wide(look) {
+        rune::col().gap(16.0).child(picture).child(said.w_full())
+    } else {
         rune::row()
             .w_full()
             .gap(16.0)
-            .items_start()
-            .child(sign)
-            .child(said),
-    )
-}
-
-fn frame<'a>(state: &'a State, look: &'a Look) -> Frame<'a> {
-    Frame::new(state, look, "download", "").widest(WIDEST)
-}
-
-fn blocked(state: &State, look: &Look, draft: &Draft) -> El {
-    let problem = draft.problem.clone().unwrap_or_default();
-    let another = Button::new(look, "another", "Try another link")
-        .icon(&icons::LINK)
-        .on_press(clear)
-        .el();
-    frame(state, look).el(rune::col()
-        .w_full()
-        .gap(look.between())
-        .child(link(state, look))
-        .child(trouble(look, &icons::BLOCK, &problem, another)))
+            .items_center()
+            .child(picture)
+            .child(said.grow(1.0))
+    }
 }
 
 /// The same shapes as the answer has, so that little moves when it comes.
 fn checking(state: &State, look: &Look) -> El {
-    let scheme = &look.scheme;
-    let bars = rune::col()
-        .min_w(0.0)
-        .gap(12.0)
-        .child(skeleton(look, [240.0, 20.0]))
-        .child(skeleton(look, [140.0, 16.0]));
-    let said = rune::row()
-        .gap(12.0)
-        .items_center()
-        .role("status")
-        .label("Looking the link up")
-        .child(spinner(look, 20.0, scheme.primary))
-        .child(line(
-            "Looking the link up",
-            type_scale::BODY_LARGE,
-            scheme.on_surface_variant,
-        ));
-    let inset = look.inset();
-    let first = if is_wide(look) {
-        leaf(look)
-            .child(skeleton(look, large()).radius(0.0))
-            .child(bars.px(inset).child(said))
+    let bar = |width: f32, height: f32| skeleton(look, [width, height]);
+    let room = look.room(WIDEST);
+    let form_width = if is_wide(look) {
+        room - narrower(look) - APART
     } else {
-        leaf(look).child(
-            rune::row()
-                .w_full()
-                .gap(20.0)
-                .items_center()
-                .child(skeleton(look, small()).radius(0.0))
-                .child(bars.pr(inset).grow(1.0).child(said)),
-        )
+        room
     };
-    let list = rune::col()
-        .w_full()
-        .gap(2.0)
-        .clip_rounded(shape::LARGE)
-        .children((0..QUALITIES / abreast(look, QUALITIES)).map(|_| {
-            rune::el()
-                .w_full()
-                .h(quality_height(look))
-                .radius(shape::EXTRA_SMALL)
-                .fill(scheme.surface_container_high)
-        }));
-    let modes = rune::el()
-        .w_full()
-        .h(look.control())
-        .radius(shape::full(look.control()))
-        .fill(scheme.surface_container_high);
-    let options = card(look).a11y_hidden().child(modes).child(list);
-    frame(state, look).el(rune::col()
-        .w_full()
-        .gap(look.between())
-        .child(link(state, look))
-        .child(
-            columns(look, first, options)
-                .key("checking")
-                .transition(Transition::opacity()),
-        ))
-}
-
-/// As many as audio has.
-const QUALITIES: usize = 6;
-
-/// The size of the picture in the narrower column.
-fn large() -> [f32; 2] {
-    [SIDE, COVER]
-}
-
-/// The same where it stands beside the words.
-fn small() -> [f32; 2] {
-    [SMALL, SMALL * 9.0 / 16.0]
-}
-
-/// A card that a picture fills from edge to edge at its top or its start.
-fn leaf(look: &Look) -> El {
-    rune::col()
-        .w_full()
-        .pb(if is_wide(look) { look.inset() } else { 0.0 })
-        .gap(look.gap())
-        .clip_rounded(look.corner())
-        .radius(look.corner())
-        .fill(look.scheme.surface_container_low)
-}
-
-/// Two columns beside each other, or one after the other where there is no room.
-fn columns(look: &Look, first: El, second: El) -> El {
-    if is_wide(look) {
+    let said = rune::col()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(bar(240.0, 16.0))
+        .child(bar(128.0, 14.0));
+    let picture = skeleton(look, cover(look))
+        .key("cover")
+        .radius(corner::MENU);
+    let row = |width: f32| {
         rune::row()
             .w_full()
-            .gap(look.between())
-            .items_start()
-            .child(first.w(SIDE))
-            .child(second.min_w(0.0).grow(1.0))
-    } else {
-        rune::col()
+            .h(look.row_line())
+            .gap(12.0)
+            .items_center()
+            .child(bar(16.0, 16.0))
+            .child(bar(width, 12.0))
+            .child(rune::el().grow(1.0))
+            .child(bar(56.0, 12.0))
+    };
+    let field = || {
+        rune::row()
             .w_full()
-            .gap(look.between())
-            .child(first)
-            .child(second)
-    }
+            .h(look.control())
+            .items_center()
+            .child(bar(40.0, 12.0))
+            .child(rune::el().grow(1.0))
+            .child(bar(form_width - LABEL, look.control()).radius(corner::CONTROL))
+    };
+    let modes = rune::row()
+        .w_full()
+        .h(look.row_line())
+        .gap(20.0)
+        .items_center()
+        .children([64.0, 64.0].map(|width| bar(width, 12.0)));
+    let modes = rune::col().w_full().child(modes).child(hairline(look));
+    let form = rune::col()
+        .w_full()
+        .gap(16.0)
+        .child(
+            rune::col().w_full().gap(8.0).child(modes).child(
+                rune::col()
+                    .w_full()
+                    .children([96.0, 144.0, 80.0, 112.0].map(row)),
+            ),
+        )
+        .child(hairline(look))
+        .child(rune::col().w_full().gap(8.0).child(field()).child(field()));
+    let content = regions(look, beside(look, picture, said), form)
+        .key("checking")
+        .a11y_hidden();
+    page(state, look, None, waiting(look), content)
 }
 
 fn single(state: &State, look: &Look, draft: &Draft) -> El {
     let options = &draft.options;
     let media = draft.media.clone().unwrap_or_default();
-    let between = look.between();
-    let about = about(state, look, draft, &media);
-    let format = format(look, options);
-    let file = file(state, look, options);
-    let further = further(state, look, options);
-    let stack = || rune::col().w_full().gap(between);
-    let wide = is_wide(look);
-    let page = if wide {
-        // The first card of the shorter column takes up the difference. The extras, once open,
-        // are so much higher that it would be an empty card.
-        let format = if state.pages.further {
-            format
-        } else {
-            format.grow(1.0)
-        };
-        columns(
-            look,
-            stack().child(about.grow(1.0)).child(further),
-            stack().child(format).child(file),
-        )
-        .items_stretch()
-    } else {
-        stack()
-            .child(about)
-            .child(format)
-            .child(file)
-            .child(further)
-    };
-    let page = stack()
-        .child(link(state, look))
-        .child(page.key("found").transition(Transition::opacity()));
-    frame(state, look).foot(foot(look, draft)).el(page)
+    let place = rune::col()
+        .key("file")
+        .w_full()
+        .gap(8.0)
+        .child(file_name(state, look, options))
+        .child(folder(look, options, true));
+    let form = rune::col()
+        .w_full()
+        .gap(16.0)
+        .child(format(look, options))
+        .child(hairline(look))
+        .child(place)
+        .child(hairline(look))
+        .child(further(state, look, options).mt(-8.0));
+    let content = regions(look, about(state, look, draft, &media), form).key("found");
+    page(state, look, None, foot(look, draft), content)
 }
 
-/// What the link leads to: its picture, with where it is from and how long it is on it, its name
-/// and who made it.
+/// What the link leads to: its picture, its name, who made it, how long it is, and where it is.
 fn about(state: &State, look: &Look, draft: &Draft, media: &Media) -> El {
+    let picture = thumbnail(
+        state,
+        look,
+        &media.thumbnail,
+        cover(look),
+        draft.options.mode,
+    )
+    .radius(corner::MENU)
+    .key("cover");
+    let facts = [
+        ("Length", &*media.duration),
+        ("Source", &*draft.platform_label),
+    ];
+    beside(
+        look,
+        picture,
+        named(look, &media.title, &media.creator, &facts),
+    )
+}
+
+/// A name with what is known of it.
+fn named(look: &Look, called: &str, creator: &str, facts: &[(&str, &str)]) -> El {
+    let ink = look.scheme.on_surface;
+    rune::col()
+        .min_w(0.0)
+        .child(title(
+            called,
+            type_scale::TITLE,
+            ink,
+            if is_wide(look) { 3 } else { 2 },
+        ))
+        .child(known(look, creator, facts))
+}
+
+/// Who something is by, and a line for each fact that is known.
+pub(super) fn known(look: &Look, creator: &str, facts: &[(&str, &str)]) -> El {
     let scheme = &look.scheme;
-    let title = title(
-        &media.title,
-        type_scale::TITLE_LARGE_EMPHASIZED,
-        scheme.on_surface,
-        2,
-    );
-    let mut said = rune::col().min_w(0.0).gap(4.0).child(title);
-    if !media.creator.is_empty() {
-        said = said.child(name(
-            &media.creator,
-            type_scale::BODY_MEDIUM,
-            scheme.on_surface_variant,
-        ));
-    }
+    let quiet = scheme.on_surface_variant;
+    let creator = (!creator.is_empty()).then(|| name(creator, type_scale::TEXT, quiet).mt(2.0));
     let wide = is_wide(look);
-    let size = if wide { large() } else { small() };
-    let picture = thumbnail(state, look, &media.thumbnail, size, draft.options.mode)
-        .radius(0.0)
-        .h_full();
-    let platform = over(&draft.platform_label).pin(Some(12.0), None, None, Some(12.0));
-    let duration = (!media.duration.is_empty())
-        .then(|| over(&media.duration).pin(None, None, Some(12.0), Some(12.0)));
-    let cover = rune::el()
-        .key("cover")
-        .w(size[0])
-        .min_h(size[1])
-        .child(picture)
-        .child(platform)
-        .children(duration);
-    if wide {
-        leaf(look)
-            // It takes what a short title leaves free.
-            .child(cover.grow(1.0))
-            .child(said.w_full().px(look.inset()))
+    let known = facts.iter().filter(|(_, fact)| !fact.is_empty());
+    let known = known.map(|(what, fact)| {
+        let what = line(*what, type_scale::SECOND, quiet);
+        rune::row()
+            .gap(8.0)
+            .child(if wide { what.w(56.0) } else { what })
+            .child(line(*fact, type_scale::SECOND, scheme.on_surface))
+    });
+    // One below the other, or in one line where the height counts.
+    let facts = if wide {
+        rune::col().gap(4.0)
     } else {
-        leaf(look).child(
-            rune::row()
-                .w_full()
-                .gap(20.0)
-                .items_center()
-                .child(cover)
-                .child(said.pr(look.inset()).grow(1.0)),
-        )
-    }
+        rune::row().gap(20.0)
+    };
+    rune::col()
+        .w_full()
+        .children(creator)
+        .child(facts.w_full().mt(12.0).children(known))
 }
 
 /// Words on a picture, which can have any colour: white on nearly black.

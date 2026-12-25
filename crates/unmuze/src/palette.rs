@@ -8,6 +8,7 @@ use crate::activity;
 use crate::app::{Page, State};
 use crate::icons;
 use crate::keys;
+use crate::screens::settings::Section;
 use crate::theme::Look;
 use crate::type_scale;
 use crate::widgets::{floating, keycap, line, thumbnail};
@@ -15,8 +16,6 @@ use crate::widgets::{floating, keycap, line, thumbnail};
 /// The key of the field.
 pub(crate) const FIELD: &str = "palette/field";
 
-/// The most that is found. What stands below that is found faster with another letter.
-const MOST: usize = 24;
 /// The most saved files among it, so that they do not push out what can be done.
 const FILES: usize = 6;
 
@@ -164,10 +163,14 @@ fn commands(state: &State) -> Vec<Entry> {
     }
     let places = [
         (&icons::DOWNLOAD, "Ctrl 1", "new paste link"),
-        (&icons::FORMAT_LIST_BULLETED, "Ctrl 2", "running progress"),
-        (&icons::VIDEO_LIBRARY, "Ctrl 3", "saved files history"),
+        (&icons::LIST, "Ctrl 2", "running progress"),
+        (&icons::LIBRARY, "Ctrl 3", "saved files history"),
         (&icons::SETTINGS, "Ctrl ,", "options preferences"),
-        (&icons::HELP, "Ctrl 5", "keys shortcuts about version"),
+        (
+            &icons::CIRCLE_QUESTION_MARK,
+            "Ctrl 5",
+            "keys shortcuts about version",
+        ),
     ];
     for (page, (icon, keys, also)) in Page::ALL.into_iter().zip(places) {
         if page != state.page {
@@ -179,7 +182,7 @@ fn commands(state: &State) -> Vec<Entry> {
     if queue.active > 0 {
         all.push(
             Entry::new(
-                &icons::CANCEL,
+                &icons::CIRCLE_X,
                 "Cancel all downloads",
                 Does::Send(Box::new(Msg::CancelAll)),
             )
@@ -203,7 +206,7 @@ fn commands(state: &State) -> Vec<Entry> {
     if !draft.url.is_empty() {
         all.push(
             Entry::new(
-                &icons::CLOSE,
+                &icons::X,
                 "Clear the link",
                 Does::Send(Box::new(Msg::ClearDraft)),
             )
@@ -226,7 +229,7 @@ fn commands(state: &State) -> Vec<Entry> {
         for (theme, name, change) in themes {
             if settings.theme != theme {
                 all.push(
-                    Entry::new(&icons::TUNE, name, Does::Change(change))
+                    Entry::new(&icons::SLIDERS_HORIZONTAL, name, Does::Change(change))
                         .also("appearance colour color mode"),
                 );
             }
@@ -241,12 +244,13 @@ fn commands(state: &State) -> Vec<Entry> {
             })
         };
         all.push(
-            Entry::new(&icons::TUNE, name, Does::Change(change)).also("appearance density size"),
+            Entry::new(&icons::SLIDERS_HORIZONTAL, name, Does::Change(change))
+                .also("appearance density size"),
         );
     }
     all.push(
         Entry::new(
-            &icons::SYSTEM_UPDATE_ALT,
+            &icons::MONITOR_DOWN,
             "Look for a new version",
             Does::Send(Box::new(Msg::CheckUpdate)),
         )
@@ -276,19 +280,17 @@ fn found(state: &State, query: &str) -> Vec<Entry> {
         .filter_map(|entry| Some((fit(query, &entry.name, entry.also)?, entry)))
         .collect();
     let records = state.core.library.groups.iter();
-    let files = records
+    let mut files: Vec<_> = records
         .flat_map(|group| &group.records)
         .filter(|record| !record.missing || record.has_source)
-        .filter_map(|record| {
-            Some((
-                fit(query, &record.title, &record.creator)?,
-                Entry::file(record),
-            ))
-        });
-    ranked.extend(files.take(FILES));
+        .filter_map(|record| Some((fit(query, &record.title, &record.creator)?, record)))
+        .collect();
+    // The best of all of them, and not of the newest few.
+    files.sort_by_key(|(rank, _)| *rank);
+    let files = files.into_iter().take(FILES);
+    ranked.extend(files.map(|(rank, record)| (rank, Entry::file(record))));
     ranked.sort_by_key(|(rank, _)| *rank);
     let mut all: Vec<_> = ranked.into_iter().map(|(_, entry)| entry).collect();
-    all.truncate(MOST - 1);
     if state.core.library.total > 0 {
         let name = format!("Search the library for \u{201c}{query}\u{201d}");
         all.push(Entry::new(
@@ -325,7 +327,10 @@ impl State {
                 match *msg {
                     Msg::Start => self.go(Page::Queue),
                     Msg::UseRecord { .. } => self.go(Page::Download),
-                    Msg::CheckUpdate => self.go(Page::Help),
+                    Msg::CheckUpdate => {
+                        self.go(Page::Settings);
+                        self.settings.open(Section::Updates, tx);
+                    }
                     _ => {}
                 }
                 self.send(*msg);
@@ -504,7 +509,12 @@ fn row(state: &State, look: &Look, index: usize, at: usize, entry: Entry) -> El 
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use unmuze_link::protocol::Grouping;
+
     use super::*;
+    use crate::screens::fixtures;
 
     #[test]
     fn every_word_has_to_fit() {
@@ -526,5 +536,116 @@ mod tests {
             fit("\u{043c}\u{0438}", "\u{041c}\u{0438}\u{0440}", ""),
             Some(0)
         );
+    }
+
+    fn full() -> State {
+        let mut state = State::new();
+        let mut library = fixtures::library(40, Grouping::Date);
+        let records = library.groups.iter_mut();
+        for (at, record) in records.flat_map(|group| &mut group.records).enumerate() {
+            record.title = format!("A song {at}");
+            record.missing = at % 5 == 0;
+            record.has_source = at % 10 == 0;
+        }
+        state.core.library = Arc::new(library);
+        state
+    }
+
+    #[test]
+    fn the_file_that_fits_best_is_found_behind_many_that_fit_less() {
+        let mut state = full();
+        let library = Arc::make_mut(&mut state.core.library);
+        let last = library.groups.last_mut().unwrap();
+        "Song of the sea".clone_into(&mut last.records.last_mut().unwrap().title);
+        assert_eq!(found(&state, "song")[0].name, "Song of the sea");
+    }
+
+    #[test]
+    fn everything_is_found_by_every_beginning_of_its_name() {
+        let state = full();
+        for command in commands(&state) {
+            let letters: Vec<char> = command.name.chars().collect();
+            for end in 1..=letters.len() {
+                let typed: String = letters[..end].iter().collect();
+                if typed.trim().is_empty() {
+                    continue;
+                }
+                let all = found(&state, &typed);
+                let files = all
+                    .iter()
+                    .filter(|entry| matches!(entry.sign, Sign::Picture(..)));
+                assert!(files.count() <= FILES, "{typed}");
+                assert!(
+                    all.iter().any(|entry| entry.name == command.name),
+                    "{typed} does not find {}",
+                    command.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn what_would_change_nothing_is_not_offered() {
+        let mut state = full();
+        for page in Page::ALL {
+            state.page = page;
+            for other in Page::ALL {
+                let name = format!("Go to {}", other.name());
+                let offered = commands(&state).iter().any(|entry| entry.name == name);
+                assert_eq!(offered, other != page, "{name} on {page:?}");
+            }
+        }
+        let has = |state: &State, name| commands(state).iter().any(|entry| entry.name == name);
+        assert!(!has(&state, "Cancel all downloads"));
+        assert!(!has(&state, "Clear finished downloads"));
+        assert!(!has(&state, "Clear the link"));
+        fixtures::get("queue").unwrap()(&mut state);
+        assert!(has(&state, "Cancel all downloads"));
+        assert!(has(&state, "Clear finished downloads"));
+        for (theme, name) in [
+            ("light", "Use the light theme"),
+            ("dark", "Use the dark theme"),
+            ("system", "Use the theme of the system"),
+        ] {
+            let mut view = crate::scenes::settings();
+            theme.clone_into(&mut view.settings.theme);
+            crate::scenes::put(&mut state, unmuze_link::protocol::Event::Settings(view));
+            assert!(!has(&state, name), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_fits_better_stands_higher() {
+        let state = full();
+        for typed in [
+            "s", "so", "a", "a s", "th", "o", "e", "new", "ong", "a song 1",
+        ] {
+            let all = found(&state, typed);
+            // The last one offers to search the whole library, whatever was typed.
+            let ranks: Vec<_> = all[..all.len() - 1]
+                .iter()
+                .map(|entry| {
+                    fit(
+                        typed,
+                        &entry.name,
+                        &format!("{} {}", entry.also, entry.detail),
+                    )
+                })
+                .collect();
+            assert!(ranks.iter().all(Option::is_some), "{typed}");
+            assert!(ranks.is_sorted(), "{typed}: {ranks:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_gone_is_offered_only_with_its_link() {
+        let state = full();
+        for at in 0..40 {
+            let title = format!("A song {at}");
+            let offered = found(&state, &title)
+                .iter()
+                .any(|entry| entry.name == title);
+            assert_eq!(offered, at % 5 != 0 || at % 10 == 0, "{title}");
+        }
     }
 }

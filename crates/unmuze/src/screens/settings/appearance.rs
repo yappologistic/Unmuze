@@ -11,7 +11,7 @@ use crate::app::State;
 use crate::icons;
 use crate::theme::{self, ACCENTS, Look, corner};
 use crate::type_scale;
-use crate::widgets::{IconButton, Kind, Row, TextField, foot_bar, line, part};
+use crate::widgets::{IconButton, Kind, Row, TextField, line, part};
 
 pub(super) fn view(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
     let now = &settings.appearance;
@@ -290,13 +290,16 @@ fn preview(state: &State, look: &Look) -> El {
         light([0.6, 1.0], 60.0, scheme.tertiary_container),
         light([0.95, 0.4], 60.0, scheme.secondary_container),
     ];
-    let bar = foot_bar(state, look, "preview", [132.0, 32.0], |ground| {
-        rune::row().w_full().h_full().center().child(
-            rune::text("Glass")
-                .font(type_scale::SECOND)
-                .live_text_color(ground.ink()),
-        )
-    });
+    let mut group = state.glass.group("preview");
+    let glass = look.glass();
+    let piece = group.piece("preview", glass).size(132.0, 32.0).radius(16.0);
+    let ground = Ground::new(scheme, &state.glass, glass, &piece.ink());
+    let words = rune::text("Glass")
+        .font(type_scale::SECOND)
+        .live_text_color(ground.ink());
+    let words = rune::row().w_full().h_full().center().child(words);
+    let piece = piece.child(words).el();
+    let bar = group.el(rune::row().child(piece));
     rune::row()
         .w(PIECE)
         .h(56.0)
@@ -337,10 +340,10 @@ fn scale(look: &Look, now: u32) -> El {
         .on_focus_within_change(left)
         .child(step(
             "scale/less",
-            &icons::REMOVE,
+            &icons::MINUS,
             "Smaller",
             now.saturating_sub(10),
         ))
         .child(words)
-        .child(step("scale/more", &icons::ADD, "Larger", now + 10))
+        .child(step("scale/more", &icons::PLUS, "Larger", now + 10))
 }

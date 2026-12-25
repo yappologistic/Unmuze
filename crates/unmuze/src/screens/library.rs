@@ -89,7 +89,7 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     if library.total == 0 {
         let action = Button::new(look, "to-download", "Add a link")
             .kind(Kind::Filled)
-            .icon(&icons::ADD)
+            .icon(&icons::PLUS)
             .on_press(|state: &mut State| state.go(Page::Download))
             .el();
         return frame.centred().el(placeholder(
@@ -105,7 +105,7 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
         .bar(bar::find(state, look, library));
     if library.shown == 0 {
         let action = Button::new(look, "reset-all", "Reset filters")
-            .icon(&icons::FILTER_LIST_OFF)
+            .icon(&icons::LIST_X)
             .on_press(bar::reset)
             .el();
         return frame.centred().el(placeholder(
@@ -274,7 +274,7 @@ fn about<'a>(look: &Look, record: &'a Record, parts: impl IntoIterator<Item = &'
             rune::row()
                 .gap(6.0)
                 .items_center()
-                .child(rune::icon(&icons::ERROR, 16.0).color(scheme.error))
+                .child(rune::icon(&icons::CIRCLE_ALERT, 16.0).color(scheme.error))
                 .child(
                     rune::text("File is gone")
                         .font(type_scale::SECOND)
@@ -516,7 +516,7 @@ impl<'a> Deeds<'a> {
         let mut actions = Vec::new();
         if !self.record.missing {
             actions.push(Action::new(
-                &icons::OPEN_IN_NEW,
+                &icons::EXTERNAL_LINK,
                 "Open",
                 self.send(|id| Msg::OpenFile { id }),
             ));
@@ -527,7 +527,7 @@ impl<'a> Deeds<'a> {
             ));
         }
         actions.push(Action::new(
-            &icons::CONTENT_COPY,
+            &icons::COPY,
             "Copy path",
             self.send(|id| Msg::CopyPath { id }),
         ));
@@ -538,13 +538,13 @@ impl<'a> Deeds<'a> {
                 self.send(|id| Msg::CopySource { id }),
             ));
             actions.push(Action::new(
-                &icons::REPLAY,
+                &icons::ROTATE_CCW,
                 "Use the link again",
                 self.use_again(),
             ));
         }
         actions.push(Action::new(
-            &icons::CLOSE,
+            &icons::X,
             "Remove from list",
             self.send(|id| Msg::RemoveRecord { id }),
         ));

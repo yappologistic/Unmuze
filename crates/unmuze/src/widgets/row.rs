@@ -1,4 +1,4 @@
-//! Cards, the rows of a list and the rows of a form.
+//! The rows of a list and the rows of a form.
 
 use rune::El;
 
@@ -6,17 +6,7 @@ use super::{hairline, layer, line, states, words};
 use crate::theme::{Look, corner};
 use crate::type_scale;
 
-/// A surface that holds things which belong together.
-pub(crate) fn card(look: &Look) -> El {
-    rune::col()
-        .w_full()
-        .padding(look.inset())
-        .gap(look.gap())
-        .radius(corner::MENU)
-        .fill(look.scheme.surface_container_low)
-}
-
-/// The heading over a card or a list, with something at its end.
+/// The heading over a list, with something at its end.
 pub(crate) fn section(look: &Look, title: &str, end: impl Into<Option<El>>) -> El {
     rune::row()
         .w_full()

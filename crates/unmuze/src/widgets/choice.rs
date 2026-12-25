@@ -2,11 +2,11 @@
 
 use std::rc::Rc;
 
-use rune::{Align, El, GridTrack, Icon, Side, Transition, Tx, Vec2};
-use rusty_glass::material3::{Elevation, shape};
+use rune::{Align, Color, El, Side, Tx};
+use rusty_glass::material3::{Elevation, shape, state};
 use unmuze_link::protocol::Choice;
 
-use super::{RING, line, states};
+use super::{RING, floating, layer, line, states};
 use crate::app::State;
 use crate::icons;
 use crate::theme::{Look, corner};
@@ -33,20 +33,34 @@ pub(crate) fn check(look: &Look, on: Option<bool>) -> El {
     let sign = match on {
         Some(false) => return square,
         Some(true) => &icons::CHECK,
-        None => &icons::REMOVE,
+        None => &icons::MINUS,
     };
     square.child(rune::icon(sign, 16.0).color(scheme.on_primary))
 }
 
-/// Two to five words beside each other, one of which holds: a connected button group
-/// (<https://m3.material.io/components/button-groups>).
+/// Points between the edge of a track and the words in it.
+const TRACK: f32 = 2.0;
+
+fn track(look: &Look) -> Color {
+    look.scheme.surface_container_highest
+}
+
+/// The one that holds is raised out of the track: white in light, and well over it in the dark.
+fn raised(look: &Look) -> Color {
+    if look.scheme.dark {
+        layer(track(look), look.scheme.on_surface, 0.18)
+    } else {
+        look.sheet()
+    }
+}
+
+/// Two to five words beside each other in one track, one of which holds.
 pub(crate) struct Segments<'a> {
     look: &'a Look,
     key: String,
     label: String,
     selected: usize,
-    items: Vec<(Option<&'static Icon>, String)>,
-    wide: bool,
+    items: Vec<String>,
 }
 
 impl<'a> Segments<'a> {
@@ -57,23 +71,11 @@ impl<'a> Segments<'a> {
             label: label.to_owned(),
             selected,
             items: Vec::new(),
-            wide: false,
         }
     }
 
     pub(crate) fn item(mut self, label: impl Into<String>) -> Self {
-        self.items.push((None, label.into()));
-        self
-    }
-
-    pub(crate) fn icon_item(mut self, icon: &'static Icon, label: impl Into<String>) -> Self {
-        self.items.push((Some(icon), label.into()));
-        self
-    }
-
-    /// Takes all the width there is, in equal parts.
-    pub(crate) fn wide(mut self) -> Self {
-        self.wide = true;
+        self.items.push(label.into());
         self
     }
 
@@ -83,62 +85,66 @@ impl<'a> Segments<'a> {
     ) -> El {
         let look = self.look;
         let scheme = &look.scheme;
-        let height = look.control();
-        let last = self.items.len().saturating_sub(1);
+        let height = look.control() - 2.0 * TRACK;
         let choose = Rc::new(choose);
+        let track = track(look);
         let mut group = rune::row()
             .key(self.key.clone())
-            .gap(2.0)
+            .h(look.control())
+            .padding(TRACK)
+            .gap(TRACK)
             .min_w(0.0)
+            .radius(corner::CONTROL)
+            .fill(track)
             .role("radiogroup")
             .label(self.label)
             .focus_group();
-        if self.wide {
-            group = group
-                .w_full()
-                .grid_columns(&vec![GridTrack::new(0.0, 1.0); last + 1]);
-        }
-        for (index, (icon, label)) in self.items.into_iter().enumerate() {
+        let raised = raised(look);
+        for (index, label) in self.items.into_iter().enumerate() {
             let on = index == self.selected;
             let (fill, ink) = if on {
-                look.marked()
+                (raised, scheme.on_surface)
             } else {
-                (scheme.surface_container_highest, scheme.on_surface_variant)
+                (track, scheme.on_surface_variant)
             };
-            let corner = |outer: bool| {
-                if on || outer { corner::CONTROL } else { 4.0 }
-            };
-            let (start, end) = (corner(index == 0), corner(index == last));
             let choose = Rc::clone(&choose);
-            group = group.child(
-                states(rune::row(), look, fill, ink)
-                    .key(format!("{}/{index}", self.key))
-                    .h(height)
-                    .px(12.0)
-                    .gap(6.0)
-                    .min_w(0.0)
-                    .center()
-                    .corners([start, end, end, start])
-                    .role("radio")
-                    .label(label.clone())
-                    .checked(on)
-                    .focus_selected(on)
-                    .focusable(true)
-                    .press_on_return()
-                    .on_press(move |state: &mut S, tx: &mut Tx| choose(state, index, tx))
-                    .children(icon.map(|icon| rune::icon(icon, 16.0).color(ink)))
-                    .child(line(label, type_scale::LABEL, ink)),
-            );
+            let mut item = states(rune::row(), look, fill, ink)
+                .key(format!("{}/{index}", self.key))
+                .h(height)
+                .px(12.0)
+                .min_w(0.0)
+                .center()
+                .radius(shape::inside(corner::CONTROL, TRACK))
+                .role("radio")
+                .label(label.clone())
+                .checked(on)
+                .focus_selected(on)
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |state: &mut S, tx: &mut Tx| choose(state, index, tx))
+                .child(line(label, type_scale::LABEL, ink));
+            if on && look.env.increased_contrast {
+                item = item.border(2.0, scheme.on_surface);
+            }
+            group = group.child(item);
         }
         group
     }
 }
 
+/// Where menus are drawn: over the whole window, or the foot of a page would cover them.
+pub(crate) const MENUS: &str = "menus";
 /// Points between the edge of a menu and its lines, and the height it may have before it scrolls.
 const AROUND: f32 = 4.0;
 const TALLEST: f32 = 320.0;
 /// Points a letter of a line takes, on the wide side.
 const LETTER: f32 = 7.5;
+
+/// The facts about a choice as a list says them. The core puts dots between them, which are hard to
+/// read where many lines stand below each other.
+fn told(facts: &str) -> String {
+    facts.replace(" \u{b7} ", ", ")
+}
 
 /// A field that opens a list to choose one line from
 /// (<https://m3.material.io/components/menus>).
@@ -192,28 +198,28 @@ impl<'a> Select<'a> {
             .map_or_default(|choice| match self.width {
                 // Two source formats can have the same name, and a wide field has room for more.
                 None if !choice.detail.is_empty() => {
-                    format!("{} \u{b7} {}", choice.label, choice.detail)
+                    told(&format!("{}, {}", choice.label, choice.detail))
                 }
-                _ => choice.label.clone(),
+                _ => told(&choice.label),
             });
         let key = self.key.clone();
         let mut field = states(rune::row(), look, fill, ink)
             .key(self.key.clone())
             .h(look.control())
             .min_w(0.0)
-            .pl(16.0)
+            .pl(12.0)
             .pr(8.0)
             .gap(8.0)
             .items_center()
-            .radius(shape::MEDIUM)
+            .radius(corner::CONTROL)
             .role("combobox")
             .label(format!("{}: {now}", self.label))
             .expanded(open)
             .focusable(true)
             .press_on_return()
             .on_press(move |state: &mut State| state.toggle_menu(&key))
-            .child(line(now, type_scale::LABEL_LARGE, ink).grow(1.0))
-            .child(rune::icon(&icons::KEYBOARD_ARROW_DOWN, 20.0).color(quiet));
+            .child(line(now, type_scale::TEXT, ink).grow(1.0))
+            .child(rune::icon(&icons::CHEVRON_DOWN, 20.0).color(quiet));
         let mut whole = rune::row().min_w(0.0);
         if let Some(width) = self.width {
             field = field.w(width);
@@ -223,7 +229,7 @@ impl<'a> Select<'a> {
         }
         whole = whole.child(field);
         if open {
-            whole = whole.child(self.list(&Rc::new(choose)));
+            whole = whole.portal(MENUS, self.list(&Rc::new(choose)));
         }
         whole
     }
@@ -257,22 +263,21 @@ impl<'a> Select<'a> {
         for (index, choice) in self.choices.iter().enumerate() {
             let on = self.selected == Some(index);
             let (fill, ink, quiet) = if on {
-                {
-                    let (fill, ink) = look.selected();
-                    (fill, ink, scheme.on_surface_variant)
-                }
+                let fill = layer(surface, scheme.on_surface, state::HOVER);
+                (fill, scheme.on_surface, scheme.on_surface_variant)
             } else {
                 (surface, scheme.on_surface, scheme.on_surface_variant)
             };
             let choose = Rc::clone(choose);
             let value = choice.value.clone();
-            let mut both = rune::col().min_w(0.0).grow(1.0).child(line(
-                &*choice.label,
-                type_scale::LABEL_LARGE,
-                ink,
-            ));
-            if !choice.detail.is_empty() {
-                both = both.child(line(&*choice.detail, type_scale::BODY_SMALL, quiet));
+            let (label, detail) = (told(&choice.label), told(&choice.detail));
+            let mut both =
+                rune::col()
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .child(line(&*label, type_scale::TEXT, ink));
+            if !detail.is_empty() {
+                both = both.child(line(&*detail, type_scale::META, quiet));
             }
             let sign = if on {
                 rune::icon(&icons::CHECK, 18.0).color(scheme.primary)
@@ -282,14 +287,14 @@ impl<'a> Select<'a> {
             let mut row = states(rune::row(), look, fill, ink)
                 .key(format!("{}/{index}", self.key))
                 .w_full()
-                .min_h(if choice.detail.is_empty() { 40.0 } else { 52.0 })
-                .px(12.0)
+                .min_h(if detail.is_empty() { 32.0 } else { 48.0 })
+                .px(8.0)
                 .gap(12.0)
                 .items_center()
-                .radius(shape::inside(shape::LARGE, AROUND))
+                .radius(shape::inside(corner::MENU, AROUND))
                 .focus_ring(RING[0], -RING[0], scheme.primary)
                 .role("option")
-                .label(format!("{} {}", choice.label, choice.detail).trim_end())
+                .label(format!("{label} {detail}").trim_end())
                 .checked(on)
                 .focus_selected(on)
                 .focusable(true)
@@ -305,17 +310,15 @@ impl<'a> Select<'a> {
             }
             list = list.child(row);
         }
-        let mut menu = rune::col()
+        let menu = rune::col()
             .key(format!("{}/list", self.key))
             .anchored(self.key.clone(), Side::Bottom, Align::Start, 4.0)
             .w(self.list_width())
             .max_h(TALLEST)
             .padding(AROUND)
-            .radius(shape::LARGE)
-            .fill(surface)
+            .radius(corner::MENU)
             .raise()
             .modal(true, |state: &mut State| state.menu = None)
-            .transition(Transition::scale_anchor(0.9, Vec2::new(0.1, 0.0)))
             .child(
                 rune::col()
                     .w_full()
@@ -324,9 +327,32 @@ impl<'a> Select<'a> {
                     .scroll(rune::ScrollSpec::default())
                     .child(list),
             );
-        for shadow in Elevation::Level2.shadows(scheme.shadow) {
-            menu = menu.box_shadow(shadow);
+        floating(menu, look, Elevation::Level2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::Env;
+    use rusty_glass::material3::Hct;
+
+    use super::*;
+
+    #[test]
+    fn the_one_that_holds_can_be_told_from_its_track() {
+        for dark in [false, true] {
+            let mut window = crate::app().headless_runtime((1120.0, 760.0), Env::new(dark, 1.0));
+            window.frame(1.0 / 60.0);
+            let look = window.state.look();
+            assert_eq!(look.scheme.dark, dark);
+            let [raised, track] = [raised(&look), track(&look)].map(|color| Hct::of(color).tone);
+            assert!(raised > track + 6.0, "{raised} on {track}, dark: {dark}");
         }
-        menu
+    }
+
+    #[test]
+    fn a_list_says_its_facts_without_dots() {
+        assert_eq!(told("129 kbps · M4A · 3.4 MB"), "129 kbps, M4A, 3.4 MB");
+        assert_eq!(told("Best"), "Best");
     }
 }

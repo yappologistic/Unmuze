@@ -305,6 +305,25 @@ fn nothing_in_the_bar_lies_under_the_buttons_of_the_window() {
     }
 }
 
+/// Whatever the width and the buttons of the system, there is something to take hold of the window.
+#[test]
+fn some_of_the_bar_always_moves_the_window() {
+    for wide in (320_u16..1200).step_by(73) {
+        for (left, right) in [(0.0, 0.0), (78.0, 0.0), (0.0, 138.0)] {
+            let wide = f32::from(wide);
+            let mut window = window((wide, 500.0), false, settings);
+            window.set_chrome_insets(rune::ChromeInsets::new(left, right, 44.0));
+            window.frame(FRAME);
+            rest(&mut window);
+            let mut taken = left + right + rect(&window, "search-all")[2];
+            if window.find("fold").is_some() {
+                taken += rect(&window, "fold")[2];
+            }
+            assert!(wide - taken >= 48.0, "{wide} {left} {right}: {taken}");
+        }
+    }
+}
+
 #[test]
 fn the_field_at_the_top_opens_what_finds_everything() {
     for size in SIZES {

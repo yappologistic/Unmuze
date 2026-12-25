@@ -1,12 +1,13 @@
 //! The pages as they are drawn, pressed and typed into.
-// Long file: every page is opened and pressed by the same few helpers.
 
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
 use unmuze_link::protocol::{
     DateRange, Draft, Event, Filter, Grouping, Mode, Msg, Progress, Status,
 };
 
+mod library;
 mod places;
+mod says;
 
 use super::fixtures;
 use crate::app::{Page, State};
@@ -16,8 +17,12 @@ use crate::scenes;
 const SIZES: [(f32, f32); 3] = [(760.0, 560.0), (1120.0, 760.0), (1600.0, 1000.0)];
 
 fn open(scene: &str, size: (f32, f32)) -> Runtime<State> {
+    open_in(scene, size, true)
+}
+
+fn open_in(scene: &str, size: (f32, f32), dark: bool) -> Runtime<State> {
     let fill = fixtures::get(scene).unwrap();
-    let mut runtime = crate::app().headless_runtime(size, Env::new(true, 1.0));
+    let mut runtime = crate::app().headless_runtime(size, Env::new(dark, 1.0));
     runtime.state.bridge = Some(Bridge::off());
     fill(&mut runtime.state);
     runtime.invalidate();
@@ -71,176 +76,6 @@ fn texts(runtime: &Runtime<State>) -> Vec<String> {
 fn by_key(runtime: &Runtime<State>, key: &str) -> Option<ElementInfo> {
     let mut elements = runtime.elements().into_iter();
     elements.find(|element| element.key.as_deref() == Some(key))
-}
-
-/// What each state has to say, whatever else is on the page.
-const SAYS: &[(&str, &[&str])] = &[
-    (
-        "download-empty",
-        &["Keep what you love", "Paste", "YouTube"],
-    ),
-    ("download-typed", &["YouTube link", "Check"]),
-    (
-        "download-unsupported",
-        &[
-            "This platform is not supported. Paste a public YouTube, SoundCloud, TikTok, Instagram, Twitter/X or Pinterest link.",
-        ],
-    ),
-    ("download-checking", &["Looking the link up", "Cancel"]),
-    (
-        "download-failed",
-        &["Check the connection and try again.", "Try again"],
-    ),
-    ("download-blocked", &["Try another link"]),
-    (
-        "download-audio",
-        &[
-            "Glass Harbour",
-            "Mira Holt",
-            "3:41",
-            "Balanced",
-            ".mp3",
-            "Download MP3",
-            "MP3 · Best",
-            "to Downloads",
-        ],
-    ),
-    (
-        "download-video",
-        &["More options", "On: subtitles", "Download MP4"],
-    ),
-    (
-        "download-more",
-        &["Split by chapters", "Save subtitles", "English"],
-    ),
-    (
-        "download-returning",
-        &["Lately saved", "See all", "Glass Harbour"],
-    ),
-    ("download-german", &["Aufnahmen aus dem Rundfunk"]),
-    ("download-japanese", &["青木 遥と港町放送管弦楽団"]),
-    ("download-video-arabic", &["أغنية البحر والمدينة القديمة"]),
-    (
-        "download-exact",
-        &["720p", "1280x720 · MP4 · 30 fps · 2.1 Mbps"],
-    ),
-    ("download-audio-only", &["SoundCloud", "More options"]),
-    (
-        "download-no-folder",
-        &["No folder yet", "Choose an output folder before saving."],
-    ),
-    ("download-sent", &["In the queue", "Show queue", "Paste"]),
-    (
-        "playlist",
-        &[
-            "Songs for a long train ride",
-            "12 items · 2:41:09",
-            "The items go into \u{201c}\u{2068}Songs for a long train ride\u{2069}\u{201d}.",
-            "9 of 12 chosen",
-            "Choose all",
-            "A folder of its own",
-            "Download 9 items",
-        ],
-    ),
-    ("playlist-none", &["0 of 5 chosen", "Nothing selected"]),
-    (
-        "playlist-one",
-        &["1 item", "Choose none", "Download 1 item"],
-    ),
-    ("playlist-5000", &["5000 of 5000 chosen"]),
-    ("queue-empty", &["Nothing in the queue", "Add a link"]),
-    (
-        "queue",
-        &[
-            "5 of 10 done",
-            "Cancel all",
-            "Running",
-            "Up next",
-            "Finished",
-            "Downloading",
-            "64%",
-            "2.4 MB/s",
-            "0:12 left",
-        ],
-    ),
-    ("queue-one", &["Downloading", "64%"]),
-    ("queue-unmeasured", &["Looking the link up", "Up next"]),
-    (
-        "queue-finished",
-        &["Finished", "Clear finished", "Open", "Saved"],
-    ),
-    (
-        "queue-menu",
-        &[
-            "Copy path",
-            "Copy link",
-            "Remove from list",
-            "Try again",
-            "The connection was lost at 38 of 91 MB",
-            "Check the connection, then try again. What is there already is used again.",
-        ],
-    ),
-    ("library-empty", &["Nothing saved yet", "Add a link"]),
-    (
-        "library",
-        &[
-            "12 downloads",
-            "2 files gone",
-            "Open",
-            "All 12",
-            "Audio 8",
-            "Video 4",
-            "Format",
-            "File is gone",
-        ],
-    ),
-    ("library-one", &["1 download"]),
-    ("library-groups", &["Today", "Yesterday"]),
-    ("library-tiles", &["24 downloads", "Glass Harbour"]),
-    ("library-tiles-groups", &["Today", "3"]),
-    (
-        "library-filtered",
-        &[
-            "5 of 24 downloads",
-            "harbour",
-            "Audio 5",
-            "Video 3",
-            "YouTube",
-            "Past week",
-            "Reset all",
-        ],
-    ),
-    (
-        "library-filters",
-        &["Source", "Playlists", "Any time", "Group by"],
-    ),
-    ("library-picked", &["12 downloads"]),
-    (
-        "library-no-match",
-        &["No match", "Reset filters", "0 of 12 downloads"],
-    ),
-    ("download-compact", &["Glass Harbour", "Balanced"]),
-    ("playlist-compact", &["9 of 12 chosen"]),
-    ("queue-compact", &["Running", "Up next"]),
-    ("library-compact", &["Today", "3"]),
-    ("library-clear", &["Clear the library?", "Clear", "Cancel"]),
-];
-
-#[test]
-fn every_state_says_what_it_is() {
-    for (scene, _) in fixtures::SCENES {
-        let (_, words) = SAYS
-            .iter()
-            .find(|(name, _)| name == scene)
-            .unwrap_or_else(|| panic!("nothing is known of {scene}"));
-        let texts = texts(&open(scene, (1120.0, 2400.0)));
-        for word in *words {
-            assert!(
-                texts.iter().any(|text| text == word),
-                "{scene}: no {word:?} in {texts:?}"
-            );
-        }
-    }
 }
 
 #[test]
@@ -346,6 +181,7 @@ fn five_thousand_items_build_only_what_is_seen() {
     let built = runtime.elements().len();
     assert!(built < 1500, "{built} elements");
     let rebuilds = runtime.stats.rebuilds;
+    let picks = by_key(&runtime, "all").unwrap().rect;
     for _ in 0..400 {
         runtime.wheel(800.0, 500.0, -2000.0);
         runtime.frame(1.0 / 60.0);
@@ -356,11 +192,14 @@ fn five_thousand_items_build_only_what_is_seen() {
         by_key(&runtime, "entry/5000").is_some(),
         "the end is reached"
     );
-    let [_, y, _, _] = by_key(&runtime, "all").unwrap().rect;
-    assert!((44.0..84.0).contains(&y), "the box for all is gone: {y}");
-    let [_, y, _, height] = by_key(&runtime, "choices").unwrap().rect;
-    let bar = by_key(&runtime, "start").unwrap().rect[1];
-    assert!(y >= 20.0 && y + height <= bar, "the choices are at {y}");
+    let place = |key: &str| by_key(&runtime, key).unwrap().rect;
+    assert_eq!(place("all"), picks, "the box for all stays");
+    let [_, y, _, height] = place("choices");
+    let (above, below) = (picks[1] + picks[3], place("start")[1]);
+    assert!(
+        y >= above && y + height <= below,
+        "the choices are at {y}, {height} high"
+    );
 }
 
 #[test]
@@ -462,9 +301,7 @@ fn a_playlist_without_a_folder_of_its_own_says_where_its_items_go() {
     draft.options.playlist_folder = false;
     hear(&mut runtime, Event::Draft(draft));
     let texts = texts(&runtime);
-    let says = |start: &str| texts.iter().any(|text| text.starts_with(start));
-    assert!(says("The items go straight into"), "{texts:?}");
-    assert!(!says("The items go into"), "{texts:?}");
+    assert!(texts.iter().any(|text| text == "to Downloads"), "{texts:?}");
 }
 
 /// State goes from one child to the next where a row gains or loses one without a key.
@@ -609,245 +446,6 @@ fn tab_brings_what_is_under_the_bar_at_the_foot_into_view() {
 }
 
 #[test]
-fn a_filter_keeps_the_text_in_the_field() {
-    let mut runtime = open("library", (1120.0, 900.0));
-    runtime.click("search");
-    write(&mut runtime, "sea");
-    runtime.click("kind/2");
-    let wanted = Msg::SetFilter(Filter {
-        query: "sea".into(),
-        mode: Some(Mode::Video),
-        ..Filter::default()
-    });
-    assert_eq!(sent(&runtime).last(), Some(&wanted));
-}
-
-#[test]
-fn reset_empties_the_search_and_every_filter() {
-    let mut runtime = open("library-no-match", (1120.0, 900.0));
-    assert_eq!(runtime.state.pages.search.text(), "tuba concerto");
-    runtime.click("reset-all");
-    assert_eq!(runtime.state.pages.search.text(), "");
-    assert_eq!(sent(&runtime), [Msg::SetFilter(Filter::default())]);
-}
-
-#[test]
-fn what_came_from_playlists_can_be_shown_alone_where_there_is_any() {
-    let mut runtime = open("library", (1120.0, 900.0));
-    runtime.click("filter");
-    settle(&mut runtime);
-    runtime.click("saves/1");
-    assert!(
-        by_key(&runtime, "saves/1").is_some(),
-        "it stays open for the next"
-    );
-    let only = Filter {
-        playlist: Some(true),
-        ..Filter::default()
-    };
-    assert_eq!(sent(&runtime), [Msg::SetFilter(only.clone())]);
-
-    let mut library = fixtures::library(12, Grouping::None);
-    library.filter = only;
-    library.shown = 7;
-    hear(&mut runtime, Event::Library(library.clone()));
-    press(&mut runtime, Key::Escape);
-    settle(&mut runtime);
-    runtime.click("active/saves");
-    assert_eq!(sent(&runtime)[1..], [Msg::SetFilter(Filter::default())]);
-
-    library.filter = Filter::default();
-    library.from_playlists = 0;
-    hear(&mut runtime, Event::Library(library));
-    runtime.click("filter");
-    settle(&mut runtime);
-    assert!(by_key(&runtime, "dates").is_some());
-    assert!(
-        by_key(&runtime, "saves").is_none(),
-        "nothing to choose from"
-    );
-}
-
-#[test]
-fn a_chip_takes_its_own_filter_away_and_leaves_the_others() {
-    for size in SIZES {
-        let mut runtime = open("library-filtered", size);
-        runtime.click("active/platform");
-        let week = Filter {
-            query: "harbour".into(),
-            mode: Some(Mode::Audio),
-            dates: DateRange::Week,
-            ..Filter::default()
-        };
-        assert_eq!(sent(&runtime), [Msg::SetFilter(week)], "{size:?}");
-        runtime.click("reset-all");
-        let none = Msg::SetFilter(Filter::default());
-        assert_eq!(sent(&runtime)[1..], [none], "{size:?}");
-        assert_eq!(runtime.state.pages.search.text(), "");
-    }
-}
-
-#[test]
-fn what_has_no_room_beside_the_other_facts_is_left_out() {
-    let mut runtime = open("library", (760.0, 560.0));
-    let more = by_key(&runtime, "more/r1").unwrap().rect;
-    let long = fixtures::library(2, Grouping::None).groups[0].records[1].clone();
-    let line = |runtime: &Runtime<State>| -> Vec<ElementInfo> {
-        let elements = runtime.elements();
-        let creator = |el: &&ElementInfo| el.text.as_deref() == Some(&*long.creator);
-        let top = elements.iter().find(creator).unwrap().rect[1];
-        elements
-            .into_iter()
-            .filter(|el| el.text.is_some() && (el.rect[1] - top).abs() < 1.0)
-            .collect()
-    };
-    let seen = line(&runtime);
-    assert!(seen.len() > 1, "{seen:?}");
-    for fact in &seen {
-        let [x, _, width, _] = fact.rect;
-        assert!(x + width <= more[0], "{:?}", fact.text);
-        assert!(width > 20.0, "{:?} is {width} wide", fact.text);
-    }
-    let playlist = |facts: &[ElementInfo]| {
-        let words = facts.iter().filter_map(|fact| fact.text.as_deref());
-        words
-            .into_iter()
-            .any(|text| text == "Songs for a long train ride")
-    };
-    assert!(!playlist(&seen));
-    runtime = open("library", (1120.0, 760.0));
-    assert!(playlist(&line(&runtime)));
-}
-
-fn focused(runtime: &Runtime<State>) -> String {
-    let mut elements = runtime.elements().into_iter();
-    let focused = elements.find(|element| element.focused);
-    focused.and_then(|element| element.key).unwrap_or_default()
-}
-
-#[test]
-fn arrows_pick_a_record_in_a_list_and_in_tiles() {
-    for (scene, keys, end) in [
-        ("library", [Key::Down, Key::Down, Key::Up], "record/r1"),
-        ("library", [Key::End, Key::Up, Key::Up], "record/r9"),
-        (
-            "library-tiles",
-            [Key::Down, Key::Right, Key::Up],
-            "record/r1",
-        ),
-        (
-            "library-tiles",
-            [Key::End, Key::Left, Key::Up],
-            "record/r19",
-        ),
-    ] {
-        let mut runtime = open(scene, (1120.0, 760.0));
-        runtime.update(|_, tx| tx.focus("record/r0", true));
-        runtime.frame(1.0 / 60.0);
-        for key in keys {
-            press(&mut runtime, key);
-            settle(&mut runtime);
-        }
-        assert_eq!(focused(&runtime), end, "{scene}");
-        let id = end.strip_prefix("record/").unwrap();
-        assert!(runtime.state.pages.picked.is(id));
-        let [_, y, _, height] = by_key(&runtime, end).unwrap().rect;
-        assert!(y >= 80.0 && y + height <= 760.0, "{scene}: {end} at {y}");
-    }
-}
-
-/// Every width has another number of tiles in a row, and every count another last row. The keys are
-/// followed by arithmetic alone, without the lines that the page is made of.
-#[test]
-fn the_focus_goes_with_the_arrows_in_every_width_and_count() {
-    for width in [507.0, 900.0, 1600.0] {
-        for count in [1, 3, 7, 61] {
-            for tiles in [false, true] {
-                let size = (width, 700.0);
-                let mut runtime = open("library", size);
-                runtime.state.pages.tiles = tiles;
-                hear(
-                    &mut runtime,
-                    Event::Library(fixtures::library(count, Grouping::None)),
-                );
-                settle(&mut runtime);
-                // How many begin at the height of the first.
-                let top = by_key(&runtime, "record/r0").unwrap().rect[1];
-                let across = (0..count)
-                    .map_while(|at| by_key(&runtime, &format!("record/r{at}")))
-                    .take_while(|record| (record.rect[1] - top).abs() < 1.0)
-                    .count();
-                assert!(tiles || across == 1);
-                runtime.update(|_, tx| tx.focus("record/r0", true));
-                runtime.frame(1.0 / 60.0);
-                let mut now = 0;
-                for key in [
-                    Key::End,
-                    Key::Left,
-                    Key::Up,
-                    Key::Home,
-                    Key::Right,
-                    Key::Down,
-                    Key::Down,
-                    Key::Left,
-                    Key::End,
-                    Key::Down,
-                    Key::Up,
-                    Key::Right,
-                ] {
-                    let last = count - 1;
-                    now = match key {
-                        Key::End => last,
-                        Key::Home => 0,
-                        Key::Left => now.max(1) - 1,
-                        Key::Right => (now + 1).min(last),
-                        Key::Up if now >= across => now - across,
-                        Key::Down if now / across < last / across => (now + across).min(last),
-                        _ => now,
-                    };
-                    press(&mut runtime, key.clone());
-                    for _ in 0..4 {
-                        runtime.frame(1.0 / 60.0);
-                    }
-                    let at = format!("{key:?}, {count} at {width}, tiles {tiles}");
-                    assert_eq!(focused(&runtime), format!("record/r{now}"), "{at}");
-                    let [_, y, _, height] = by_key(&runtime, &focused(&runtime)).unwrap().rect;
-                    assert!(y >= 0.0 && y + height <= size.1, "{at}: it is at {y}");
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn tab_stops_at_one_record_and_then_at_its_buttons() {
-    let mut runtime = open("library", (1120.0, 760.0));
-    runtime.click("record/r2");
-    let mut stops = Vec::new();
-    for _ in 0..5 {
-        press(&mut runtime, Key::Tab);
-        stops.push(focused(&runtime));
-    }
-    assert_eq!(stops[..3], ["open/r2", "folder/r2", "more/r2"]);
-    assert!(
-        stops.iter().all(|stop| !stop.starts_with("record/")),
-        "{stops:?}"
-    );
-}
-
-#[test]
-fn delete_asks_before_a_record_leaves_the_list() {
-    let mut runtime = open("library", (1120.0, 760.0));
-    runtime.update(|_, tx| tx.focus("record/r1", true));
-    runtime.frame(1.0 / 60.0);
-    press(&mut runtime, Key::Delete);
-    settle(&mut runtime);
-    assert_eq!(sent(&runtime), []);
-    runtime.click("ask/yes");
-    assert_eq!(sent(&runtime), [Msg::RemoveRecord { id: "r1".into() }]);
-}
-
-#[test]
 fn more_options_stay_open_for_the_next_link() {
     let mut runtime = open("download-video", (1120.0, 900.0));
     assert!(by_key(&runtime, "subtitles").is_none());
@@ -892,37 +490,22 @@ fn told(runtime: &mut Runtime<State>, event: Event) {
 }
 
 #[test]
-fn a_record_that_leaves_lets_the_others_glide_up() {
-    let mut runtime = open("library", (1120.0, 760.0));
-    let place = |runtime: &Runtime<State>| by_key(runtime, "record/r3").unwrap().rect[1];
-    let before = place(&runtime);
-    let mut fewer = fixtures::library(12, Grouping::None);
-    fewer.groups[0].records.remove(1);
-    fewer.total -= 1;
-    fewer.shown -= 1;
-    told(&mut runtime, Event::Library(fewer));
-    let mut way = Vec::new();
-    for _ in 0..45 {
-        way.push(place(&runtime));
-        runtime.frame(1.0 / 60.0);
-    }
-    let after = place(&runtime);
-    assert!(after < before - 50.0, "{before}, {after}");
-    let between = |at: &f32| *at < before - 1.0 && *at > after + 1.0;
-    assert!(way.iter().any(between), "it jumped: {way:?}");
-}
-
-#[test]
 fn the_answer_fades_in_where_the_skeleton_stood() {
     let mut runtime = open("download-checking", (1120.0, 760.0));
-    let found = fixtures::draft_single(0, Mode::Audio);
+    let place = |runtime: &Runtime<State>, key: &str| by_key(runtime, key).unwrap().rect;
+    let before = ["link/field", "cover", "start"].map(|key| place(&runtime, key));
+    let found = fixtures::draft_single(0, Mode::Video);
     told(&mut runtime, Event::Draft(found));
     let elements = runtime.elements().into_iter();
     let leaving = elements.filter(|element| element.exiting).count();
     assert!(leaving > 0, "the skeleton is gone at once");
-    let first = by_key(&runtime, "presets").unwrap().rect;
+    let first = place(&runtime, "presets");
     settle(&mut runtime);
-    assert_eq!(by_key(&runtime, "presets").unwrap().rect, first);
+    assert_eq!(place(&runtime, "presets"), first);
+    let [link, cover, start] = ["link/field", "cover", "start"].map(|key| place(&runtime, key));
+    assert_eq!([link, cover], before[..2], "they were there already");
+    let end = |[x, y, width, _]: [f32; 4]| [x + width, y];
+    assert_eq!(end(start), end(before[2]));
 }
 
 #[test]
@@ -936,14 +519,5 @@ fn nothing_moves_while_nothing_happens() {
         let busy = items.any(|item| unknown(item.status)) || *scene == "download-checking";
         let moves = runtime.frame(1.0 / 60.0) || runtime.next_wake().is_some();
         assert_eq!(moves, busy, "{scene}");
-    }
-}
-
-#[test]
-fn the_library_is_only_cleared_after_a_yes() {
-    for (answer, then) in [("ask/no", vec![]), ("ask/yes", vec![Msg::ClearLibrary])] {
-        let mut runtime = open("library-clear", (1120.0, 900.0));
-        runtime.click(answer);
-        assert_eq!(sent(&runtime), then);
     }
 }
