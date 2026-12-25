@@ -6,6 +6,7 @@ What changed for the people who use Unmuze. The newest version comes first.
 
 Unmuze is written anew: a native app instead of a web page in a window.
 
+- A new icon: a U of dark glass with coloured light in it.
 - New design, light and dark: the page is one quiet sheet, with the pages at its side. The side folds
   to its signs, and in a small window the pages move to a bar of glass at the foot.
 - The title bar is Unmuze's own. Its field, or Ctrl+K, finds pages, actions and saved files, and

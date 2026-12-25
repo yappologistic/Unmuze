@@ -43,8 +43,9 @@ fn main() -> ExitCode {
     }
     // The driver starts before the window asks for it.
     let _warming = rusty_glass::warm();
-    // A window without its picture is still a window.
-    let _ = rune::set_app_icon(include_bytes!("../assets/icon.png").as_slice());
+    // A window without its picture is still a window. On a Mac the Dock shows the bundle's own.
+    #[cfg(not(target_os = "macos"))]
+    let _ = rune::set_app_icon(include_bytes!("../../../assets/icon/256.png").as_slice());
     let app = window::place(app());
     // Rune draws pictures of the window when it is asked to on the command line, which is not for
     // the program people get.

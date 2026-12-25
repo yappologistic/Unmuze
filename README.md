@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon/256.png" alt="" width="112"></p>
+
 <h1 align="center">Unmuze</h1>
 
 <p align="center">

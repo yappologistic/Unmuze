@@ -12,11 +12,11 @@ use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
 
-/// The cat of the app's icon in a rounded square.
-pub(crate) fn mascot(look: &Look, side: f32) -> El {
+/// The app's icon in a rounded square.
+pub(crate) fn mark(look: &Look, side: f32) -> El {
     /// Decoded once, because it is drawn again and again.
-    static CAT: LazyLock<Option<Pixels>> = LazyLock::new(|| {
-        let icon = include_bytes!("../../assets/icon.png").as_slice();
+    static ICON: LazyLock<Option<Pixels>> = LazyLock::new(|| {
+        let icon = include_bytes!("../../../../assets/icon/128.png").as_slice();
         let image = ImageCache::new(Arc::new(|| ())).load(icon);
         image.wait().ok().map(|_| image.pixels().clone())
     });
@@ -25,8 +25,8 @@ pub(crate) fn mascot(look: &Look, side: f32) -> El {
         .radius(side * 0.28)
         .fill(look.scheme.surface_container_highest)
         .a11y_hidden();
-    match &*CAT {
-        Some(cat) => frame.pixels_fit(cat, SurfaceFit::Fill),
+    match &*ICON {
+        Some(icon) => frame.pixels_fit(icon, SurfaceFit::Fill),
         None => frame,
     }
 }
@@ -64,7 +64,7 @@ pub(crate) fn placeholder(
         .justify_center()
         .gap(4.0)
         .padding(24.0)
-        .child(rune::icon(&icons::CAT, 80.0).color(quiet).mb(8.0))
+        .child(rune::icon(&icons::MARK, 80.0).color(quiet).mb(8.0))
         .child(centred(words(title, type_scale::SECTION, scheme.on_surface)).role("heading"))
         .child(centred(words(body, type_scale::SECOND, quiet)))
         .children(action.into().map(|action| action.mt(12.0)))
