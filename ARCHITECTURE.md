@@ -106,8 +106,9 @@ itself, with the place and size it had.
 
 Files are written beside the old one and then moved over it, so a crash leaves one or the other, never
 half of both. A damaged file is set aside, and a missing or strange value gets its default.
-`queue.json`, the downloads that did not finish, is written on the way out and removed before the next
-run starts the first of them. Without a library it is not written, and nothing is added to
+`queue.json`, the downloads that did not finish, is written five seconds after they change and on the
+way out. The next run removes it before it starts the first of them, so that one that brings the core
+down does it once. Without a library it is not written, and nothing is added to
 `history.json`.
 
 Downloads are made in a hidden folder inside the target folder and moved out when they are complete. A

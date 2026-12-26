@@ -57,7 +57,16 @@ be stopped and tried again. The line at the foot of the window says on every pag
 is; press it to get to the queue.
 
 What is not finished when Unmuze closes starts again, from its beginning, when Unmuze is opened the
-next time. With **Keep a library of what was saved** off, no link is written down, so the queue is not
+next time. After a crash or a power cut too, but for what changed in the last five seconds or so. What
+failed because the site could not be reached or the disk was full comes back as well.
+
+While yt-dlp or FFmpeg is missing, or the folder is on a disk that is not there, downloads wait and
+go on by themselves later. Each says what it waits for.
+
+A site can send less than it said. Unmuze then asks once more, and if that is no better, it saves
+what there is and says so.
+
+With **Keep a library of what was saved** off, no link is written down, so the queue is not
 kept either.
 
 ## The library

@@ -86,7 +86,7 @@ test "a copy that does not update itself opens the page" {
 test "a new version found at the start is told, on whatever page" {
     let w = bare_world()
     w.answer(0, .Text { status: 200, body: RELEASE })
-    assert w.notices.len() == 1 && w.notices[0].message == "Unmuze 0.7.0 is ready"
+    assert w.notices.len() == 1 && w.notices[0].message == "Unmuze 0.7.0 is ready."
     // Who asks looks at the answer already.
     w.send(.CheckUpdate)
     w.answer(0, .Text { status: 200, body: RELEASE })

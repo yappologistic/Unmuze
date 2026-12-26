@@ -41,6 +41,8 @@ pub struct Meter {
     lost: Set<str> = Set.new()
     /// A piece was left out that the source never called gone: the connection failed.
     pub torn: bool = false
+    /// A stream ended before the exact size that the site tells. To yt-dlp it is whole.
+    pub cut: bool = false
     /// The name of the finished file, empty until yt-dlp has put it in place.
     pub file: str = ""
 }
@@ -113,7 +115,7 @@ pub fn download_args(r: Plan, ffmpeg: str, version: str) -> Vec<str> {
     add(mut args, ["--print", "before_dl:unmuze-plan %(requested_formats.:.{format_id,filesize,filesize_approx,tbr}|[])j"])
     add(mut args, [
         "--progress-template",
-        "download:unmuze-load {\"id\":%(info.format_id|\"\")j,\"at\":%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta})j}",
+        "download:unmuze-load {\"id\":%(info.format_id|\"\")j,\"size\":%(info.filesize|0)j,\"at\":%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,speed,eta})j}",
     ])
     add(mut args, ["--progress-template", "postprocess:unmuze-work %(progress.{status,postprocessor})j"])
     add(mut args, ["--print", "after_move:unmuze-file %(filepath)j"])
@@ -282,6 +284,8 @@ priv fn load_step(mut m: Meter, line: std.json.DocNode) -> Option<Step> {
     let .Some(at) = line.get("at") else { return .None }
     let done = number_of(at, "downloaded_bytes") ?? 0.0
     let total = number_of(at, "total_bytes") ?? number_of(at, "total_bytes_estimate") ?? 0.0
+    // At the end this is the size of the file. A little less is no cut: some sites count otherwise.
+    if text_of(at, "status") == "finished" && done > 0.0 && done < 0.99 * (number_of(line, "size") ?? 0.0) { m.cut = true }
     let part = if text_of(at, "status") == "finished" {
         1.0
     } else if total > 0.0 {
@@ -367,7 +371,7 @@ priv fn errors_in(stderr: str) -> str {
 pub fn failure_from(stderr: str, broken: bool) -> Problem {
     let text = errors_in(stderr)
     if has_any(text, ["no space left", "not enough space", "disk full"]) {
-        return problem("The disk is full.", "Free some space or choose another folder, then try again.")
+        return full_problem()
     }
     // The link was read, so what follows is not about the link. Only the pieces of a stream are asked
     // for again after such an answer.
@@ -432,6 +436,10 @@ pub fn short_problem() -> Problem {
 
 pub fn missing_part_problem() -> Problem {
     problem("A part is missing at the source.", "Try again later, or choose another format.")
+}
+
+pub fn full_problem() -> Problem {
+    problem("The disk is full.", "Free some space or choose another folder, then try again.")
 }
 
 pub fn unreachable_problem() -> Problem {

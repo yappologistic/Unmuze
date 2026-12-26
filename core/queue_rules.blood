@@ -28,6 +28,10 @@ pub fn status_message(s: Status) -> str {
     }
 }
 
+/// Why a row waits that could start, but for what is around it.
+pub const NO_TOOLS: str = "Waiting for the tools"
+pub const NO_FOLDER: str = "Waiting for the folder"
+
 /// The row of a download that has just been queued.
 pub fn waiting_row(id: str, plan: Plan) -> Download {
     let s = plan.saved.clone()

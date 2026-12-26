@@ -1,7 +1,7 @@
 namespace unmuze_core
 
-/// Saved files are small. Anything bigger was not written by us.
-const SAVED_LIMIT: u64 = 16_777_216
+/// Saved files are small. Anything bigger was not written by us. The largest is a queue of 10 000.
+const SAVED_LIMIT: u64 = 67_108_864
 
 /// Blood's plain path functions only know `/`. These two follow the system: Explorer does not show
 /// a file whose path mixes both separators, and paths saved by 0.5 have none but `\`.
@@ -26,7 +26,9 @@ pub fn read_saved(path: str) -> Loaded needs { std.sys.Fs } {
     try {
         if !std.sys.Fs.exists(path)? { return .Missing }
         let resolved = std.sys.Fs.resolve(path)?
-        if std.sys.Fs.stat(resolved)?.len > SAVED_LIMIT { return .Damaged }
+        let found = std.sys.Fs.stat(resolved)?
+        // Reading a pipe would wait for ever.
+        if found.kind != .File || found.len > SAVED_LIMIT { return .Damaged }
         .Text(std.sys.Fs.read_text(path)?)
     } catch {
         std.sys.IoError { kind, .. } => if kind == .NotFound { .Missing } else { .Damaged }
@@ -48,8 +50,9 @@ pub fn set_aside(path: str, now_ms: u64) -> Option<str> needs { std.sys.Fs } {
     .None
 }
 
-/// A new file next to the old one, flushed, then renamed over it.
+/// A new file next to the old one, flushed, then renamed over it. Without a text there is no file.
 pub fn save_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    if text.is_empty() { return (try std.sys.Fs.remove(path)).is_ok() || !(std.sys.Fs.exists(path) ?? true) }
     try {
         std.sys.Fs.make_dir_all(folder_of(path))?
         std.sys.write_text(path, text)?
