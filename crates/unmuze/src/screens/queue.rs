@@ -286,6 +286,10 @@ fn second(look: &Look, item: &Download) -> Vec<El> {
     ]
 }
 
+/// The columns of the figures.
+pub(super) const PERCENT: f32 = 48.0;
+pub(super) const RATE: f32 = 88.0;
+
 /// Below this width the speed is left out, and below the next the time too.
 const SPEED: f32 = COLUMNS;
 const LEFT: f32 = 560.0;
@@ -328,9 +332,9 @@ fn moving(look: &Look, item: &Download, run: &Run) -> El {
     rune::row()
         .items_center()
         .child(rune::row().w(length).child(bar).key("bar"))
-        .child(cell("percent", &run.percent, 48.0, scheme.on_surface))
-        .children((room >= SPEED).then(|| cell("speed", &run.speed, 88.0, quiet)))
-        .children((room >= LEFT).then(|| cell("left", &run.left, 88.0, quiet)))
+        .child(cell("percent", &run.percent, PERCENT, scheme.on_surface))
+        .children((room >= SPEED).then(|| cell("speed", &run.speed, RATE, quiet)))
+        .children((room >= LEFT).then(|| cell("left", &run.left, RATE, quiet)))
 }
 
 /// The column of what can be done, before the button that is always there.

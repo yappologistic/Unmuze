@@ -284,8 +284,8 @@ fn about<'a>(look: &Look, record: &'a Record, parts: impl IntoIterator<Item = &'
 
 /// The columns of the length and of when it was saved. The second also has room for what can be
 /// done, which takes the place of the date under the pointer.
-const LENGTH: f32 = 56.0;
-const SAVED: f32 = 128.0;
+pub(super) const LENGTH: f32 = 60.0;
+pub(super) const SAVED: f32 = 128.0;
 
 fn saved(state: &State, look: &Look, record: &Record) -> El {
     let scheme = &look.scheme;

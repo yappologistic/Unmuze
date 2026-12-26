@@ -33,7 +33,7 @@ const LANGUAGES: [(&str, &str); 8] = [
 pub(super) const LABEL: f32 = 72.0;
 const NAME: f32 = 92.0;
 const KIND: f32 = 48.0;
-const SIZE: f32 = 88.0;
+pub(super) const SIZE: f32 = 96.0;
 
 /// A row of the page that is pressed.
 pub(super) fn pressed(look: &Look, height: f32, on: bool) -> El {

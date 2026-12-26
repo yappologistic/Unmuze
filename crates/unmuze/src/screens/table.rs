@@ -64,29 +64,60 @@ pub(super) fn plain(label: &str) -> String {
 mod tests {
     use rune::{Cx, Env, Runtime};
 
+    use super::super::{library, options, queue};
     use super::*;
+
+    /// How wide each of `words` is in the font of the figures.
+    fn widths(font: TextStyle, words: Vec<String>) -> Vec<f32> {
+        type Lines = (TextStyle, Vec<String>);
+        fn view((font, words): &Lines, _: &mut Cx<Lines>) -> El {
+            let lines = words
+                .iter()
+                .map(|word| line(&**word, figures(*font), Color::BLACK));
+            rune::col().items_start().children(lines)
+        }
+        let many = words.len();
+        let size = (400.0, 800.0);
+        let mut runtime = Runtime::new((font, words), view, size, Env::new(false, 1.0));
+        runtime.frame(0.0);
+        let texts = runtime
+            .elements()
+            .into_iter()
+            .filter(|element| element.text.is_some());
+        let widths: Vec<f32> = texts.map(|text| text.rect[2]).collect();
+        assert_eq!(widths.len(), many);
+        widths
+    }
 
     /// They would dance under each other while a download runs.
     #[test]
     fn every_figure_is_as_wide_as_any_other() {
-        fn view(font: &TextStyle, _: &mut Cx<TextStyle>) -> El {
-            let row =
-                |figure: u32| line(figure.to_string().repeat(8), figures(*font), Color::BLACK);
-            rune::col().items_start().children((0..10).map(row))
-        }
         for font in [type_scale::SECOND, type_scale::META] {
-            let mut runtime = Runtime::new(font, view, (400.0, 400.0), Env::new(false, 1.0));
-            runtime.frame(0.0);
-            let texts = runtime
-                .elements()
-                .into_iter()
-                .filter(|element| element.text.is_some());
-            let widths: Vec<f32> = texts.map(|text| text.rect[2]).collect();
-            assert_eq!(widths.len(), 10);
+            let widths = widths(
+                font,
+                (0..10).map(|figure| figure.to_string().repeat(8)).collect(),
+            );
             assert!(
                 widths.iter().all(|width| (width - widths[0]).abs() < 0.01),
                 "{widths:?}"
             );
+        }
+    }
+
+    /// The core writes no more than four figures and one word before a unit.
+    #[test]
+    fn a_column_holds_the_longest_that_can_stand_in_it() {
+        for (column, longest) in [
+            (options::SIZE, "about 1023 MB"),
+            (library::LENGTH, "88:08:08"),
+            (library::SAVED, "Yesterday, 20:08"),
+            (library::SAVED, "28 Sep 2026"),
+            (queue::PERCENT, "100%"),
+            (queue::RATE, "1023 KB/s"),
+            (queue::RATE, "88:08:08 left"),
+        ] {
+            let width = widths(type_scale::SECOND, vec![longest.into()])[0];
+            assert!(width <= column, "{longest} is {width} wide in {column}");
         }
     }
 
