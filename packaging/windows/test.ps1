@@ -1,5 +1,6 @@
 # Installs the setup and the MSI over an installed 0.5.3 and over 0.6.0, as their updaters do it,
 # starts the app from where it was installed, and removes it again. The portable ZIP is unpacked.
+# The app is closed before each self-test, because only one Unmuze at a time uses a data folder.
 param([Parameter(Mandatory)][string]$Dist)
 
 $ErrorActionPreference = 'Stop'
@@ -47,7 +48,11 @@ function Wait-App {
   if (-not (Get-Process unmuze -ErrorAction SilentlyContinue)) { Fail 'the app stopped by itself' }
 }
 
-function Stop-App { Get-Process unmuze | Stop-Process -Force -PassThru | Wait-Process }
+function Stop-App {
+  Get-Process unmuze | Stop-Process -Force -PassThru | Wait-Process
+  # Windows frees the files of a stopped program a moment later.
+  Start-Sleep 1
+}
 
 $user = Join-Path $env:LOCALAPPDATA 'Unmuze'
 $setup = (Get-Item "$Dist\Unmuze_*_x64-setup.exe").FullName
@@ -57,10 +62,13 @@ Write-Output '== setup, over 0.5.3'
 Invoke-And-Wait (Get-Old '0.5.3' 'Unmuze_0.5.3_x64-setup.exe' '5686081c9f12502fa7c669e37f4ddfec50cb6f81f7390dff2fddfeef43fad2b8') '/S /UPDATE'
 if (-not (Test-Path "$user\unmuze.exe")) { Fail '0.5.3 was not installed' }
 Invoke-And-Wait $setup '/P /R /UPDATE /ARGS'
-Test-App $user 'nsis'
 Wait-App
+Stop-App
+Test-App $user 'nsis'
 
 Write-Output '== setup, while the app runs'
+Start-Process "$user\unmuze.exe"
+Wait-App
 Invoke-And-Wait $setup '/S'
 Test-App $user 'nsis'
 $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Unmuze'
@@ -74,9 +82,9 @@ if (Test-Path "$user\unmuze.exe") { Fail 'the app is still there' }
 Write-Output '== setup, over 0.6.0'
 Invoke-And-Wait (Get-Old '0.6.0' 'Unmuze_0.6.0_x64-setup.exe' '826fd969cd3e99360be027f754eec6cad189304913e0d7482a730475cd1dbbcc') '/S'
 Invoke-And-Wait $setup '/P /R /UPDATE'
-Test-App $user 'nsis'
 Wait-App
 Stop-App
+Test-App $user 'nsis'
 Invoke-And-Wait "$user\uninstall.exe" "/S _?=$user"
 
 $machine = Join-Path $env:ProgramFiles 'Unmuze'
@@ -88,9 +96,9 @@ foreach ($old in @(
   Write-Output "== MSI, over $version"
   Invoke-And-Wait msiexec "/i `"$(Get-Old $version "Unmuze_${version}_x64_en-US.msi" $sha256)`" /qn"
   Invoke-And-Wait msiexec "/i `"$msi`" $options"
-  Test-App $machine 'msi'
   Wait-App
   Stop-App
+  Test-App $machine 'msi'
   Invoke-And-Wait msiexec "/x `"$msi`" /qn"
   if (Test-Path "$machine\unmuze.exe") { Fail 'the app is still there' }
 }
