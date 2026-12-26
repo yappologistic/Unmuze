@@ -189,6 +189,7 @@ pub(crate) fn status(state: &State, look: &Look) -> El {
         });
         // Help has them all, in words that can be read out.
         rune::row()
+            .key("keys")
             .gap(16.0)
             .items_center()
             .a11y_hidden()
@@ -203,7 +204,7 @@ pub(crate) fn status(state: &State, look: &Look) -> El {
         .gap(16.0)
         .items_center()
         .children(running(state, look))
-        .child(rune::el().grow(1.0))
+        .child(rune::el().key("between").grow(1.0))
         .children(keys)
 }
 

@@ -116,6 +116,7 @@ fn message(state: &State, look: &Look) -> El {
     let [x, _, _, _] = look.page();
     // The region is there before a message is, or a screen reader would miss the first.
     rune::row()
+        .key("messages")
         .pin(
             Some(x),
             None,

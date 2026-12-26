@@ -200,6 +200,7 @@ fn foot(state: &State, look: &Look) -> El {
         .child(rune::row().role("navigation").child(marks))
         .el();
     rune::row()
+        .key("foot")
         .pin(Some(x), Some(y), None, None)
         .size(width, height)
         .child(group.el(rune::row().child(places)))
@@ -208,6 +209,7 @@ fn foot(state: &State, look: &Look) -> El {
 /// Finds out which of the places in `marks` the pointer is on.
 fn pointed(length: f32, marks: El) -> El {
     rune::row()
+        .key("pointed")
         .on_pointer_move_local(move |state: &mut State, at, tx| {
             let now = under(at.x, length);
             if state.pointed == now {
