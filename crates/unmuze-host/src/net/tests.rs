@@ -185,6 +185,23 @@ fn progress_comes_at_most_ten_times_a_second() {
     fs::remove_file(dest).unwrap();
 }
 
+/// Reading the certificates of the system takes longer than all else in a short request, so it
+/// happens once. What a server gives for a quicker return is kept in the same place, so one that
+/// knows the client again shows that no request set up its own.
+#[test]
+fn every_kind_of_request_uses_the_same_certificates() {
+    let server = Server::start(|_, tls| {
+        let again = tls.conn.handshake_kind() == Some(rustls::HandshakeKind::Resumed);
+        body(tls, "200 OK", "", if again { b"again" } else { b"first" })
+    });
+    let first = server.client.redirect(&server.url("/"), &Cancel::default());
+    assert_eq!(first, Ok(None));
+    assert_eq!(server.text("/", 5).unwrap().body, "again");
+    let dest = dest("again");
+    assert_eq!(server.file("/", &dest, 5).unwrap().sha256, sum(b"again"));
+    fs::remove_file(dest).unwrap();
+}
+
 /// Every way a body can go wrong ends in words, and with no file.
 #[test]
 fn a_damaged_download_leaves_no_file() {
@@ -260,9 +277,8 @@ fn cancel_ends_a_waiting_fetch_at_once() {
         Ok(())
     });
     // Longer than the test may take, so only the cancel can end it.
-    let config = server.client.agent.config();
-    let tls = config.tls_config().root_certs().clone();
-    let client = Client::build(tls, None, CONNECT, Duration::from_secs(20));
+    let roots = RootCerts::from(server.roots.clone());
+    let client = Client::build(roots, None, CONNECT, Duration::from_secs(20));
     let (dest, url, cancel) = (dest("cancel"), server.url("/"), Cancel::default());
     let begin = Instant::now();
     let error = thread::scope(|scope| {
@@ -449,7 +465,7 @@ fn a_picture_comes_from_the_internet_or_not_at_all() {
     let (port, asked) = proxy(server.port);
     let through = Proxy::new(&format!("http://127.0.0.1:{port}")).unwrap();
     let roots = RootCerts::from(server.roots.clone());
-    let client = Client::build(roots, Some(through), STALL, STALL);
+    let client = Client::build(roots, Some(&through), STALL, STALL);
     let fetch = |path: &str| client.fetch_bytes(&format!("https://pictures.test{path}"), 10);
     assert_eq!(fetch("/").unwrap(), b"picture");
     for path in ["/to-localhost", "/to-router", "/error"] {
@@ -617,6 +633,7 @@ fn hosts_are_short() {
     for (url, name) in [
         ("https://a.b/c@d", "a.b"),
         ("https://user:word@a.b:443?x", "a.b"),
+        ("https://[::1]:443/x", "[::1]"),
         ("https://", "The server"),
     ] {
         assert_eq!(host(url), name);
