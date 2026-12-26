@@ -41,7 +41,7 @@ pub(crate) fn switch<M>(
                 .frame_motion(look.motion.fast_spatial),
         );
     // It answers around itself, as high as the other controls.
-    let switch = rune::row()
+    rune::row()
         .key(key)
         .h(look.control())
         .items_center()
@@ -53,10 +53,5 @@ pub(crate) fn switch<M>(
         .no_focus_ring()
         .press_group()
         .on_press(press)
-        .child(face);
-    if look.env.reduced_motion {
-        switch.instant_changes()
-    } else {
-        switch
-    }
+        .child(face)
 }
