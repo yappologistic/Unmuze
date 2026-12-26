@@ -196,7 +196,7 @@ priv const NO_WAY: [str; 8] = [
 /// The connection was there and broke.
 priv const CUT_OFF: [str; 9] = [
     "timed out", "connection reset", "connection aborted", "connection broken", "remote end closed", "eof occurred",
-    "more expected", "did not get any data", "certificate verify failed",
+    "bytes read", "did not get any data", "certificate verify failed",
 ]
 
 /// yt-dlp could not load something and tries again after a pause.

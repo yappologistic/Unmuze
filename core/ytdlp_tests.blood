@@ -262,7 +262,7 @@ test "errors of yt-dlp become words a person can use" {
     let missing = "There is nothing to save at this link."
     let unknown = "yt-dlp could not read this link."
     let gone = "This is not available. It may have been removed."
-    let rows: [(str, str); 38] = [
+    let rows: [(str, str); 39] = [
         ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),
         ("ERROR: Sign in to confirm you are not a bot", access.clone()),
         ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", access.clone()),
@@ -292,6 +292,7 @@ test "errors of yt-dlp become words a person can use" {
         ("ERROR: [youtube] x: Premieres in 3 hours", "This is not out yet."),
         ("ERROR: [youtube] x: This live event will begin in a few moments.", "This is not out yet."),
         ("ERROR: [download] Got error: 1048576 bytes read, 9437184 more expected. Giving up after 10 retries", "The site could not be reached."),
+        ("ERROR: [download] Got error: 13088 bytes read. Giving up after 10 retries", "The site could not be reached."),
         ("ERROR: [youtube] x: Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate is not yet valid", "The site could not be reached."),
         ("ERROR: fragment 5 not found, unable to continue", "A part could not be downloaded."),
         ("ERROR: [download] Got error: [Errno 104] Connection reset by peer. Giving up after 10 retries\nERROR: fragment 5 not found, unable to continue", "The site could not be reached."),
