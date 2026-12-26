@@ -344,6 +344,14 @@ fn what_cannot_start_does_not_start() {
     }
 }
 
+/// Its own cross does the same.
+#[test]
+fn one_download_alone_has_no_button_for_all() {
+    let runtime = open("queue-one", (1120.0, 760.0));
+    assert!(by_key(&runtime, "cancel-all").is_none());
+    assert!(by_key(&open("queue", (1120.0, 760.0)), "cancel-all").is_some());
+}
+
 /// One press must not stop what took an hour to choose.
 #[test]
 fn all_downloads_are_only_stopped_after_a_yes() {
@@ -462,6 +470,52 @@ fn tab_brings_what_is_under_the_bar_at_the_foot_into_view() {
             );
         }
         assert!(seen > 3, "{scene}: {seen}");
+    }
+}
+
+/// Below the glass at the foot of a narrow window nobody sees where the keyboard is.
+#[test]
+fn tab_goes_round_a_narrow_page_and_is_always_seen() {
+    for (scene, least) in [
+        ("queue", 10),
+        ("queue-finished", 6),
+        ("library", 6),
+        ("library-tiles", 6),
+        ("library-filtered", 10),
+        ("download-returning", 6),
+        ("download-more", 8),
+        ("playlist-more", 8),
+    ] {
+        let mut runtime = open(scene, (507.0, 560.0));
+        let foot = by_key(&runtime, "act").or(by_key(&runtime, "places/0"));
+        let foot = foot.unwrap().rect[1];
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..80 {
+            press(&mut runtime, Key::Tab);
+            settle(&mut runtime);
+            let elements = runtime.elements();
+            let now = elements
+                .into_iter()
+                .find(|element| element.focused)
+                .expect(scene);
+            let key = now.key.unwrap_or_default();
+            if seen.first() == Some(&key) {
+                break;
+            }
+            assert!(
+                !seen.contains(&key),
+                "{scene}: {key} comes twice in {seen:?}"
+            );
+            let [_, y, _, height] = now.rect;
+            let docked = key == "start" || key == "activity" || key.starts_with("places");
+            assert!(
+                docked || y >= 0.0 && y + height <= foot,
+                "{scene}: {key} is from {y} to {}, the foot at {foot}",
+                y + height
+            );
+            seen.push(key);
+        }
+        assert!(seen.len() > least && seen.len() < 80, "{scene}: {seen:?}");
     }
 }
 
