@@ -27,6 +27,11 @@ pub struct Call {
     until: u64
 }
 
+/// What the window says went wrong, in whole sentences.
+fn reason_of(reply: HostReply) -> str {
+    if reply is .Failed(message) { message.clone() } else { "" }
+}
+
 fn is_fetch(o: Owner) -> bool {
     o is .Tool | .ReleaseIndex | .UpdateFile
 }

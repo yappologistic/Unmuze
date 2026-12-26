@@ -46,18 +46,18 @@ fn Engine.update_stage(mut e: Engine, stage: UpdateStage, message: str) {
     e.dirty.update = true
 }
 
-fn Engine.no_release(mut e: Engine) {
+fn Engine.no_release(mut e: Engine, why: str) {
     if e.update.quiet { return e.update_stage(.Idle, "") }
-    e.update_stage(.Failed, "The new version could not be looked up. Check your internet connection and try again.")
+    e.update_stage(.Failed, "The new version could not be looked up. $why")
 }
 
 fn Engine.release_reply(mut e: Engine, reply: HostReply) {
     let .Text { status, body } = reply else {
-        if !(reply is .Progress { .. }) { e.no_release() }
+        if !(reply is .Progress { .. }) { e.no_release(reason_of(reply)) }
         return
     }
-    if status != 200 { return e.no_release() }
-    let release = read_release(body) catch { Damaged { .. } => return e.no_release() }
+    if status != 200 { return e.no_release("The server answered $status. Try again later.") }
+    let release = read_release(body) catch { Damaged { .. } => return e.no_release("The answer could not be read. Try again later.") }
     if !is_newer(release.version, e.hello.app_version) {
         // One that was found before is not offered any more.
         e.update.view.version = ""
@@ -124,12 +124,12 @@ fn Engine.update_file_reply(mut e: Engine, reply: HostReply) {
             let path = e.update.file.clone()
             let _ = e.ask(.UpdateCheck, 120 * SECOND, .Verify { path, signature: file.signature.clone() })
         }
-        _ => e.update_failed("The new version could not be downloaded. Check your internet connection and try again.")
+        _ => e.update_failed("The new version could not be downloaded. ${reason_of(reply)}")
     }
 }
 
 fn Engine.update_check_reply(mut e: Engine, reply: HostReply) {
-    if !(reply is .Done) { return e.update_failed("The new version failed verification, so it was not installed.") }
+    if !(reply is .Done) { return e.update_failed("The new version failed verification. ${reason_of(reply)}") }
     e.update_stage(.Downloading, "Installing the new version")
     let path = e.update.file.clone()
     // A package manager may ask for a password first.

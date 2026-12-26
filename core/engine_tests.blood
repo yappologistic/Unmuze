@@ -718,7 +718,8 @@ test "an update is installed only after its signature was checked" {
         assert w.update.fraction == 1.0
         w.answer(0, .File { bytes: 1, sha256: "" })
         assert w.calls[0].1 is .Verify { .. }
-        w.answer(0, if bad { .Failed("no") } else { .Done })
+        w.answer(0, if bad { .Failed("It is not signed.") } else { .Done })
+            assert w.update.message.ends_with(" It is not signed.")
         if bad {
             assert w.calls.is_empty() && w.e.update.view.stage == .Failed && (w.jobs.any { j => j is .Forget { .. } })
             continue
@@ -728,6 +729,19 @@ test "an update is installed only after its signature was checked" {
         assert w.e.update.view.stage == .Installed
     }
 }
+test "an update that goes wrong says what the window said" {
+    let w = new_world()
+    w.send(.CheckUpdate)
+    w.answer(0, .Failed("The proxy refused."))
+    assert w.update.message == "The new version could not be looked up. The proxy refused."
+    w.send(.CheckUpdate)
+    w.answer(0, .Text { status: 200, body: RELEASE })
+    w.send(.InstallUpdate)
+    w.end_job(w.job({ j => j is .Folder { .. } }), 0)
+    w.answer(0, .Failed("The disk is full."))
+    assert w.update.message == "The new version could not be downloaded. The disk is full."
+}
+
 
 test "an error page, an older version and a file from elsewhere install nothing" {
     let rows: [(u32, str, UpdateStage); 5] = [
