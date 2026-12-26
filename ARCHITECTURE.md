@@ -40,6 +40,7 @@ with a fixed set of arguments.
 | `crates/unmuze/` | the window: pages, widgets, theme, keys |
 | `crates/unmuze-link/` | the protocol's types, and the core as a child process |
 | `crates/unmuze-host/` | what only the window may do: HTTPS, signatures, updates, the system |
+| `crates/rune/` | the list of what the app uses of Rune, the framework under the window |
 | `xtask/` | the repository's own tasks: checks, packages, releases |
 | `packaging/` | what the packages are made from, and tests that install them |
 

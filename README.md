@@ -41,7 +41,7 @@ Get the file for your system from the
 | Windows | `x64-setup.exe`, or `x64-portable.zip` without installing | Windows 10 or 11, 64 bit |
 | macOS | `aarch64.dmg` | macOS 14.4 or newer, Apple silicon |
 | Debian, Ubuntu | `amd64.deb` | Debian 12, Ubuntu 22.04 or newer |
-| Fedora, openSUSE | `x86_64.rpm` | a release from 2022 or newer |
+| Fedora, openSUSE | `x86_64.rpm` | Fedora 36, openSUSE Leap 15.6 or newer |
 | Other Linux | `amd64.AppImage` | glibc 2.35 or newer |
 
 At the first start, press **Install** to let Unmuze fetch yt-dlp and FFmpeg, which do the actual

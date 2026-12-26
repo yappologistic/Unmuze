@@ -30,45 +30,36 @@ pub fn install(update: &Verified, over: &Install) -> Result<Next> {
     let from = update.path();
     let next = match over {
         Install::AppImage(target) => {
-            check_start(from, "an AppImage", |start| {
-                start.starts_with(b"\x7fELF") && start.get(8..10) == Some(b"AI")
-            })?;
+            check_mark(from, "an AppImage", 0, b"\x7fELF")?;
+            check_mark(from, "an AppImage", 8, b"AI")?;
             replace_file(update, target)?;
             Next::Restart
         }
         Install::Deb => {
-            check_start(from, "a deb package", |start| {
-                start.starts_with(b"!<arch>\ndebian")
-            })?;
+            check_mark(from, "a deb package", 0, b"!<arch>\ndebian")?;
             as_admin("pkexec", "update.deb", &APT_GET, update)?;
             Next::Restart
         }
         Install::Rpm => {
-            check_start(from, "an rpm package", |start| {
-                start.starts_with(b"\xed\xab\xee\xdb")
-            })?;
+            check_mark(from, "an rpm package", 0, b"\xed\xab\xee\xdb")?;
             as_admin("pkexec", "update.rpm", &["rpm", "-U"], update)?;
             Next::Restart
         }
         Install::Nsis => {
-            check_start(from, "an installer", |start| start.starts_with(b"MZ"))?;
+            check_mark(from, "an installer", 0, b"MZ")?;
             update.check_again(from)?;
             launch(&mut nsis(from))?;
             Next::Leave
         }
         Install::Msi => {
-            check_start(from, "an installer", |start| {
-                start.starts_with(b"\xd0\xcf\x11\xe0")
-            })?;
+            check_mark(from, "an installer", 0, b"\xd0\xcf\x11\xe0")?;
             update.check_again(from)?;
             launch(&mut msi(from))?;
             Next::Leave
         }
         #[cfg(unix)]
         Install::App(app) => {
-            check_start(from, "an app archive", |start| {
-                start.starts_with(b"\x1f\x8b")
-            })?;
+            check_mark(from, "an app archive", 0, b"\x1f\x8b")?;
             update.check_again(from)?;
             bundle::replace(update, app, bundle::exchange, "/usr/bin/osascript")?;
             Next::Restart
@@ -83,16 +74,15 @@ pub fn install(update: &Verified, over: &Install) -> Result<Next> {
     Ok(next)
 }
 
-/// The signature says who made the file, the first bytes say whether it fits this copy.
-fn check_start(path: &Path, what: &str, fits: impl Fn(&[u8]) -> bool) -> Result<()> {
+/// The signature says who made the file, the `mark` at byte `at` whether it fits this copy.
+fn check_mark(path: &Path, what: &str, at: usize, mark: &[u8]) -> Result<()> {
     let mut start = Vec::new();
     File::open(path)
         .and_then(|file| file.take(32).read_to_end(&mut start))
         .map_err(|error| format!("The update could not be read: {error}."))?;
-    if fits(&start) {
-        Ok(())
-    } else {
-        Err(format!("The update is not {what}."))
+    match start.get(at..) {
+        Some(rest) if rest.starts_with(mark) => Ok(()),
+        _ => Err(format!("The update is not {what}.")),
     }
 }
 
@@ -108,11 +98,10 @@ fn replace_file(update: &Verified, target: &Path) -> Result<()> {
     let done = (|| {
         fs::copy(update.path(), &new).map_err(failed)?;
         update.check_again(&new)?;
-        fs::set_permissions(&new, mode).map_err(failed)?;
-        File::open(&new)
-            .and_then(|file| file.sync_all())
-            .map_err(failed)?;
-        fs::rename(&new, &target).map_err(failed)
+        fs::set_permissions(&new, mode)
+            .and_then(|()| File::open(&new)?.sync_all())
+            .and_then(|()| fs::rename(&new, &target))
+            .map_err(failed)
     })();
     if done.is_err() {
         let _ = fs::remove_file(&new);
@@ -186,10 +175,9 @@ fn as_admin(asker: &str, name: &str, manager: &[&str], update: &Verified) -> Res
         _ => {
             let said = String::from_utf8_lossy(&output.stderr);
             let said = said.lines().map(str::trim).rfind(|line| !line.is_empty());
-            let said = said.unwrap_or("no reason given").chars().take(200);
-            let said: String = said.collect();
             Err(format!(
-                "{program} could not install the update: {said}. {BY_HAND}"
+                "{program} could not install the update: {:.200}. {BY_HAND}",
+                said.unwrap_or("no reason given")
             ))
         }
     }
@@ -216,13 +204,17 @@ fn msi(package: &Path) -> Command {
 
 /// Starts an installer that outlives this app.
 fn launch(command: &mut Command) -> Result<()> {
+    silent(command)
+        .spawn()
+        .map(drop)
+        .map_err(|error| format!("The installer could not be started: {error}."))
+}
+
+fn silent(command: &mut Command) -> &mut Command {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
-        .map(drop)
-        .map_err(|error| format!("The installer could not be started: {error}."))
 }
 
 /// Starts the program at `exe` once this one has ended.
