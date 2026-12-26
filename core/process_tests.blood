@@ -81,14 +81,14 @@ test "a tool of an earlier Unmuze is found until the new one is there" {
         for version in ["2025.01.01", "2026.06.09"] { std.sys.Fs.copy_file("build/${program_file("fake-tool")}", place_of(dir, asset, version))? }
         std.sys.write_text(place_of(dir, asset, "2026.07.01"), "no program")?
         let old = find_tools(dir, os, "x86_64", true, Launcher.new(""))
-        assert old[0].path == place_of(dir, asset, "2026.06.09") && old[0].old && !old[0].managed.is_empty()
-        assert old[1].path == "" && old[1].managed == ""
+        assert old[0].path == place_of(dir, asset, "2026.06.09") && old[0].source == .OursOld && old[0].version == "2026.06.09"
+        assert old[1] == missing_tool(.Ffmpeg)
 
         let temp = path_in(folder_of(tool_path(dir, asset)), "part-1-${asset.executable}")
         std.sys.Fs.copy_file("build/${program_file("fake-tool")}", temp)?
         assert set_up_tool(asset, dir, temp, Launcher.new("")) is .None
         let new = find_tools(dir, os, "x86_64", true, Launcher.new(""))
-        assert new[0].path == tool_path(dir, asset) && !new[0].old
+        assert new[0].path == tool_path(dir, asset) && new[0].source == .Ours
         assert names_in(path_in(dir, "yt-dlp")) == [asset.version]
     }
 }
@@ -111,7 +111,7 @@ test "a pinned tool is trusted by its size until someone asks" {
             for sure in [false, true] {
                 let found = find_tools(dir, os, "x86_64", sure, Launcher.new(""))[0].clone()
                 let trusted = !sure && size == asset.max_bytes
-                assert (found.path == path) == trusted && (found.managed == asset.version) == trusted && !found.old
+                assert found == if trusted { FoundTool { id: .YtDlp, source: .Ours, path: path.clone(), version: asset.version.clone() } } else { missing_tool(.YtDlp) }
             }
         }
     }
@@ -130,10 +130,10 @@ test "ours is used without a look at the one on the search path" {
             std.sys.Fs.copy_file("build/${program_file("fake-tool")}", file)?
         }
         let ours = find_tools(t.path(), os, "x86_64", true, Launcher.new(bin))
-        assert ours[0].path == path && ours[0].managed == asset.version && ours[0].system == ""
+        assert ours[0].path == path && ours[0].source == .Ours
         std.sys.Fs.remove(path)?
         let other = find_tools(t.path(), os, "x86_64", true, Launcher.new(bin))
-        assert other[0].path == path_in(bin, program_file("yt-dlp")) && other[0].managed == "" && other[0].system == "2026.12.12"
+        assert other[0].path == path_in(bin, program_file("yt-dlp")) && other[0].source == .System && other[0].version == "2026.12.12"
     }
 }
 

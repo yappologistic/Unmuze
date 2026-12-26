@@ -67,7 +67,7 @@ test "each tool has its own bar" {
 fn world_with_tools(managed: Vec<bool>) -> World {
     let w = new_world()
     let tools = found_tools(true)
-    for i in 0..2 { if managed[i] { tools[i].managed = "2" } }
+    for i in 0..2 { if managed[i] { tools[i].source = .Ours } }
     w.send(.CheckTools)
     let _ = try w.jobs.swap_remove(w.job({ j => j is .FindTools { .. } }))
     w.report(.ToolsFound { tools })
@@ -103,10 +103,10 @@ test "a tool of an earlier Unmuze works on, and only it is updated" {
     for other in [true, false] {
         let w = world_with_tools([true, true])
         let tools = found_tools(true)
-        tools[0].managed = "2026.06.09"
-        tools[0].old = true
+        tools[0].version = "2026.06.09"
+        tools[0].source = .OursOld
         // The other one is the system's or missing.
-        if !other { tools[1] = FoundTool { path: "", system: "", ..tools[1].clone() } }
+        if !other { tools[1] = missing_tool(.Ffmpeg) }
         w.send(.CheckTools)
         let _ = w.jobs.swap_remove(w.job({ j => j is .FindTools { .. } }))?
         w.report(.ToolsFound { tools })

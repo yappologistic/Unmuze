@@ -78,18 +78,6 @@ pub enum DownloadEnd {
     Stopped
 }
 
-pub struct FoundTool {
-    pub id: ToolId
-    /// The program to start, or empty.
-    pub path: str
-    /// The version of ours, if it works.
-    pub managed: str
-    /// Ours is not the pinned version but one that an earlier Unmuze put there.
-    pub old: bool
-    /// The version of the one on PATH, if there is none of ours.
-    pub system: str
-}
-
 /// What came of a job.
 pub enum Report {
     SavedTo { file: SavedFile, ok: bool }

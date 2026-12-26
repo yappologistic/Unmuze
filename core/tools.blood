@@ -42,20 +42,17 @@ fn find_tools(tools_dir: str, os: str, arch: str, sure: bool, on: Launcher) -> V
 
 fn find_tool(id: ToolId, tools_dir: str, os: str, arch: str, sure: bool, on: Launcher) -> FoundTool
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let none = FoundTool { id, path: "", managed: "", old: false, system: "" }
     if tool_asset(id, os, arch) is .Some(asset) {
         for version in our_versions(tools_dir, asset) {
             let path = tool_path(tools_dir, Asset { version: version.clone(), ..asset.clone() })
-            let old = version != asset.version
-            if (!old && !sure && size_of(path) == asset.max_bytes) || !version_of(path, on).is_empty() {
-                return FoundTool { path, managed: version.clone(), old, ..none }
+            let pinned = version == asset.version
+            if (pinned && !sure && size_of(path) == asset.max_bytes) || !version_of(path, on).is_empty() {
+                return FoundTool { id, source: if pinned { .Ours } else { .OursOld }, path, version: version.clone() }
             }
         }
     }
     let on_path = provide { std.sys.Env.Fixed(path_only(on.path)) } { std.sys.which(tool_name(id), .BinaryOnly) }
-    let .Some(path) = on_path else { return none }
-    let system = version_of(path, on)
-    if system.is_empty() { none } else { FoundTool { path, system, ..none } }
+    if on_path is .Some(path) { system_tool(id, path, version_of(path, on)) } else { missing_tool(id) }
 }
 
 /// The versions of a tool that are in our folder: the pinned one, then the latest of those that an
@@ -177,17 +174,17 @@ fn Engine.doubt_tools(mut e: Engine, why: Problem) {
 fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
     let items: Vec<Tool> = []
     for f in found {
-        items.push(tool_view(f.id, e.hello.os, e.hello.arch, f.managed, f.system, f.old))
+        items.push(tool_view(f, e.hello.os, e.hello.arch))
         match f.id {
             .YtDlp => {
                 e.tools.yt_dlp = f.path.clone()
-                e.tools.yt_dlp_version = if f.managed.is_empty() { f.system.clone() } else { f.managed.clone() }
+                e.tools.yt_dlp_version = f.version.clone()
             }
             .Ffmpeg => e.tools.ffmpeg = f.path.clone()
         }
     }
     let before = e.tools.view.ready
-    e.tools.view.ready = !e.tools.yt_dlp.is_empty() && !e.tools.ffmpeg.is_empty()
+    e.tools.view.ready = items.all { t => t.ready }
     e.tools.view.items = move items
     e.tools.view.checked = true
     e.tools.view.checking = false

@@ -196,9 +196,7 @@ fn World.end_job(mut w: World, at: u64, how: u64) {
 }
 
 fn found_tools(there: bool) -> Vec<FoundTool> {
-    let path = if there { "/bin/tool" } else { "" }
-    let system = if there { "1" } else { "" }
-    [FoundTool { id: .YtDlp, path: path.clone(), managed: "", old: false, system: system.clone() }, FoundTool { id: .Ffmpeg, path, managed: "", old: false, system }]
+    [if there { system_tool(id, "/bin/tool", "2026.12.12") } else { missing_tool(id) } for id in BOTH_TOOLS]
 }
 
 /// A step of the download that was started at `at` in `jobs`.
@@ -463,18 +461,16 @@ test "a failure for want of a tool leads to the tools, any other to the queue" {
 }
 
 test "the version of the yt-dlp in use decides what it is asked" {
-    // Ours is new and the one of the system is old.
-    for managed in ["2026.12.12", ""] {
+    for version in ["2026.12.12", "2024.04.09"] {
         let w = new_world()
         let tools = found_tools(true)
-        tools[0].managed = managed.clone()
-        tools[0].system = "2024.04.09"
+        tools[0].version = version.clone()
         w.send(.CheckTools)
         let _ = w.jobs.swap_remove(w.job({ j => j is .FindTools { .. } }))?
         w.report(.ToolsFound { tools })
         w.queue_one()
         let asked = w.jobs.any { j => if j is .Download(f) { f.args.contains("--js-runtimes") } else { false } }
-        assert asked == !managed.is_empty()
+        assert asked == (version == "2026.12.12")
     }
 }
 

@@ -98,32 +98,67 @@ pub fn read_version(output: str) -> str {
     clip(word, 40, 40)
 }
 
-/// One row about a tool. `managed` and `system` are the versions found, empty for none. `old` means
-/// that ours is of an earlier Unmuze.
-pub fn tool_view(id: ToolId, os: str, arch: str, managed: str, system: str, old: bool) -> Tool {
-    let label = tool_label(id)
-    let asset = tool_asset(id, os, arch)
-    let source = if !managed.is_empty() { "managed" } else if !system.is_empty() { "system" } else { "missing" }
-    let update = if old && asset is .Some(a) { a.version.clone() } else { "" }
-    let message = match source {
-        "managed" if !update.is_empty() => "Using managed $label $managed. Version $update can take its place."
-        "managed" => "Using managed $label $managed."
-        "system" => "Using $label from your system PATH."
-        _ if asset is .Some(_) => "Not found on this computer."
-        _ => "Managed $label is not available for this platform. Install it manually and make sure it is on your PATH."
-    }
+/// The first yt-dlp that knows every argument of `download_args`. Older ones that systems still
+/// bring can look a link up, and then fail at every download.
+priv const OLDEST_YT_DLP: str = "2024.04.09"
+
+@derive(std.Eq, std.Show, Copy)
+pub enum ToolSource {
+    Ours
+    /// Ours too, and an earlier Unmuze put it there.
+    OursOld
+    /// The one on PATH.
+    System
+    /// There is only one on PATH, and it does not know what we ask for.
+    TooOld
+    Missing
+}
+
+/// `path` is the program to start, and empty when there is none that can be used.
+@derive(std.Eq, std.Show)
+pub struct FoundTool {
+    pub id: ToolId
+    pub source: ToolSource
+    pub path: str
+    pub version: str
+}
+
+pub fn missing_tool(id: ToolId) -> FoundTool {
+    FoundTool { id, source: .Missing, path: "", version: "" }
+}
+
+/// The tool on PATH, which said that it is `version`, or said nothing.
+pub fn system_tool(id: ToolId, path: str, version: str) -> FoundTool {
+    if version.is_empty() { return missing_tool(id) }
+    let too_old = id == .YtDlp && std.text.cmp(version, OLDEST_YT_DLP) == .Less
+    if too_old { FoundTool { source: .TooOld, version: version.clone(), ..missing_tool(id) } } else { FoundTool { id, source: .System, path: path.clone(), version: version.clone() } }
+}
+
+/// One row about a tool.
+pub fn tool_view(f: FoundTool, os: str, arch: str) -> Tool {
+    let label = tool_label(f.id)
+    let asset = tool_asset(f.id, os, arch)
+    let ready = !f.path.is_empty()
+    let update = if f.source == .OursOld && asset is .Some(a) { a.version.clone() } else { "" }
     Tool {
         name: label,
-        purpose: match id {
+        purpose: match f.id {
             .YtDlp => "Reads links and downloads media"
             .Ffmpeg => "Converts and joins audio and video"
         },
-        version: if managed.is_empty() { system.clone() } else { managed.clone() },
-        source: source.clone(),
-        ready: source != "missing",
-        message,
+        version: if ready { f.version.clone() } else { "" },
+        source: match f.source { .Ours | .OursOld => "managed", .System => "system", .TooOld | .Missing => "missing" },
+        ready,
+        message: match f.source {
+            .Ours => "Using managed $label ${f.version}."
+            .OursOld => "Using managed $label ${f.version}. Version $update can take its place."
+            .System => "Using $label from your system PATH."
+            .TooOld => "$label ${f.version} on your system PATH is too old. It has to be $OLDEST_YT_DLP or newer."
+            .Missing if asset is .Some(_) => "Not found on this computer."
+            .Missing => "Managed $label is not available for this platform. Install it manually and make sure it is on your PATH."
+        },
         bytes: if asset is .Some(a) { a.max_bytes } else { 0 },
-        fraction: if source == "missing" { 0.0 } else { 1.0 },
+        fraction: if ready { 1.0 } else { 0.0 },
         update,
     }
 }
