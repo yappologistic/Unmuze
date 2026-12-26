@@ -193,26 +193,22 @@ impl State {
         look
     }
 
+    fn settled(&self) -> Option<&Settings> {
+        self.core.settings.as_ref().map(|view| &view.settings)
+    }
+
     pub(crate) fn appearance(&self) -> Appearance {
-        self.core
-            .settings
-            .as_ref()
-            .map_or_else(theme::appearance, |view| view.settings.appearance.clone())
+        self.settled()
+            .map_or_else(theme::appearance, |now| now.appearance.clone())
     }
 
     /// Whether a link is looked up as soon as it is there.
     pub(crate) fn auto_check(&self) -> bool {
-        self.core
-            .settings
-            .as_ref()
-            .is_none_or(|view| view.settings.auto_check)
+        self.settled().is_none_or(|now| now.auto_check)
     }
 
     fn theme(&self) -> &str {
-        self.core
-            .settings
-            .as_ref()
-            .map_or("system", |view| &view.settings.theme)
+        self.settled().map_or("system", |now| &now.theme)
     }
 
     pub(crate) fn go(&mut self, page: Page) {
@@ -229,11 +225,7 @@ impl State {
 
     /// Opens the menu of `key`, or closes it.
     pub(crate) fn toggle_menu(&mut self, key: &str) {
-        self.menu = if self.menu.as_deref() == Some(key) {
-            None
-        } else {
-            Some(key.to_owned())
-        };
+        self.menu = (self.menu.as_deref() != Some(key)).then(|| key.to_owned());
     }
 
     /// Ties a menu to `key`: it is open as long as it is drawn. When nobody closed it, the row it
@@ -340,10 +332,9 @@ impl State {
 
     /// Takes a part of the settings back to how it was at first. The message offers the way back.
     pub(crate) fn reset(&mut self, part: SettingsPart, tx: &mut Tx) {
-        let Some(view) = &self.core.settings else {
+        let Some(before) = self.settled().cloned() else {
             return;
         };
-        let before = view.settings.clone();
         self.send(Msg::ResetPart { part });
         let message = match part {
             SettingsPart::Appearance => "The appearance is as it was at first.",
