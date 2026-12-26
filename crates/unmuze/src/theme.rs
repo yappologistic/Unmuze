@@ -305,7 +305,7 @@ pub(crate) fn look(appearance: &Appearance, theme: &str, around: &Around) -> Loo
     let (scheme, ground) = wish.colours();
     env.reduced_motion = is_on(&appearance.motion, ["full", "reduced"], env.reduced_motion);
     env.increased_contrast |= contrast >= 1.0;
-    env.strength = strength(appearance.glass);
+    env.strength = share(appearance.glass, 0, 100);
     env.ring = scheme.on_surface;
     // The one button that matters is the strongest contrast on the page, and needs no colour for
     // it. Who chose more colour gets it there.
@@ -362,12 +362,9 @@ fn contrast(chosen: &str, system: bool) -> f32 {
     }
 }
 
-fn strength(percent: u32) -> f32 {
-    f32::from(u8::try_from(percent.min(100)).unwrap_or(100)) / 100.0
-}
-
-pub(crate) fn zoom(percent: u32) -> f32 {
-    f32::from(u8::try_from(percent.clamp(80, 150)).unwrap_or(100)) / 100.0
+/// `percent` as a share of one, kept within `least` and `most`.
+pub(crate) fn share(percent: u32, least: u8, most: u8) -> f32 {
+    f32::from(u8::try_from(percent).map_or(most, |own| own.clamp(least, most))) / 100.0
 }
 
 /// The accent stays as it was chosen unless the settings name another style.
@@ -609,9 +606,9 @@ mod tests {
 
     #[test]
     fn numbers_from_a_file_stay_in_their_range() {
-        assert!((strength(7000) - 1.0).abs() < f32::EPSILON);
-        assert!((zoom(0) - 0.8).abs() < 1e-6);
-        assert!((zoom(4000) - 1.5).abs() < 1e-6);
+        assert!((share(7000, 0, 100) - 1.0).abs() < f32::EPSILON);
+        assert!((share(0, 80, 150) - 0.8).abs() < 1e-6);
+        assert!((share(4000, 80, 150) - 1.5).abs() < 1e-6);
     }
 
     #[test]

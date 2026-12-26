@@ -223,6 +223,11 @@ impl State {
         self.page = page;
     }
 
+    /// Where the keyboard goes when what had it is gone.
+    fn focus_place(&self, tx: &mut Tx) {
+        tx.focus(place_key(self.page), tx.focus_visible());
+    }
+
     /// Opens the menu of `key`, or closes it.
     pub(crate) fn toggle_menu(&mut self, key: &str) {
         self.menu = (self.menu.as_deref() != Some(key)).then(|| key.to_owned());
@@ -243,7 +248,7 @@ impl State {
         .on_unmount(move |state: &mut Self, tx: &mut Tx| {
             if state.menu.as_deref() == Some(&*gone) {
                 state.menu = None;
-                tx.focus(place_key(state.page), tx.focus_visible());
+                state.focus_place(tx);
             }
         })
     }
@@ -402,7 +407,7 @@ impl State {
     pub(crate) fn restart(&mut self, tx: &mut Tx) {
         self.dead = None;
         // What had the keyboard may have gone with the downloads.
-        tx.focus(place_key(self.page), tx.focus_visible());
+        self.focus_place(tx);
         self.core = Core {
             settings: self.core.settings.take(),
             ..Core::default()
@@ -449,7 +454,7 @@ impl State {
                 queue::ask_to_stop(self);
             } else {
                 self.ask = None;
-                tx.focus(place_key(self.page), tx.focus_visible());
+                self.focus_place(tx);
             }
         }
         changed

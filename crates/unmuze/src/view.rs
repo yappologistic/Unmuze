@@ -18,7 +18,7 @@ use crate::type_scale;
 use crate::widgets::{self, Button, EDGE, Kind, floating, line, words};
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let zoom = theme::zoom(state.scale());
+    let zoom = theme::share(state.scale(), 80, 150);
     cx.zoom(zoom);
     let look = &*state.look_around(&Around::of(cx));
     let scheme = &look.scheme;
@@ -116,6 +116,7 @@ fn message(state: &State, look: &Look) -> El {
     let [x, _, _, _] = look.page();
     // The region is there before a message is, or a screen reader would miss the first.
     rune::row()
+        .key("messages")
         .pin(
             Some(x),
             None,
