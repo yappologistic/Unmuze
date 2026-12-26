@@ -344,6 +344,27 @@ fn what_cannot_start_does_not_start() {
     }
 }
 
+/// One press must not stop what took an hour to choose.
+#[test]
+fn all_downloads_are_only_stopped_after_a_yes() {
+    for (answer, then) in [("ask/no", vec![]), ("ask/yes", vec![Msg::CancelAll])] {
+        let mut runtime = open("queue", (1120.0, 760.0));
+        if then.is_empty() {
+            runtime.click("cancel-all");
+        } else {
+            press(&mut runtime, Key::Command('k'));
+            settle(&mut runtime);
+            write(&mut runtime, "cancel all");
+            press(&mut runtime, Key::Enter);
+        }
+        settle(&mut runtime);
+        assert_eq!(sent(&runtime), [], "before the answer");
+        assert!(texts(&runtime).contains(&"Stop all 5 downloads?".into()));
+        runtime.click(answer);
+        assert_eq!(sent(&runtime), then);
+    }
+}
+
 #[test]
 fn a_button_names_the_download_it_belongs_to() {
     for (scene, button, msg) in [
@@ -352,7 +373,6 @@ fn a_button_names_the_download_it_belongs_to() {
         ("queue", "open/d5", Msg::OpenFile { id: "d5".into() }),
         ("queue", "folder/d7", Msg::OpenFolder { id: "d7".into() }),
         ("queue", "retry/d6", Msg::Retry { id: "d6".into() }),
-        ("queue", "cancel-all", Msg::CancelAll),
         ("queue", "clear-finished", Msg::ClearFinished),
         ("queue-menu", "more/d0/0", Msg::OpenFile { id: "d0".into() }),
         ("queue-menu", "more/d0/2", Msg::CopyPath { id: "d0".into() }),

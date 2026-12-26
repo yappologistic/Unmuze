@@ -10,7 +10,7 @@ use super::more::more;
 use super::names::{facts, name};
 use super::running::{Run, is_active, is_measured, is_running};
 use super::table::{COLUMNS, FORMAT, MORE, WIDEST, figures, heading, picture, plain};
-use crate::app::{Page, State};
+use crate::app::{Ask, Page, State};
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
@@ -139,8 +139,31 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     }
     let all = Button::new(look, "cancel-all", "Cancel all")
         .kind(Kind::Outlined)
-        .on_press(|state: &mut State| state.send(Msg::CancelAll));
+        .on_press(ask_to_stop);
     frame.actions(all).el(list)
+}
+
+/// There is no way to start all of them again at once.
+pub(crate) fn ask_to_stop(state: &mut State) {
+    let (title, body, yes) = match state.core.queue.active {
+        1 => (
+            "Stop the download?".into(),
+            "It can be tried again.",
+            "Stop",
+        ),
+        many => (
+            format!("Stop all {many} downloads?"),
+            "What is saved stays. The others can be tried again one by one.",
+            "Stop all",
+        ),
+    };
+    let question = Ask {
+        title,
+        body: body.into(),
+        yes: yes.into(),
+        then: Msg::CancelAll,
+    };
+    state.ask("cancel-all", question);
 }
 
 fn key_of(id: &str) -> String {
