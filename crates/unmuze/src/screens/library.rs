@@ -257,6 +257,7 @@ fn saved(state: &State, look: &Look, record: &Record) -> El {
         };
         row = row.child(
             beside(GAP)
+                .key("columns")
                 .ml(MORE)
                 .h_full()
                 .child(line(format, type_scale::SECOND, quiet).w(FORMAT))

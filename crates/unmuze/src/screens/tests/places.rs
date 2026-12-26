@@ -525,3 +525,70 @@ fn the_form_of_a_playlist_stays_in_sight_only_where_all_of_it_fits() {
         }
     }
 }
+
+/// Without a key, Rune takes the second part of a row for the same one after the first is gone,
+/// and hands it what is hovered, focused and half way to somewhere else.
+#[test]
+fn no_part_takes_over_what_belongs_to_another() {
+    let sizes = [(480.0, 560.0), SIZES[0], SIZES[1], SIZES[2]];
+    let mut runtime = open("queue", SIZES[0]);
+    runtime.enable_key_warnings();
+    let mut step = |size, change: &mut dyn FnMut(&mut State)| {
+        runtime.set_viewport(size, 1.0);
+        change(&mut runtime.state);
+        runtime.invalidate();
+        runtime.frame(1.0 / 60.0);
+        let mut shifts = runtime.key_warnings().unwrap().iter();
+        let shift = shifts.find(|shift| shift.contains("window/sheet"));
+        assert_eq!(shift, None, "at {size:?}");
+    };
+    let fresh = |state: &mut State, fill: fn(&mut State)| {
+        *state = State::new();
+        state.bridge = Some(Bridge::off());
+        fill(state);
+    };
+
+    let mut all = scenes::ALL.to_vec();
+    // Each after another one of its page.
+    all.sort_by_cached_key(|(_, fill)| {
+        let mut state = State::new();
+        fill(&mut state);
+        state.page.name()
+    });
+    for size in sizes {
+        for (_, fill) in &all {
+            step(size, &mut |state| fresh(state, *fill));
+        }
+    }
+    for (_, fill) in &all {
+        step(sizes[3], &mut |state| fresh(state, *fill));
+        for size in sizes {
+            step(size, &mut |_| {});
+        }
+    }
+    for size in sizes {
+        for status in [
+            Status::Waiting,
+            Status::Checking,
+            Status::Downloading,
+            Status::Converting,
+            Status::Completed,
+            Status::Waiting,
+            Status::Failed,
+            Status::Cancelled,
+        ] {
+            step(size, &mut |state| {
+                state.page = Page::Queue;
+                scenes::put(state, Event::Queue(fixtures::queue(&[status])));
+            });
+        }
+        for missing in [false, true, false] {
+            step(size, &mut |state| {
+                state.page = Page::Library;
+                let mut library = fixtures::library(3, Grouping::None);
+                library.groups[0].records[1].missing = missing;
+                scenes::put(state, Event::Library(library));
+            });
+        }
+    }
+}

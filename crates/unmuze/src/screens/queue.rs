@@ -287,10 +287,10 @@ fn buttons(state: &State, look: &Look, item: &Download) -> El {
         // What waits has its kind of file in the column of what has ended.
         let free = waits && has_columns(look);
         return row
-            .children(free.then(|| rune::el().w(DEEDS)))
+            .children(free.then(|| rune::el().key("free").w(DEEDS)))
             .child(button.sends(msg));
     }
-    let shown = beside(4.0).min_w(DEEDS).justify_end();
+    let shown = beside(4.0).key("deeds").min_w(DEEDS).justify_end();
     let (shown, mut lines) = if item.path.is_some() {
         let mut lines = deeds.lines();
         lines.push(deeds.copy_path());

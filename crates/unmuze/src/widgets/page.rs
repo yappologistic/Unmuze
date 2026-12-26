@@ -116,6 +116,7 @@ impl<'a> Frame<'a> {
         let foot = self.foot.map(|foot| {
             let foot = row().h(FOOT - 1.0).child(foot);
             rune::col()
+                .key("foot")
                 .w_full()
                 .pb(glass)
                 .child(hairline(look))
@@ -141,14 +142,15 @@ impl<'a> Frame<'a> {
                 .child(rune::col().w(width - 1.0).h_full().child(side))
                 .child(rune::el().w(1.0).h_full().fill(look.hairline()))
         });
-        let middle = rune::row().w_full().grow(1.0).min_h(0.0);
+        let middle = rune::row().key("middle").w_full().grow(1.0).min_h(0.0);
+        let edge = hairline(look).key("edge").live_opacity(&state.edge);
         rune::col()
             .key(self.key)
             .w_full()
             .h_full()
             .children(head)
             .children(bar)
-            .child(hairline(look).live_opacity(&state.edge))
+            .child(edge)
             .child(
                 middle
                     .children(side)

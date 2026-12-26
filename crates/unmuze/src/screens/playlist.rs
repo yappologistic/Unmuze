@@ -54,6 +54,7 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
         let stays = !state.pages.further && look.height >= TALL;
         // Close to the name, which stands in the row above.
         let form = below(16.0)
+            .key("side")
             .w(narrower(look))
             .mt(-8.0)
             .child(known)
@@ -62,7 +63,7 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
             .w_full()
             .gap(APART)
             .items_start()
-            .child(rest(list))
+            .child(rest(list).key("items"))
             .child(if stays { form.sticky_top(0.0) } else { form })
     } else {
         // The items are what the page is about, and would begin below the window. Without a folder
@@ -83,10 +84,10 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
             .sticky_top(0.0)
             .child(picks());
         below(12.0)
-            .child(heading(look, playlist, 2))
-            .child(known.mt(-12.0))
-            .child(choices)
-            .child(below(8.0).child(picks).child(list))
+            .child(heading(look, playlist, 2).key("name"))
+            .child(known.key("known").mt(-12.0))
+            .child(choices.key("folded"))
+            .child(below(8.0).key("items").child(picks).child(list))
     };
     let foot = foot(look, draft);
     page(state, look, wide.then(picks), foot, content.key("found"))

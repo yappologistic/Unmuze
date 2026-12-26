@@ -220,7 +220,12 @@ fn trouble(look: &Look, draft: &Draft, problem: &Problem) -> El {
     let another = Kind::Outlined.button(look, "another", "Try another link");
     let message = words(&*problem.message, type_scale::LABEL, scheme.on_surface);
     let suggestion = words(&*problem.suggestion, type_scale::TEXT, quiet);
-    let buttons = rune::row().mt(14.0).gap(8.0).flex_wrap().children(again);
+    let buttons = rune::row()
+        .key("answers")
+        .mt(14.0)
+        .gap(8.0)
+        .flex_wrap()
+        .children(again);
     let both = rest(rune::col())
         .gap(2.0)
         .child(message)

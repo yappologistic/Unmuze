@@ -65,7 +65,7 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
         }
         (None, message) => (message, GETS),
     };
-    let mut buttons = beside(8.0);
+    let mut buttons = beside(8.0).key("tools/deeds");
     if now.installing {
         let cancel = Kind::Outlined.button(look, "tools/cancel", "Cancel");
         buttons = buttons.child(cancel.sends(Msg::CancelInstall));
