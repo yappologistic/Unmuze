@@ -138,7 +138,6 @@ pub(crate) fn draft_unsupported() -> Draft {
 pub(crate) fn draft_typed() -> Draft {
     Draft {
         url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ".into(),
-        platform: Platform::YouTube,
         platform_label: "YouTube".into(),
         can_inspect: true,
         ..draft_empty()
@@ -167,7 +166,6 @@ pub(crate) fn draft_blocked() -> Draft {
     Draft {
         url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC".into(),
         stage: DraftStage::Blocked,
-        platform: Platform::Spotify,
         platform_label: "Spotify".into(),
         problem: Some(Problem {
             message: "Spotify protects its music, so it cannot be downloaded.".into(),
@@ -223,7 +221,6 @@ pub(crate) fn draft_single(at: usize, mode: Mode) -> Draft {
 pub(crate) fn draft_audio_only() -> Draft {
     let mut draft = draft_single(4, Mode::Audio);
     draft.url = "https://soundcloud.com/ferro-pine/slow-tram".into();
-    draft.platform = Platform::SoundCloud;
     draft.platform_label = "SoundCloud".into();
     draft.options.modes = vec![Mode::Audio];
     draft.options.formats.clear();
@@ -323,11 +320,6 @@ fn download(at: usize, status: Status) -> Download {
         title: title.into(),
         creator: creator.into(),
         thumbnail: picture(at),
-        platform: if at.is_multiple_of(4) {
-            Platform::SoundCloud
-        } else {
-            Platform::YouTube
-        },
         mode: if video { Mode::Video } else { Mode::Audio },
         format_label: if video { "MP4 · 1080p" } else { "MP3 · Best" }.into(),
         playlist_label: from_playlist(at),
@@ -398,23 +390,15 @@ pub(crate) fn queue_mixed() -> Queue {
 fn record(at: usize) -> Record {
     let (title, creator, duration) = work(at);
     let video = at % 3 == 1;
-    let cloud = at.is_multiple_of(4);
     Record {
         id: format!("r{at}"),
         title: title.into(),
         creator: if at % 9 == 8 { "" } else { creator }.into(),
         thumbnail: picture(at),
         duration: duration.into(),
-        platform: if cloud {
-            Platform::SoundCloud
-        } else {
-            Platform::YouTube
-        },
-        platform_label: if cloud { "SoundCloud" } else { "YouTube" }.into(),
         mode: if video { Mode::Video } else { Mode::Audio },
         format_label: if video { "MP4 · 1080p" } else { "MP3 · Best" }.into(),
         playlist_label: from_playlist(at),
-        path: saved_at(at),
         saved_label: match at {
             0..3 => "Today, 14:02".into(),
             3..6 => "Yesterday, 21:40".into(),
@@ -428,7 +412,7 @@ fn record(at: usize) -> Record {
 /// `count` records, in groups or not.
 pub(crate) fn library(count: usize, grouping: Grouping) -> Library {
     let mut groups: Vec<Group> = Vec::new();
-    for record in (0..count).map(record) {
+    for (at, record) in (0..count).map(record).enumerate() {
         let title = match grouping {
             Grouping::None => String::new(),
             Grouping::Date => record
@@ -437,7 +421,8 @@ pub(crate) fn library(count: usize, grouping: Grouping) -> Library {
                 .next()
                 .unwrap_or_default()
                 .to_owned(),
-            Grouping::Platform => record.platform_label.clone(),
+            Grouping::Platform if at.is_multiple_of(4) => "SoundCloud".into(),
+            Grouping::Platform => "YouTube".into(),
             Grouping::Playlist if record.playlist_label.is_empty() => "Not from a playlist".into(),
             Grouping::Playlist => "Songs for a long train ride".into(),
         };

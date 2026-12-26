@@ -35,7 +35,6 @@ pub fn waiting_row(id: str, plan: Plan) -> Download {
         title: plan.title.clone(),
         creator: plan.creator.clone(),
         thumbnail: plan.thumbnail.clone(),
-        platform: plan.platform,
         mode: plan.recipe.mode,
         format_label: plan.format_label.clone(),
         playlist_label: plan.playlist_label.clone(),

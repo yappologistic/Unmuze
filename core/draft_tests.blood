@@ -51,7 +51,7 @@ test "typing shows the platform before the link is whole, and why a link does no
     let d = DraftState.new(home())
     d.set_url(" soundcloud.com/artist")
     let v = d.view()
-    assert v.platform == .SoundCloud && v.options.modes == [.Audio] && !v.can_inspect && v.url == " soundcloud.com/artist"
+    assert v.platform_label == "SoundCloud" && v.options.modes == [.Audio] && !v.can_inspect && v.url == " soundcloud.com/artist"
     d.set_url("https://open.spotify.com/track/1")
     assert d.view().problem is .Some(_) && d.begin() is .None && d.view().stage == .Empty
     d.set_url("https://youtu.be/abc")

@@ -229,7 +229,6 @@ pub enum DraftStage {
 pub struct Draft {
     pub url: String,
     pub stage: DraftStage,
-    pub platform: Platform,
     /// "YouTube", or empty while there is no link.
     pub platform_label: String,
     /// The link is complete and supported, so it can be looked up.
@@ -344,7 +343,6 @@ pub struct Download {
     pub title: String,
     pub creator: String,
     pub thumbnail: String,
-    pub platform: Platform,
     pub mode: Mode,
     /// "MP3 · Best"
     pub format_label: String,
@@ -448,12 +446,9 @@ pub struct Record {
     pub creator: String,
     pub thumbnail: String,
     pub duration: String,
-    pub platform: Platform,
-    pub platform_label: String,
     pub mode: Mode,
     pub format_label: String,
     pub playlist_label: String,
-    pub path: String,
     /// "Today, 14:02", "12 Dec 2026"
     pub saved_label: String,
     /// The file is no longer where it was saved.

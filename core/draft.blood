@@ -410,7 +410,6 @@ pub fn DraftState.view(d: DraftState) -> Draft {
     Draft {
         url: d.text.clone(),
         stage,
-        platform,
         platform_label: if platform == .Unsupported { "" } else { platform_label(platform) },
         can_inspect: checked.is_ok() && stage != .Checking,
         problem,
