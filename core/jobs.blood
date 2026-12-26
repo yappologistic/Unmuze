@@ -46,7 +46,8 @@ pub enum Job {
     Sweep { output_dir: str, update_dir: str }
     Inspect { run: u64, program: str, args: Vec<str>, link: Link }
     Download(Fetch)
-    FindTools { tools_dir: str, os: str, arch: str }
+    /// `sure` starts even the ones that need no proof.
+    FindTools { tools_dir: str, os: str, arch: str, sure: bool }
     ToolFolder { dir: str }
     SetUpTool { asset: Asset, tools_dir: str, temp: str }
     UpdateFolder { dir: str }
@@ -81,9 +82,11 @@ pub struct FoundTool {
     pub id: ToolId
     /// The program to start, or empty.
     pub path: str
+    /// The version of ours, if it works.
     pub managed: str
     /// Ours is not the pinned version but one that an earlier Unmuze put there.
     pub old: bool
+    /// The version of the one on PATH, if there is none of ours.
     pub system: str
 }
 
@@ -133,7 +136,7 @@ fn do_job(move job: Job, back: std.sync.Sink<Input>, on: Launcher)
         .UpdateFolder { dir } => .UpdateFolderMade { ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
         .Inspect { run, program, args, link } => .Inspected { run, end: inspect(program, args, link, on) }
         .Download(f) => .Downloaded { run: f.run, end: download(f, back, on) }
-        .FindTools { tools_dir, os, arch } => .ToolsFound { tools: find_tools(tools_dir, os, arch, on) }
+        .FindTools { tools_dir, os, arch, sure } => .ToolsFound { tools: find_tools(tools_dir, os, arch, sure, on) }
         .ToolFolder { dir } => .ToolFolderMade { ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
         .SetUpTool { asset, tools_dir, temp } => .ToolSetUp { problem: set_up_tool(asset, tools_dir, temp, on) }
     }

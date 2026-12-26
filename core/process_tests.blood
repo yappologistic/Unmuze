@@ -80,16 +80,60 @@ test "a tool of an earlier Unmuze is found until the new one is there" {
         for version in ["2025.01.01", "2026.06.09", "2026.07.01", asset.version.clone()] { std.sys.Fs.make_dir_all(folder_of(place_of(dir, asset, version)))? }
         for version in ["2025.01.01", "2026.06.09"] { std.sys.Fs.copy_file("build/${program_file("fake-tool")}", place_of(dir, asset, version))? }
         std.sys.write_text(place_of(dir, asset, "2026.07.01"), "no program")?
-        let old = find_tools(dir, os, "x86_64", Launcher.new(""))
+        let old = find_tools(dir, os, "x86_64", true, Launcher.new(""))
         assert old[0].path == place_of(dir, asset, "2026.06.09") && old[0].old && !old[0].managed.is_empty()
         assert old[1].path == "" && old[1].managed == ""
 
         let temp = path_in(folder_of(tool_path(dir, asset)), "part-1-${asset.executable}")
         std.sys.Fs.copy_file("build/${program_file("fake-tool")}", temp)?
         assert set_up_tool(asset, dir, temp, Launcher.new("")) is .None
-        let new = find_tools(dir, os, "x86_64", Launcher.new(""))
+        let new = find_tools(dir, os, "x86_64", true, Launcher.new(""))
         assert new[0].path == tool_path(dir, asset) && !new[0].old
         assert names_in(path_in(dir, "yt-dlp")) == [asset.version]
+    }
+}
+
+test "a pinned tool is trusted by its size until someone asks" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = t.path().clone()
+        let os = this_os()
+        let .Some(asset) = tool_asset(.YtDlp, os, "x86_64") else { return }
+        let path = tool_path(dir, asset)
+        std.sys.Fs.make_dir_all(folder_of(path))?
+        for size in [asset.max_bytes, asset.max_bytes - 1] {
+            // Not a program, so it is only found where nobody starts it.
+            let fd = std.sys.Fs.open(path, .ReadWriteCreateTrunc)?
+            let cut = try std.sys.Fs.truncate(fd, size)
+            std.sys.Fs.close(move fd)?
+            assert cut.is_ok() && size_of(path) == size
+            for sure in [false, true] {
+                let found = find_tools(dir, os, "x86_64", sure, Launcher.new(""))[0].clone()
+                let trusted = !sure && size == asset.max_bytes
+                assert (found.path == path) == trusted && (found.managed == asset.version) == trusted && !found.old
+            }
+        }
+    }
+}
+
+test "ours is used without a look at the one on the search path" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let os = this_os()
+        let .Some(asset) = tool_asset(.YtDlp, os, "x86_64") else { return }
+        let path = tool_path(t.path(), asset)
+        let bin = path_in(t.path(), "bin")
+        for file in [path.clone(), path_in(bin, program_file("yt-dlp"))] {
+            std.sys.Fs.make_dir_all(folder_of(file))?
+            std.sys.Fs.copy_file("build/${program_file("fake-tool")}", file)?
+        }
+        let ours = find_tools(t.path(), os, "x86_64", true, Launcher.new(bin))
+        assert ours[0].path == path && ours[0].managed == asset.version && ours[0].system == ""
+        std.sys.Fs.remove(path)?
+        let other = find_tools(t.path(), os, "x86_64", true, Launcher.new(bin))
+        assert other[0].path == path_in(bin, program_file("yt-dlp")) && other[0].managed == "" && other[0].system == "2026.12.12"
     }
 }
 

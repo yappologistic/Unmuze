@@ -70,6 +70,11 @@ pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
     is_kind(path, .Dir)
 }
 
+/// Zero for a file that is not there.
+fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+}
+
 fn is_kind(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
     if path.is_empty() { return false }
     try {
@@ -159,8 +164,7 @@ pub fn place_files(work: str, dir: str, stem: str, wanted: str) -> str needs { s
         if read_part(e.name) is .None && subtitle_name(stem, e.name) is .None {
             // Only one file is neither a chapter nor subtitles. Should there be more, then it is
             // the one the program named, else the largest.
-            let size = try { std.sys.Fs.stat(path_in(work, e.name))?.len } catch { std.sys.IoError { .. } => 0 }
-            let rank = if e.name == wanted { std.u64.MAX } else { size }
+            let rank = if e.name == wanted { std.u64.MAX } else { size_of(path_in(work, e.name)) }
             if main is .Some(_) && rank <= main_rank { continue }
             main = .Some(leaves.len())
             main_rank = rank

@@ -122,6 +122,27 @@ test "a tool of an earlier Unmuze works on, and only it is updated" {
     }
 }
 
+test "a person's question and a program that is gone have the tools started" {
+    let w = bare_world()
+    assert w.sure_looks() == [false]
+    w.settle()
+    w.send(.CheckTools)
+    assert w.sure_looks() == [true]
+    w.settle()
+    w.queue_one()
+    let run = w.fetch(0).run
+    let _ = w.jobs.swap_remove(0)?
+    w.report(.Downloaded { run, end: .Failed(missing_program_problem()) })
+    assert w.sure_looks() == [true]
+}
+
+/// Of each look at the tools whether it starts them.
+fn World.sure_looks(w: World) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for j in w.jobs { if j is .FindTools { sure, .. } { out.push(sure) } }
+    out
+}
+
 test "tools in use are not fetched anew, and the answer says why" {
     let w = world_with_tools([true, true])
     w.queue_one()

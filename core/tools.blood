@@ -31,32 +31,31 @@ fn version_of(path: str, on: Launcher) -> str needs { std.sys.Fs, std.sys.Proces
 
 /// Ours first, then the one on PATH. The search skips relative folders of PATH, and on Windows the
 /// current one too, so a program next to a document is never started.
-fn find_tools(tools_dir: str, os: str, arch: str, on: Launcher) -> Vec<FoundTool>
+///
+/// A program is started to see that it works. That takes yt-dlp a second or more, and links wait
+/// for it, so the pinned file is trusted by its size: it was checked and started when it was
+/// installed. When one does not start later, or a person asks, `sure` has a real look.
+fn find_tools(tools_dir: str, os: str, arch: str, sure: bool, on: Launcher) -> Vec<FoundTool>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let tools: Vec<FoundTool> = []
-    for id in BOTH_TOOLS {
-        let path = ""
-        let managed = ""
-        let old = false
-        if tool_asset(id, os, arch) is .Some(asset) {
-            for version in our_versions(tools_dir, asset) {
-                let ours = tool_path(tools_dir, Asset { version: version.clone(), ..asset.clone() })
-                managed = version_of(ours, on)
-                if managed.is_empty() { continue }
-                path = move ours
-                old = version != asset.version
-                break
+    [find_tool(id, tools_dir, os, arch, sure, on) for id in BOTH_TOOLS]
+}
+
+fn find_tool(id: ToolId, tools_dir: str, os: str, arch: str, sure: bool, on: Launcher) -> FoundTool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let none = FoundTool { id, path: "", managed: "", old: false, system: "" }
+    if tool_asset(id, os, arch) is .Some(asset) {
+        for version in our_versions(tools_dir, asset) {
+            let path = tool_path(tools_dir, Asset { version: version.clone(), ..asset.clone() })
+            let old = version != asset.version
+            if (!old && !sure && size_of(path) == asset.max_bytes) || !version_of(path, on).is_empty() {
+                return FoundTool { path, managed: version.clone(), old, ..none }
             }
         }
-        let system = ""
-        let on_path = provide { std.sys.Env.Fixed(path_only(on.path)) } { std.sys.which(tool_name(id), .BinaryOnly) }
-        if on_path is .Some(other) {
-            system = version_of(other, on)
-            if path.is_empty() && !system.is_empty() { path = other.clone() }
-        }
-        tools.push(FoundTool { id, path, managed, old, system })
     }
-    tools
+    let on_path = provide { std.sys.Env.Fixed(path_only(on.path)) } { std.sys.which(tool_name(id), .BinaryOnly) }
+    let .Some(path) = on_path else { return none }
+    let system = version_of(path, on)
+    if system.is_empty() { none } else { FoundTool { path, system, ..none } }
 }
 
 /// The versions of a tool that are in our folder: the pinned one, then the latest of those that an
@@ -158,7 +157,7 @@ fn Engine.tools_dir(e: Engine) -> str {
     path_in(e.hello.data_dir, "tools")
 }
 
-fn Engine.check_tools(mut e: Engine) {
+fn Engine.check_tools(mut e: Engine, sure: bool) {
     if e.tools.view.installing { return }
     if e.tools.view.checking {
         e.tools.look_again = true
@@ -167,12 +166,12 @@ fn Engine.check_tools(mut e: Engine) {
     e.tools.view.checking = true
     e.dirty.tools = true
     let tools_dir = e.tools_dir()
-    e.run(.FindTools { tools_dir, os: e.hello.os.clone(), arch: e.hello.arch.clone() })
+    e.run(.FindTools { tools_dir, os: e.hello.os.clone(), arch: e.hello.arch.clone(), sure })
 }
 
 /// A program that did not start was removed since the last look, so the page is out of date.
 fn Engine.doubt_tools(mut e: Engine, why: Problem) {
-    if why == missing_program_problem() { e.check_tools() }
+    if why == missing_program_problem() { e.check_tools(true) }
 }
 
 fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
@@ -195,7 +194,7 @@ fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
     e.dirty.tools = true
     if e.tools.look_again {
         e.tools.look_again = false
-        e.check_tools()
+        e.check_tools(true)
     }
     // Someone pasted a link first and got the tools then. They should not have to ask twice.
     if e.tools.view.ready && !before && e.draft.view().problem == .Some(missing_program_problem()) { e.inspect() }
@@ -232,7 +231,7 @@ fn Engine.install_tools(mut e: Engine) {
         if now.source == "managed" { there.push(asset) } else { todo.push(asset) }
     }
     todo.append_move(move there)
-    if todo.is_empty() { return e.check_tools() }
+    if todo.is_empty() { return e.check_tools(true) }
     e.tools.view.installing = true
     e.tools.install = .Some(Install { todo, at: 0, temp: "", received: 0, total: 0, call: 0, setting_up: false, set_up_sent: false, stopped: false })
     e.make_tool_folder()
@@ -338,7 +337,7 @@ fn Engine.end_install(mut e: Engine, move trouble: Option<Problem>) {
     e.tools.view.installing = false
     e.tools.view.fraction = 0.0
     e.tools.view.problem = move trouble
-    e.check_tools()
+    e.check_tools(false)
 }
 
 /// Ten steps a second are enough for a bar.

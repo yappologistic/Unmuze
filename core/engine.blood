@@ -177,7 +177,7 @@ pub fn Engine.start(mut e: Engine, move s: Start, now: Now) -> Vec<Effect> {
     e.dirty = Dirty { draft: true, queue: true, library: true, settings: true, tools: true, update: true }
     let update_dir = e.update_dir()
     e.run(.Sweep { output_dir: e.settings.default_output_folder.clone(), update_dir })
-    e.check_tools()
+    e.check_tools(false)
     e.look_for_files()
     if e.settings.check_updates && updates_itself(e.hello.install) { e.check_update(true) }
     let out = e.flush()
@@ -332,7 +332,7 @@ fn Engine.message(mut e: Engine, move m: Msg) {
         }
         .ResetSettings => e.use_settings(default_settings(e.hello.download_dir))
         .ResetPart(part) => e.use_settings(reset_part(e.settings, part, e.hello.download_dir))
-        .CheckTools => e.check_tools()
+        .CheckTools => e.check_tools(true)
         .InstallTools => e.install_tools()
         .CancelInstall => e.cancel_install()
         .CheckUpdate => e.check_update(false)
