@@ -136,9 +136,7 @@ fn a_link_becomes_a_draft() {
     session.send(Msg::SetUrl {
         url: "file:///etc/passwd".into(),
     });
-    session.until("refused", |state, _| {
-        state.draft.platform_label.is_empty()
-    });
+    session.until("refused", |state, _| state.draft.platform_label.is_empty());
     assert!(!session.state.draft.can_inspect);
 }
 

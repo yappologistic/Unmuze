@@ -47,7 +47,7 @@ with a fixed set of arguments.
 ## The protocol
 
 `crates/unmuze-link/src/protocol.rs` is where the messages are described; `core/protocol.blood` has the
-same types in the same order. The window opens with `Hello`, which says where the folders are and how
+same types in the same order, and `core/wire.blood` reads the messages. The window opens with `Hello`, which says where the folders are and how
 this copy was installed. The core answers `Ready` and then sends each section of its state, whole,
 whenever it changed: `Draft` (the link and how to save it), `Queue`, `Library`, `Settings`, `Tools`
 and `Update`. Only the steps of a running download travel alone, as `Progress`.
