@@ -8,7 +8,7 @@ use std::process::Stdio;
 use serde_json::{Map, Value, json};
 
 use crate::Result;
-use crate::run::{cmd, output, read, set_mode, write};
+use crate::run::{cmd, output, read, write};
 use crate::tidy::version;
 
 /// The other half of the key that signs. It is in every installed app, so a release signed with
@@ -186,7 +186,7 @@ fn sign(root: &Path, dir: &Path, file: &str, version: &str, key: &Path, password
     fs::remove_file(&plain).map_err(|error| error.to_string())
 }
 
-/// The key on disk for as long as minisign needs it, readable by nobody else.
+/// The key on disk for as long as minisign needs it. `mktemp` makes a file that nobody else reads.
 struct SecretFile {
     path: PathBuf,
 }
@@ -195,7 +195,6 @@ impl SecretFile {
     fn new(root: &Path, key: &str) -> Result<Self> {
         let path = PathBuf::from(output(cmd("mktemp", root).arg("--suffix=.key"))?.trim());
         let secret = Self { path };
-        set_mode(&secret.path, 0o600)?;
         // The variable holds the key file in base64.
         let mut child = cmd("base64", root)
             .arg("-d")
@@ -265,6 +264,7 @@ pub(crate) fn section(changelog: &str, version: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run::Folder;
 
     #[test]
     fn a_section_ends_where_the_next_version_starts() {
@@ -325,25 +325,77 @@ mod tests {
         assert_eq!(found, expected);
     }
 
+    /// People, scripts and links know them. `README.md` names their ends.
+    #[test]
+    fn the_packages_keep_their_names() {
+        let names: Vec<String> = packages("1.2.3").into_iter().map(|of| of.file).collect();
+        let expected = [
+            "Unmuze_1.2.3_amd64.AppImage",
+            "Unmuze_1.2.3_amd64.deb",
+            "Unmuze-1.2.3-1.x86_64.rpm",
+            "Unmuze_1.2.3_x64-setup.exe",
+            "Unmuze_1.2.3_x64_en-US.msi",
+            "Unmuze_1.2.3_x64-portable.zip",
+            "Unmuze_aarch64.app.tar.gz",
+            "Unmuze_1.2.3_aarch64.dmg",
+        ];
+        assert_eq!(names, expected);
+    }
+
+    /// A release is put together on Linux, where the tools for it are.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_release_is_whole_or_is_none() {
+        let root = crate::root();
+        let folder = Folder::new("release");
+        let packages = packages(&version(&root).unwrap());
+        for package in &packages {
+            let error = release(&root, &folder.0).unwrap_err();
+            assert!(error.contains(&package.file), "{error}");
+            write(&folder.0.join(&package.file), "x").unwrap();
+        }
+        // The second time, the list of the first is there and must not name itself.
+        for _ in 0..2 {
+            release(&root, &folder.0).unwrap();
+            let sums = read(&folder.0.join("SHA256SUMS.txt")).unwrap();
+            assert_eq!(sums.lines().count(), packages.len(), "{sums}");
+            assert!(!folder.0.join("latest.json").exists(), "nothing is signed");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_key_is_on_the_disk_for_nobody_else_and_not_for_long() {
+        use std::os::unix::fs::PermissionsExt;
+        let secret = SecretFile::new(&crate::root(), " a2V5\n").unwrap();
+        let path = secret.path.clone();
+        assert_eq!(read(&path).unwrap(), "key");
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        drop(secret);
+        assert!(!path.exists());
+        assert!(SecretFile::new(&crate::root(), "no base64!").is_err());
+    }
+
     #[test]
     fn latest_json_has_the_fields_the_updater_reads() {
-        let dir = std::env::temp_dir().join(format!("unmuze-xtask-{}", std::process::id()));
+        let folder = Folder::new("latest");
+        let dir = &folder.0;
         for package in packages("1.2.3") {
             write(
-                &signature_path(&dir, &package.file),
+                &signature_path(dir, &package.file),
                 format!("sig of {}", package.file),
             )
             .unwrap();
         }
         let text = latest(
-            &dir,
+            dir,
             &packages("1.2.3"),
             "1.2.3",
             "New.\n",
             "2026-01-02T03:04:05Z",
         )
         .unwrap();
-        fs::remove_dir_all(&dir).unwrap();
         let latest: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(latest["version"], "1.2.3");
         assert_eq!(latest["notes"], "New.");

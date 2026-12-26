@@ -108,6 +108,7 @@ fn shipped(root: &Path) -> Result<BTreeMap<String, Crate>> {
             "metadata",
             "--format-version=1",
             "--locked",
+            "--no-default-features",
             "--filter-platform",
             target,
         ]))?;
@@ -172,9 +173,7 @@ fn describe(package: &Value) -> Crate {
     let page = if let Some(git) = source.strip_prefix("git+") {
         git.split(['?', '#']).next().unwrap_or_default().to_owned()
     } else if let Some(page) = package.get("repository").and_then(Value::as_str) {
-        page.trim_end_matches('/')
-            .trim_end_matches(".git")
-            .to_owned()
+        page.trim_end_matches('/').to_owned()
     } else {
         format!("https://crates.io/crates/{}", text("name"))
     };

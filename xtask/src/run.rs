@@ -115,3 +115,47 @@ pub(crate) fn set_mode(path: &Path, mode: u32) -> Result {
 pub(crate) fn set_mode(_: &Path, _: u32) -> Result {
     Ok(())
 }
+
+/// A folder for one test, gone when the test is over.
+#[cfg(test)]
+pub(crate) struct Folder(pub(crate) std::path::PathBuf);
+
+#[cfg(test)]
+impl Folder {
+    pub(crate) fn new(name: &str) -> Self {
+        let own = format!("unmuze-xtask-{}-{name}", std::process::id());
+        let folder = Self(std::env::temp_dir().join(own));
+        fresh_dir(&folder.0).unwrap();
+        folder
+    }
+}
+
+#[cfg(test)]
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_fails_is_an_error_with_its_name() {
+        let root = crate::root();
+        for fails in [run, quietly, |command: &mut Command| {
+            output(command).map(drop)
+        }] {
+            let wrong = fails(cmd("rustc", &root).arg("--no-such-flag"));
+            assert!(wrong.unwrap_err().starts_with("rustc --no-such-flag: "));
+            assert_eq!(fails(cmd("rustc", &root).arg("--version")), Ok(()));
+            let absent = fails(&mut cmd("no-such-program", &root));
+            assert!(
+                absent
+                    .unwrap_err()
+                    .starts_with("cannot start no-such-program: ")
+            );
+        }
+    }
+}

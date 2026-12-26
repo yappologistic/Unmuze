@@ -19,10 +19,8 @@ ask it to, and they keep their own licences: yt-dlp is under the
   `crates/unmuze/assets/fonts` holds its Latin letters, signs and digits, the weights from 400 to
   700 and the optical sizes from 14 to 24.
 
-## Fonts, pictures and code inside Rune
+## Pictures and code inside Rune
 
-- The Inter typeface, Copyright 2020 The Inter Project Authors
-  (<https://github.com/rsms/inter>), under the SIL Open Font License 1.1. The text is below.
 - Mouse pointers from Chromium, Copyright 2015 The Chromium Authors, under a BSD licence with
   three clauses. The text is below.
 - Bindings for Windows from [windows-rs](https://github.com/microsoft/windows-rs), Copyright (c)

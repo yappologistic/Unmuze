@@ -20,14 +20,13 @@ pub(crate) fn lint(root: &Path) -> Result {
     let rules = tidy::tidy(root);
     let (core, app) = thread::scope(|lanes| {
         let core = lanes.spawn(|| lint_core(root));
-        let app = run(cmd("cargo", root).args([
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--locked",
-            "--",
-            "-Dwarnings",
-        ]));
+        // The second time with the code that draws the pictures, which no package has.
+        let app = [
+            &["--workspace", "--all-targets"][..],
+            &["--package=unmuze", "--features=snap"],
+        ]
+        .into_iter()
+        .try_for_each(|what| run(&mut clippy(root, what)));
         (join(core.join()), app)
     });
     all([format, rules, core, app])
@@ -44,6 +43,13 @@ pub(crate) fn test(root: &Path) -> Result {
         (join(core.join()), app)
     });
     all([core, app])
+}
+
+fn clippy(root: &Path, what: &[&str]) -> Command {
+    let mut cargo = cmd("cargo", root);
+    cargo.arg("clippy").args(what);
+    cargo.args(["--locked", "--", "-Dwarnings"]);
+    cargo
 }
 
 fn lint_core(root: &Path) -> Result {
@@ -77,4 +83,16 @@ fn app_tests(root: &Path) -> Command {
     }
     cargo.args(["--workspace", "--locked"]);
     cargo
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_failure_is_named() {
+        assert_eq!(all([Ok(()), Ok(())]), Ok(()));
+        let both = all([Err("one".into()), Ok(()), Err("two".into())]);
+        assert_eq!(both, Err("one\nerror: two".into()));
+    }
 }

@@ -17,6 +17,10 @@ unmuze-link.workspace = true
 serde_json.workspace = true
 
 [features]
+default = ["devtools"]
+# On while working on the app: Rune's debug checks do not compile without it. `cargo xtask package`
+# leaves it out.
+devtools = ["rune/devtools"]
 # Draws scenes with made-up content to a file: --snap out.png --scene queue. Never in a package.
 snap = ["rune/tooling"]
 
