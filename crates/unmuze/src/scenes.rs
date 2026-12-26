@@ -11,7 +11,6 @@ use unmuze_link::protocol::{
 };
 
 use crate::app::{Dead, Page, State};
-use crate::palette::Palette;
 use crate::screens::fixtures;
 use crate::screens::settings::{self, Section};
 use crate::theme;
@@ -22,11 +21,11 @@ type Scene = (&'static str, fn(&mut State));
 const OWN: [Scene; 34] = [
     ("palette", |state| {
         fixtures::get("library").unwrap_or(|_| ())(state);
-        state.palette = Some(Palette::default());
+        state.search("");
     }),
     ("palette-found", |state| {
         fixtures::get("library").unwrap_or(|_| ())(state);
-        state.palette = Some(Palette::typed("li"));
+        state.search("li");
     }),
     ("accent", |state| {
         look(state, |look| "accent".clone_into(&mut look.backdrop));

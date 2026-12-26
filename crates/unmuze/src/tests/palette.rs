@@ -1,6 +1,6 @@
 //! The field that finds everything.
 
-use unmuze_link::protocol::{Filter, Library, Mode};
+use unmuze_link::protocol::{Filter, Library, Mode, Queue};
 
 use super::*;
 
@@ -111,4 +111,34 @@ fn nothing_opens_over_a_question_or_a_core_that_stopped() {
     });
     press(&mut window, Key::Command('k'), true);
     assert!(window.state.palette.is_none());
+}
+
+/// The core goes on while the palette is open, and what can be done changes with it. Return does
+/// what is marked, and the mark stays where the person put it.
+#[test]
+fn what_return_takes_is_what_was_marked() {
+    let mut window = window(SIZES[0], false, |state| {
+        fixtures::get("queue").expect("a scene")(state);
+    });
+    press(&mut window, Key::Command('k'), true);
+    for letter in "cancel all".chars() {
+        press(&mut window, Key::Text(letter.into()), false);
+    }
+    let marked = |window: &mut Runtime<State>| {
+        rest(window);
+        let shown = window.elements().into_iter();
+        let mut rows = shown.filter(|el| el.key.as_deref() == Some("palette/0"));
+        rows.next().and_then(|el| el.label)
+    };
+    let before = marked(&mut window);
+    window.update(|state, tx| {
+        state.apply(Event::Queue(Queue::default()), tx);
+    });
+    assert_eq!(marked(&mut window), before);
+    press(&mut window, Key::Enter, false);
+    assert!(
+        sent(&window).contains(&Msg::CancelAll),
+        "{:?}",
+        sent(&window)
+    );
 }
