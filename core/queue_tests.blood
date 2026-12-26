@@ -28,15 +28,16 @@ test "what did not finish comes back at the next start, in order" (seed: u64) {
         assert !(out.any { x => x is .Run(.Download(_)) })
     }
     let file = [f.1.clone() for f in w.e.unsaved() if f.0 == path_in("/data", "queue.json")]
-    assert file.is_empty() == left.is_empty()
-    if file.is_empty() { return }
+    // An empty text is no file.
+    assert file.is_empty() && left.is_empty() || file[0].is_empty() == left.is_empty()
+    if left.is_empty() { return }
     let next = world_with(read_queue(file[0])?)
     assert [t.plan.clone() for t in next.e.tasks] == [l.1.clone() for l in left]
     assert next.queue.items.all { i => i.status == .Waiting } && downloads(next.jobs) == 0
     next.end_job(next.job({ j => j is .FindTools { .. } }), 0)
     assert next.fetch(next.job({ j => j is .Download(_) })).plan == left[0].1
     next.settle()
-    assert next.queue.items.all { i => i.status == .Completed } && (next.e.unsaved().all { f => f.0 != path_in("/data", "queue.json") })
+    assert next.queue.items.all { i => i.status == .Completed } && (next.e.unsaved().all { f => f.0 != path_in("/data", "queue.json") || f.1.is_empty() })
 }
 
 test "the folders of the library and of the kept queue are swept as well" {
@@ -71,7 +72,8 @@ test "a queue that was changed by hand cannot leave its folder or start anything
     assert read[0].saved.file_name == .Some(clean_name("../../.bashrc")) && read[0].subfolder == clean_name(bad.subfolder)
     assert !or_empty(read[0].saved.file_name).contains("/") && !read[0].subfolder.contains("/") && !read[0].subfolder.starts_with(".")
     for text in ["", "{}", "[1]", "[{\"title\":\"x\"}]", "[{"] { assert (try read_queue(text)).is_err() }
-    assert read_queue(std.json.encode(Vec.filled(MAX_ACTIVE + 3, good)))?.len() == MAX_ACTIVE
+    // A list may be added to a queue that is nearly full, and none of it is dropped.
+    assert read_queue(std.json.encode(Vec.filled(2 * MAX_ACTIVE - 1, good)))?.len() == 2 * MAX_ACTIVE - 1
 }
 
 test "a download that hears nothing for a while says so, once" {
@@ -90,4 +92,131 @@ test "a download that hears nothing for a while says so, once" {
     assert w.e.due() is .None
     w.step(0, 0.4)
     assert w.e.rows[0].message != WAITING
+}
+
+priv fn plans_for(folder: str, count: u64) -> Vec<Plan> {
+    [Plan { saved: Saved { output_dir: some_text(folder), ..test_plan("Song $i", "").saved.clone() }, ..test_plan("", "") } for i in 0..count]
+}
+
+priv fn World.words(w: World) -> Vec<str> { [i.message.clone() for i in w.queue.items] }
+
+test "what comes back waits for the tools and for its folder, and goes on by itself" {
+    for folder in ["/usb", ""] { check_waiting(folder) }
+}
+
+priv fn check_waiting(folder: str) {
+    let queue = plans_for(folder, 8)
+    queue.append_move(plans_for("/music", 1))
+    let w = world_with(queue)
+    w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
+    assert w.words() == Vec.filled(9, NO_TOOLS.clone()) && downloads(w.jobs) == 0 && w.notices.len() == 1
+    w.send(.CheckTools)
+    w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
+    assert downloads(w.jobs) == 2
+    let gone = folder_problem(.Missing)
+    w.fail(w.job({ j => j is .Download(_) }), gone)
+    w.fail(w.job({ j => if j is .Download(f) { f.plan.saved.output_dir != .Some("/music") } else { false } }), gone)
+    // What goes to another folder is not held up.
+    assert w.words()[0..8] == Vec.filled(8, NO_FOLDER.clone()) && w.queue.items[8].status == .Checking && downloads(w.jobs) == 1
+    w.end_job(w.job({ j => j is .Download(_) }), 0)
+    for _ in 0..3 {
+        w.pass(AWAY_NS)
+        // One of them looks, and the others stand still.
+        assert downloads(w.jobs) == 1 && w.words()[1..8] == Vec.filled(7, NO_FOLDER.clone())
+        w.fail(w.job({ j => j is .Download(_) }), gone)
+    }
+    assert w.e.unfinished() == plans_for(folder, 8) && w.notices.len() == 1
+    let _ = w.jobs.find_index({ j => j is .Save { .. } }) is .Some(at) && { w.end_job(at, 0); true }
+    assert w.e.due() == .Some(w.now.ns + AWAY_NS)
+    w.pass(AWAY_NS)
+    w.step(w.job({ j => j is .Download(_) }), 0.1)
+    assert downloads(w.jobs) == 2 && w.words()[2..8] == Vec.filled(6, status_message(.Waiting))
+    w.settle()
+    assert (w.queue.items.all { i => i.status == .Completed }) && w.e.due() is .None
+}
+
+test "what fails for a reason that passes is tried again by the next start" {
+    for why in [unreachable_problem(), full_problem(), folder_problem(.Refused), live_problem()] {
+        let passes = why != live_problem()
+        let count = MAX_FINISHED + 5
+        let w = world_with(plans_for("/music", count))
+        w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
+        while downloads(w.jobs) > 0 { w.fail(w.job({ j => j is .Download(_) }), why) }
+        assert w.notices.len() == 1 && w.queue.active == 0
+        assert w.e.unfinished() == (if passes { plans_for("/music", count) } else { [] })
+        assert w.e.rows.len() == (if passes { count } else { MAX_FINISHED })
+        w.send(.ClearFinished)
+        assert w.e.unfinished().is_empty()
+    }
+    // Among many that failed for good, it stays on the list.
+    let w = world_with(plans_for("/music", MAX_FINISHED + 5))
+    w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
+    w.fail(w.job({ j => j is .Download(_) }), full_problem())
+    while downloads(w.jobs) > 0 { w.fail(w.job({ j => j is .Download(_) }), live_problem()) }
+    assert w.e.unfinished().len() == 1 && w.e.rows.len() == MAX_FINISHED + 1
+}
+
+/// Lets what waits to be written be written.
+priv fn World.kept(mut w: World) -> Vec<Plan> fails { std.NotFound, Damaged } {
+    w.pass(QUEUE_DELAY)
+    w.end_job(w.job({ j => if j is .Save { file, .. } { file == .Queue } else { false } }), 0)
+    let text = w.disk.get(path_in("/data", "queue.json"))?
+    if text.is_empty() { [] } else { read_queue(text)? }
+}
+
+test "a folder that is gone is looked for again when there is room" {
+    let queue = plans_for("/usb", 1)
+    queue.append_move(plans_for("/music", 3))
+    let w = world_with(queue)
+    w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
+    w.fail(w.job({ j => if j is .Download(f) { f.plan.saved.output_dir == .Some("/usb") } else { false } }), folder_problem(.Missing))
+    assert downloads(w.jobs) == 2
+    w.send(.SetSettings(Settings { playlist_concurrency: 1, ..w.e.settings.clone() }))
+    for _ in 0..3 {
+        w.pass(AWAY_NS)
+        assert downloads(w.jobs) <= 2 && (w.e.due() is .Some(at) && at > w.now.ns)
+        while w.jobs.find_index({ j => j is .Save { .. } }) is .Some(at) { w.end_job(at, 0) }
+    }
+    w.settle()
+    assert w.queue.items.all { i => i.status == .Completed }
+}
+
+test "what is stopped, taken off or tried again changes the file" {
+    let w = world_with(plans_for("/usb", 1))
+    w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
+    w.fail(w.job({ j => j is .Download(_) }), folder_problem(.Missing))
+    assert w.kept()?.len() == 1
+    let id = w.e.rows[0].id.clone()
+    w.send(.Cancel { id: id.clone() })
+    assert w.kept()?.is_empty()
+    w.send(.Retry { id: id.clone() })
+    assert w.kept()?.len() == 1
+    w.send(.Remove { id })
+    assert w.kept()?.is_empty()
+    // Nobody wants to go to that folder any more, so nobody looks for it.
+    w.settle()
+    assert w.e.due() is .None
+}
+
+test "the queue is on the disk while it runs, and written when what is left changes" {
+    let file = path_in("/data", "queue.json")
+    let w = world_with(plans_for("/music", 9))
+    w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
+    w.pass(QUEUE_DELAY - 1)
+    assert !(w.jobs.any { j => j is .Save { .. } })
+    let writes: u64 = 0
+    // A long time with steps, and three ends close together.
+    for i in 0..40u64 {
+        w.step(w.job({ j => j is .Download(_) }), i.to_f64() / 50.0)
+        if i > 20 && i < 24 { w.end_job(w.job({ j => j is .Download(_) }), 0) }
+        w.pass(SECOND)
+        if w.jobs.find_index({ j => if j is .Save { file, .. } { file == .Queue } else { false } }) is .Some(at) {
+            w.end_job(at, 0)
+            writes += 1
+        }
+    }
+    assert writes == 2 && read_queue(w.disk.get(file)?)? == w.e.unfinished() && w.e.unfinished().len() == 6
+    // Nothing of a download is kept without a library.
+    w.send(.SetSettings(Settings { keep_history: false, ..w.e.settings.clone() }))
+    assert w.kept()?.is_empty() && w.disk.get(file)?.is_empty()
 }

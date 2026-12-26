@@ -162,8 +162,9 @@ fn World.check(w: World) {
     assert w.library == library_view(w.e.records, w.e.filter, w.e.missing, w.now.ms, 0)
     assert (w.tools == w.e.tools.view || w.e.held.tools) && (w.update == w.e.update.view || w.e.held.update)
     let ended = w.e.rows.count { r => is_finished(r.status) }
-    // A cancelled one stays until its program is gone.
-    assert ended <= MAX_FINISHED + DOWNLOAD_SLOTS && w.e.dropped.len() <= DOWNLOAD_SLOTS
+    let passing = w.e.tasks.count { t => t.passing }
+    // A cancelled one stays until its program is gone, and what goes on at the next start stays too.
+    assert ended <= MAX_FINISHED + DOWNLOAD_SLOTS + passing && w.e.dropped.len() <= DOWNLOAD_SLOTS
     assert w.queue.active.to_u64() + ended == w.e.rows.len()
     // The counts of one list never reach the next.
     assert w.queue.active > 0 || (w.e.tally.ended() == 0 && w.queue.fraction == 0.0)
@@ -258,6 +259,13 @@ fn World.job(w: World, fits: Job -> bool from { fits }) -> u64 {
 fn World.fetch(w: World, at: u64) -> Fetch {
     if w.jobs[at] is .Download(f) { return f.clone() }
     Fetch { run: 0, slot: 0, program: "", args: [], plan: test_plan("", ""), info: "", work: "" }
+}
+
+/// Ends the download at `at` in `jobs`.
+fn World.fail(mut w: World, at: u64, why: Problem) {
+    let run = w.fetch(at).run
+    let _ = try w.jobs.swap_remove(at)
+    w.report(.Downloaded { run, end: .Failed(why.clone()) })
 }
 
 fn World.queue_list(mut w: World) {
@@ -376,7 +384,8 @@ test "progress goes out ten times a second, and the last step always" {
     assert w.queue.items[0].fraction == last
     // The same step again says nothing new.
     let sent = w.steps
-    w.pass(SECOND)
+    w.pass(QUEUE_DELAY)
+    w.end_job(w.job({ j => j is .Save { .. } }), 0)
     w.step(at, last)
     assert w.steps == sent
     assert w.e.due() == .Some(w.now.ns + SILENCE)
@@ -469,7 +478,7 @@ test "without a library nothing is written down" {
     assert w.e.records.is_empty() && w.library.total == 0 && !w.disk.contains(path_in("/data", "history.json"))
     // The queue of a run that ends in the middle is no exception.
     w.queue_one()
-    assert w.e.unfinished().len() == 1 && (w.e.unsaved().all { f => f.0 == path_in("/data", "settings.json") })
+    assert w.e.unfinished().len() == 1 && (w.e.unsaved().all { f => f.0 == path_in("/data", "settings.json") || f.1.is_empty() })
 }
 
 test "a program that ends after its cancel changes nothing" {
@@ -489,7 +498,7 @@ test "when only the last one fails, the others still count" {
     w.queue_list()
     while downloads(w.jobs) > 1 || (w.e.rows.any { r => r.status == .Waiting }) { w.end_job(w.job({ j => j is .Download(_) }), 0) }
     w.end_job(w.job({ j => j is .Download(_) }), 1)
-    assert w.notices.len() == 1 && w.notices[0].message == "5 saved, 1 failed"
+    assert w.notices.len() == 1 && w.notices[0].message == "5 saved, 1 failed."
 }
 
 test "one message sums up a queue" {
@@ -500,7 +509,7 @@ test "one message sums up a queue" {
     w.queue_list()
     w.end_job(w.job({ j => j is .Download(_) }), 1)
     w.settle()
-    assert w.notices.len() == 2 && w.notices[1].message == "5 saved, 1 failed" && w.notices[1].tone == .Error
+    assert w.notices.len() == 2 && w.notices[1].message == "5 saved, 1 failed." && w.notices[1].tone == .Error
     let failed = w.queue.items.find_index({ d => d.status == .Failed }) ?? 0
     assert w.queue.items[failed].message == "It broke." && w.queue.items[failed].suggestion == "Try again."
     w.queue_list()
@@ -510,21 +519,11 @@ test "one message sums up a queue" {
     assert w.notices.len() == 2
 }
 
-test "a failure for want of a tool leads to the tools, any other to the queue" {
-    for gone in [true, false] {
-        let w = new_world()
-        w.send(.SetUrl("https://youtu.be/abc"))
-        w.send(.Inspect)
-        w.end_job(w.job({ j => j is .Inspect { .. } }), 0)
-        if gone {
-            w.send(.CheckTools)
-            w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-        }
-        w.send(.Start)
-        if !gone { w.end_job(w.job({ j => j is .Download(_) }), 1) }
-        assert w.e.rows[0].status == .Failed && w.notices.len() == 1
-        assert w.notices[0].action == .Some(if gone { .ShowTools } else { .ShowQueue })
-    }
+test "a failure leads to the queue" {
+    let w = new_world()
+    w.queue_one()
+    w.end_job(w.job({ j => j is .Download(_) }), 1)
+    assert w.e.rows[0].status == .Failed && w.notices.len() == 1 && w.notices[0].action == .Some(.ShowQueue)
 }
 
 test "the version of the yt-dlp in use decides what it is asked" {
@@ -573,13 +572,23 @@ test "a download starts from what the look-up found, once and not too late" {
 }
 
 test "a program that is gone when it is needed has the tools looked at again" {
-    let w = new_world()
-    w.queue_one()
-    let run = w.fetch(0).run
-    let _ = try w.jobs.swap_remove(0)
-    w.report(.Downloaded { run, end: .Failed(missing_program_problem()) })
-    w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-    assert w.tools.checked && !w.tools.ready
+    for there in [false, true] {
+        let w = new_world()
+        w.queue_one()
+        w.fail(0, missing_program_problem())
+        // Nothing starts before it is known which tools there are.
+        assert w.e.rows[0].status == .Waiting && downloads(w.jobs) == 0
+        w.end_job(w.job({ j => j is .FindTools { .. } }), if there { 0 } else { 1 })
+        assert w.tools.ready == there && downloads(w.jobs) == (if there { 1 } else { 0 })
+        if there {
+            // It is there and does not start: that is not tried for ever.
+            w.fail(w.job({ j => j is .Download(_) }), missing_program_problem())
+            assert w.e.rows[0].status == .Failed
+        } else {
+            assert w.queue.items[0].message == NO_TOOLS
+            assert w.notices.len() == 1 && w.notices[0].message == "yt-dlp and FFmpeg are missing." && w.notices[0].action == .Some(.ShowTools)
+        }
+    }
 }
 
 test "a list longer than what is kept can be cancelled" {

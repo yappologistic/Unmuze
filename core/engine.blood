@@ -39,6 +39,9 @@ pub struct Dirty {
 
 /// How long a change waits for the next one before it is written.
 const SAVE_DELAY: u64 = 300_000_000
+/// The same for the queue, which can be long. A row that brings the core down in its first seconds
+/// is not in the file then, and does it once.
+const QUEUE_DELAY: u64 = 5 * SECOND
 
 /// Pinterest's short links get this long to lead somewhere.
 const PIN_LIMIT: u64 = 15 * SECOND
@@ -108,7 +111,7 @@ pub struct Engine {
     look_again: bool = false
     filter: Filter = Filter { query: "", platform: .None, mode: .None, playlist: .None, dates: .All, grouping: .None }
     /// One for each `SavedFile`.
-    saves: [SaveState; 2] = [SaveState {}, SaveState {}]
+    saves: [SaveState; 3] = [SaveState {}, SaveState {}, SaveState {}]
 
     draft: DraftState
     look: Option<Look> = .None
@@ -123,6 +126,8 @@ pub struct Engine {
     /// One for each slot at most.
     dropped: Vec<Dropped> = []
     tally: Tally = Tally {}
+    /// Folders that are gone, and when to try the next row that wants to go there.
+    away: Vec<(str, u64)> = []
 
     tools: ToolState = ToolState {}
     update: UpdateState = UpdateState {}
@@ -187,9 +192,14 @@ pub fn Engine.tick(mut e: Engine, now: Now) -> Vec<Effect> {
     for i in 0..e.tasks.len() {
         if e.tasks[i].unsent && now.ns >= e.tasks[i].sent_ns + STEP_NS { e.send_progress(i) }
     }
-    for file in [SavedFile.Settings, SavedFile.History] {
+    for file in SAVED_FILES {
         let s = e.saves[file.place()]
         if s.due != 0 && !s.busy && now.ns >= s.due { e.save(file) }
+    }
+    if (e.away.any { a => now.ns >= a.1 }) {
+        e.pump_queue()
+        // There may be no room now.
+        for a in mut e.away { if now.ns >= a.1 { a.1 = now.ns + AWAY_NS } }
     }
     e.flush()
 }
@@ -201,6 +211,7 @@ pub fn Engine.due(e: Engine) -> Option<u64> {
     for t in e.tasks { if t.unsent { first = std.num.min(first, t.sent_ns + STEP_NS) } }
     for i in 0..e.rows.len() { if e.silent_at(i) is .Some(at) { first = std.num.min(first, at) } }
     if e.held != (Dirty {}) { first = std.num.min(first, e.bars_ns + STEP_NS) }
+    for a in e.away { first = std.num.min(first, a.1) }
     for s in e.saves {
         if s.due != 0 && !s.busy { first = std.num.min(first, s.due) }
     }
@@ -210,13 +221,10 @@ pub fn Engine.due(e: Engine) -> Option<u64> {
 /// Texts that are not on the disk yet, for the way out.
 pub fn Engine.unsaved(e: Engine) -> Vec<(str, str)> {
     let left: Vec<(str, str)> = []
-    for file in [SavedFile.Settings, SavedFile.History] {
+    for file in SAVED_FILES {
         let s = e.saves[file.place()]
         if s.due != 0 || s.busy || s.lost { left.push((e.saved_path(file), e.saved_text(file))) }
     }
-    // Without a library nothing of a download is written down, and links are part of that.
-    let queue = e.unfinished()
-    if e.settings.keep_history && !queue.is_empty() { left.push((path_in(e.hello.data_dir, "queue.json"), std.json.encode(queue))) }
     left
 }
 
@@ -434,7 +442,7 @@ fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
                 let _ = e.draft.finish(url, source, move what, e.settings)
             }
             .Failed(why) => {
-                e.doubt_tools(why)
+                let _ = e.doubt_tools(why)
                 let _ = e.draft.finish(url, "", .Refused(why), e.settings)
             }
             .Stopped => e.draft.cancel()
@@ -516,23 +524,33 @@ fn Engine.use_settings(mut e: Engine, move next: Settings) {
     e.draft.settings_changed(before, e.settings)
     e.dirty.draft = true
     e.save_soon(.Settings)
+    if e.settings.keep_history != before.keep_history { e.save_soon(.Queue) }
     e.pump_queue()
 }
 
 fn SavedFile.place(f: SavedFile) -> u64 {
-    if f == .Settings { 0 } else { 1 }
+    match f { .Settings => 0, .History => 1, .Queue => 2 }
 }
 
 fn Engine.saved_path(e: Engine, file: SavedFile) -> str {
-    path_in(e.hello.data_dir, match file { .Settings => "settings.json", .History => "history.json" })
+    path_in(e.hello.data_dir, match file { .Settings => "settings.json", .History => "history.json", .Queue => "queue.json" })
 }
 
 fn Engine.saved_text(e: Engine, file: SavedFile) -> str {
-    match file { .Settings => write_settings(e.settings), .History => write_history(e.records) }
+    match file {
+        .Settings => write_settings(e.settings)
+        .History => write_history(e.records)
+        .Queue => {
+            let left = e.unfinished()
+            // Without a library nothing of a download is written down, and links are part of that.
+            if left.is_empty() || !e.settings.keep_history { "" } else { std.json.encode(left) }
+        }
+    }
 }
 
 fn Engine.save_soon(mut e: Engine, file: SavedFile) {
-    if e.saves[file.place()].due == 0 { e.saves[file.place()].due = e.now.ns + SAVE_DELAY }
+    let delay = if file == .Queue { QUEUE_DELAY } else { SAVE_DELAY }
+    if e.saves[file.place()].due == 0 { e.saves[file.place()].due = e.now.ns + delay }
 }
 
 fn Engine.save(mut e: Engine, file: SavedFile) {
@@ -545,6 +563,6 @@ fn Engine.save(mut e: Engine, file: SavedFile) {
 fn Engine.saved(mut e: Engine, file: SavedFile, ok: bool) {
     e.saves[file.place()] = SaveState { due: e.saves[file.place()].due, lost: !ok }
     if ok { return }
-    let what = match file { .Settings => "The settings", .History => "The library" }
+    let what = match file { .Settings => "The settings", .History => "The library", .Queue => "The queue" }
     e.notice(.Error, "$what could not be saved.", "Check the free space and your rights in the data folder.", .None)
 }

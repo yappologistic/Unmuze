@@ -369,7 +369,7 @@ priv fn errors_in(stderr: str) -> str {
 pub fn failure_from(stderr: str, broken: bool) -> Problem {
     let text = errors_in(stderr)
     if has_any(text, ["no space left", "not enough space", "disk full"]) {
-        return problem("The disk is full.", "Free some space or choose another folder, then try again.")
+        return full_problem()
     }
     // The link was read, so what follows is not about the link. Only the pieces of a stream are asked
     // for again after such an answer.
@@ -434,6 +434,10 @@ pub fn short_problem() -> Problem {
 
 pub fn missing_part_problem() -> Problem {
     problem("A part is missing at the source.", "Try again later, or choose another format.")
+}
+
+pub fn full_problem() -> Problem {
+    problem("The disk is full.", "Free some space or choose another folder, then try again.")
 }
 
 pub fn unreachable_problem() -> Problem {

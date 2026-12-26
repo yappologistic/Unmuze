@@ -169,9 +169,11 @@ test "a damaged file is put aside whole, and a missing one is no trouble" {
         std.sys.Fs.write("/d/history.json", b"\xff\xfe")?
         assert read_saved("/d/history.json") == .Damaged
         // More than any library of ours holds is not read into memory.
-        assert save_text("/d/history.json", " ".repeat(16_777_217))
+        assert save_text("/d/history.json", " ".repeat(SAVED_LIMIT + 1))
         assert read_saved("/d/history.json") == .Damaged
     }
+    // What is no plain file may have no end.
+    provide { std.sys.Host } { assert std.os.target() is .Windows || read_saved("/dev/null") == .Damaged }
 }
 
 test "only old work folders of ours are swept" {

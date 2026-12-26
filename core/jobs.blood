@@ -17,7 +17,9 @@ const INSPECT_OUTPUT: u64 = 67_108_864
 const INFO_LIMIT: u64 = 4_194_304
 
 @derive(Eq, Show, Copy)
-pub enum SavedFile { Settings, History }
+pub enum SavedFile { Settings, History, Queue }
+
+const SAVED_FILES: [SavedFile; 3] = [.Settings, .History, .Queue]
 
 /// One download, from the program to the name of its file.
 @derive(Eq, Show)
@@ -120,7 +122,12 @@ fn do_job(move job: Job, back: std.sync.Sink<Input>, on: Launcher)
             return
         }
         .Inspect { run, program, args, link } => .Inspected { run, end: inspect(program, args, link, on) }
-        .Download(f) => .Downloaded { run: f.run, end: download(f, back, on) }
+        .Download(f) => {
+            let end = download(f, back, on)
+            // Whatever yt-dlp makes of it: the disk was pulled out.
+            if end is .Failed(_) && !is_dir(or_empty(f.plan.saved.output_dir)) { end = .Failed(folder_problem(.Missing)) }
+            .Downloaded { run: f.run, end }
+        }
         .FindTools { tools_dir, os, arch, sure } => .ToolsFound { tools: find_tools(tools_dir, os, arch, sure, on) }
         .Folder { dir, owner } => .FolderMade { owner, ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
         .SetUpTool { asset, tools_dir, temp } => .ToolSetUp { problem: set_up_tool(asset, tools_dir, temp, on) }
@@ -194,6 +201,8 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     }
     let note = if meter.gaps {
         "Saved, but a part is missing at the source"
+    } else if meter.cut {
+        "Saved, but the site sent less than it said"
     } else if left_behind(work) {
         "Saved, but some chapters or subtitles could not be"
     } else if bare {
@@ -201,8 +210,6 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     } else {
         ""
     }
-    } else if meter.cut {
-        "Saved, but the site sent less than it said"
     .Placed { path, note }
 }
 
