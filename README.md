@@ -16,9 +16,10 @@
 
 - Saves single public items from YouTube, SoundCloud, TikTok, Instagram, Twitter/X and Pinterest.
 - Opens YouTube playlists and SoundCloud sets, and saves the items you choose.
-- Writes MP3, M4A, Opus, WAV or MP4, or one exact format that the source offers.
+- Writes MP3, M4A, Opus, WAV or MP4, from the best the source has or from one exact format of it.
 - Puts title, creator and picture into the file, splits by chapters, and saves subtitles as SRT.
-- Runs one to three downloads at once, and keeps a searchable library of the last 100.
+- Runs one to three downloads at once, and goes on with the rest when it is opened again.
+- Keeps a searchable library of the last 100.
 - Follows your taste: light or dark, any accent colour, a background from the cover, contrast, size,
   spacing, motion, glass, and the pages at the side or at the bottom.
 
@@ -48,6 +49,9 @@ At the first start, press **Install** to let Unmuze fetch yt-dlp and FFmpeg, whi
 work. [Getting started](docs/getting-started.md) walks through it, and explains the warning that
 Windows and macOS show for an app without a paid certificate.
 
+[Settings](docs/settings.md) lists all that can be set, and
+[Troubleshooting](docs/troubleshooting.md) helps when a download, an update or the start fails.
+
 ## Privacy
 
 There is no account, no server and no tracking. Settings, library and tools stay in one folder on
@@ -58,9 +62,10 @@ Tools are checked against fixed checksums and updates against a signature before
 
 Unmuze is two programs. The window is written in Rust with
 [Rune](https://github.com/anomalyco/rune) and
-[Rusty Glass](https://github.com/yappologistic/rusty-glass). Every rule, every saved file and every
-process belongs to the core, written in [Blood](https://github.com/anomalyco/blood). The core
-declares what it may do, and the compiler holds it to that: it has no access to the network.
+[Rusty Glass](https://github.com/yappologistic/rusty-glass). The rules, the settings, the library, the
+downloads and the programs that make them belong to the core, written in
+[Blood](https://github.com/anomalyco/blood). The core declares what it may do, and the compiler holds
+it to that: it has no access to the network.
 [ARCHITECTURE.md](ARCHITECTURE.md) shows how the two work together.
 
 ## Development

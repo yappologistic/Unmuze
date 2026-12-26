@@ -18,7 +18,7 @@ body:
     id: system
     attributes:
       label: System and version
-      description: The version is at the end of the Help page
-      placeholder: Fedora 43, Unmuze 0.6.0 from the rpm
+      description: The version is at the top of the Help page
+      placeholder: Fedora 43, Unmuze 0.6.1 from the rpm
     validations:
       required: true

@@ -25,7 +25,8 @@ cargo xtask              # all tasks
 ```
 
 The app looks for the core beside itself, so `cargo run` alone works once `cargo xtask core` has run.
-Set `XDG_DATA_HOME` on Linux to keep your real settings out of it.
+Set `XDG_DATA_HOME` on Linux, or `APPDATA` on Windows, to another folder to keep your real settings out
+of it. Without that, and with an installed Unmuze open, only that one comes to the front.
 
 In `core/`, Blood's own commands work as usual: `blood check`, `blood lint`, `blood test`. Some of the
 core's tests start the built program with a stand-in for yt-dlp and FFmpeg; `cargo xtask test` builds
@@ -53,7 +54,8 @@ the two programs. The setup, the MSI and the ZIP are put together from them on L
 cargo xtask package windows-installers <folder with both programs>
 ```
 
-`packaging/<system>/test` installs the finished packages over older ones and starts the app.
+`packaging/<system>/test` installs the finished packages, over older versions on Linux and Windows,
+and starts the app.
 [Releasing](releasing.md) has the rest.
 
 ## Dependencies

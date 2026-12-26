@@ -33,27 +33,42 @@ unmuze --self-test                                              # deb, rpm
 /Applications/Unmuze.app/Contents/MacOS/unmuze --self-test
 ```
 
-Close Unmuze first. This starts everything without a window and says what is wrong. On Linux the
-window needs a Vulkan driver to be fast (`mesa-vulkan-drivers` on Debian and Ubuntu, `vulkan-loader`
-and `mesa-vulkan-drivers` on Fedora). An AppImage needs FUSE; without it, start it with
+Close Unmuze first, since two cannot use the data folder. This starts everything without a window and
+says what is wrong. On Linux the window needs a Vulkan driver to be fast (`mesa-vulkan-drivers` on
+Debian and Ubuntu, `vulkan-loader` and `mesa-vulkan-drivers` on Fedora). An AppImage uses FUSE to
+start. Without it, it unpacks itself each time; if it does not, start it with
 `--appimage-extract-and-run`.
 
+**"Another Unmuze is open and works with the same library."** Only one can use the data folder. A
+second start normally brings the first window to the front, so that one no longer answers. End it, or
+sign out of the computer and in again, and press **Start again**.
+
 **An update does not install.** A deb or rpm asks for an administrator through `pkexec`. The AppImage
-and the Mac app replace themselves, so their folder must be one you can write to. A portable copy
-does not update itself. Installing the new version by hand over the old one always works.
+replaces itself, so its folder must be one you can write to. So does the Mac app, which asks for an
+administrator where it has to; it must have been moved into Applications first. A portable copy does
+not update itself. Installing the new version by hand over the old one always works.
 
 ## The data folder
 
 | System | Folder |
 |---|---|
-| Linux | `~/.local/share/app.unmuze.local` |
+| Linux | `~/.local/share/app.unmuze.local`, or in `$XDG_DATA_HOME` where that is set |
 | Windows | `%APPDATA%\app.unmuze.local` |
 | macOS | `~/Library/Application Support/app.unmuze.local` |
 
-It holds `settings.json`, `history.json` with the library, `tools/`, and while Unmuze is closed
-`queue.json` with the links of downloads that did not finish. A file that cannot be read is kept
-beside the new one as `<name>.invalid-<number>.bak`. With Unmuze closed you can delete the whole
-folder to start fresh.
+| In it | |
+|---|---|
+| `settings.json` | the settings |
+| `history.json` | the library |
+| `queue.json` | downloads that did not finish, only while Unmuze is closed |
+| `tools/` | yt-dlp and FFmpeg, if Unmuze fetched them |
+| `update/` | a new version while it is installed, emptied at the next start |
+| `in-use` | empty; it keeps a second Unmuze out |
+| `prefs.json` | where the window stood; on Linux in `~/.config/app.unmuze.local` |
+
+With **Keep a library of what was saved** off there is no `queue.json`, and nothing new comes into
+`history.json`. A file that cannot be read is kept beside the new one as `<name>.invalid-<number>.bak`.
+With Unmuze closed you can delete the whole folder to start fresh.
 
 ## Report a problem
 

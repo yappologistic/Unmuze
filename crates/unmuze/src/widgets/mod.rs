@@ -1,5 +1,4 @@
-//! Material's parts on opaque surfaces. What floats over a page is made of glass and comes from
-//! the framework; what lies in the page is made here.
+//! Material's parts, on opaque surfaces: buttons, fields, rows, menus and questions.
 
 mod ask;
 mod button;

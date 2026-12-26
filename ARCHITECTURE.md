@@ -25,7 +25,7 @@ what a person did. So the rules can be tested without a window, and the window w
 **The core has no network.** `core/package.blood` lists what the program may use, and the compiler
 refuses the rest. When the core needs a tool, the list of releases, or the target of a short link, it
 asks the window. The window fetches exactly that over HTTPS; the core or the signature check says
-whether what came is what was wanted.
+whether what came is what was wanted. By itself the window only fetches the covers it shows.
 
 yt-dlp does reach the network, since that is its work. It is a program of its own, started by the core
 with a fixed set of arguments.
@@ -47,10 +47,11 @@ with a fixed set of arguments.
 ## The protocol
 
 `crates/unmuze-link/src/protocol.rs` is where the messages are described; `core/protocol.blood` has the
-same types in the same order, and `core/wire.blood` reads the messages. The window opens with `Hello`, which says where the folders are and how
-this copy was installed. The core answers `Ready` and then sends each section of its state, whole,
-whenever it changed: `Draft` (the link and how to save it), `Queue`, `Library`, `Settings`, `Tools`
-and `Update`. Only the steps of a running download travel alone, as `Progress`.
+same types in the same order, and `core/wire.blood` reads the messages. The window opens with `Hello`,
+which says where the folders are and how this copy was installed. The core answers `Ready` and then
+sends each section of its state, whole, whenever it changed: `Draft` (the link and how to save it),
+`Queue`, `Library`, `Settings`, `Tools` and `Update`. Only the steps of a running download travel
+alone, as `Progress`, and what a person should hear of once, as `Notice`.
 
 `Host` goes both ways. The core asks the window for something with a number, and the answer carries
 that number.
@@ -72,8 +73,10 @@ A download of one item starts from what its look-up found, so the site is asked 
 expired, it starts from the link. Each program gets a folder of its own for temporary files, which
 only this person can read and which goes with it. What the look-up found lies in there.
 
-The other files are rules without side effects: `links`, `formats`, `names`, `media`, `ytdlp`,
-`settings`, `history`, `queue_rules`, `tool_rules` and `update_rules`, each with its tests beside it.
+Rules without side effects are in files of their own: `links`, `draft`, `media`, `formats`, `quality`,
+`names`, `words`, `ytdlp`, `settings`, `history`, `queue_rules`, `tool_rules` and `update_rules`, each
+with its tests beside it. `queue`, `tools`, `update` and `host` are parts of the engine; `disk` and
+`process` are what the jobs use.
 
 ## Inside the window
 
@@ -97,11 +100,15 @@ that the folder is taken, and can try again.
 
 ## Files
 
-Everything is in one folder, whose place [depends on the system](docs/troubleshooting.md#the-data-folder).
+The core keeps everything in one folder, whose place and content
+[depend on the system](docs/troubleshooting.md#the-data-folder). The window keeps one small file by
+itself, with the place and size it had.
+
 Files are written beside the old one and then moved over it, so a crash leaves one or the other, never
 half of both. A damaged file is set aside, and a missing or strange value gets its default.
 `queue.json`, the downloads that did not finish, is written on the way out and removed before the next
-run starts the first of them.
+run starts the first of them. Without a library it is not written, and nothing is added to
+`history.json`.
 
 Downloads are made in a hidden folder inside the target folder and moved out when they are complete. A
 name that is taken gets a number.

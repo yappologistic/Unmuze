@@ -4,13 +4,15 @@
 2. Add `## <version>` to `CHANGELOG.md`, written for the people who use Unmuze. The app shows this text
    with the update, and it becomes the release page.
 3. Add `<release version="..." date="...">` to `packaging/linux/metainfo.xml`.
-4. Run `cargo xtask check`. It fails when one of these is missing.
+4. Run `cargo xtask check`. It fails when one of these is missing, but does not know a wrong date.
 5. Merge, and wait for CI on `main`.
 6. Tag that commit `v<version>` and push the tag.
 
 The [release workflow](../.github/workflows/release.yml) then builds on all systems, puts the packages
-together, signs them, installs them on real systems over 0.5.3 and 0.6.0, and publishes when all of it
-worked.
+together, signs them, installs and starts each, and publishes when all of it worked. The deb goes over
+0.5.3, the rpm over 0.6.0, the setup and the MSI over both. The AppImage and the Mac app are only
+started, so try those updates by hand.
+
 Started by hand from the Actions page it does the same without publishing: a rehearsal.
 
 ## The key
@@ -34,5 +36,5 @@ Every copy since 0.5 fetches `latest.json` from the newest release. These must n
   `app.unmuze.local` for the Mac app and the data folder
 - the switches that the updater of 0.5 passes to the setup and the MSI
 
-A test in `xtask/src/release.rs` compares the keys with those of 0.5.3, and
-`packaging/<system>/test` performs the update.
+Tests in `xtask/src/release.rs` hold the keys and the file names, and `packaging/<system>/test` tries
+the ids and the switches on Linux and Windows.
