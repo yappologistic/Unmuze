@@ -176,7 +176,7 @@ fn World.check(w: World) {
     assert w.calls.len() <= MAX_CALLS + 4
 }
 
-/// Ends one job. `how` 0 is success.
+/// Ends one job. `how` 0 is success, and with 3 a download has lost its tool or its folder.
 fn World.end_job(mut w: World, at: u64, how: u64) {
     let job = w.jobs.swap_remove(at) catch { std.NotFound { .. } => return }
     let why = problem("It broke.", "Try again.")
@@ -196,7 +196,8 @@ fn World.end_job(mut w: World, at: u64, how: u64) {
         .Download(f) => {
             let Fetch { run, slot, plan, .. } = f
             let name = plan.saved.title
-            let end: DownloadEnd = if how == 0 { .Placed { path: "/music/$name-$run.mp3", note: "" } } else if w.stopped.contains(slot) { .Stopped } else { .Failed(why) }
+            let gone = if run % 3 == 0 { missing_program_problem() } else { folder_problem(.Missing) }
+            let end: DownloadEnd = if how == 0 { .Placed { path: "/music/$name-$run.mp3", note: "" } } else if w.stopped.contains(slot) { .Stopped } else { .Failed(if how == 3 { gone } else { why }) }
             w.report(.Downloaded { run, end })
             // Whatever became of its row, a saved file has a record.
             let path = "/music/$name-$run.mp3"
@@ -331,7 +332,7 @@ test "whatever happens, the queue adds up, limits hold and everything comes to a
                 w.send(m)
             }
             3 => w.send(.SetUrl(if t.bool() { LIST_URL } else { "https://pin.it/abc" }))
-            4 => if w.jobs.len() > 0 { w.end_job(t.pick(w.jobs.len()), t.pick(3)) }
+            4 => if w.jobs.len() > 0 { w.end_job(t.pick(w.jobs.len()), t.pick(4)) }
             5 => if w.jobs.len() > 0 { w.step(t.pick(w.jobs.len()), t.pick(100).to_f64() / 100.0) }
             6 => if w.calls.len() > 0 {
                 let at = t.pick(w.calls.len())
@@ -352,6 +353,8 @@ test "whatever happens, the queue adds up, limits hold and everything comes to a
         // What is over stays as it ended, unless the file was saved before the cancel arrived.
         for b in before { for r in w.e.rows { if r.id == b.0 { assert r.status == b.1 || (b.1 == .Cancelled && r.status == .Completed) } } }
     }
+    // Without the tools, what waits would wait for ever.
+    w.send(.CheckTools)
     w.settle()
     for i in 0..w.e.rows.len() {
         assert is_finished(w.e.rows[i].status)
