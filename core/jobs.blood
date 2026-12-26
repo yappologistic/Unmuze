@@ -188,7 +188,16 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
         PlaceError.Nothing => return .Failed(problem("The download ended without a file.", "Try again, or choose another format."))
         PlaceError.Refused => return .Failed(problem("The file could not be saved.", "Check the free space and your rights in that folder."))
     }
-    .Placed { path, note: if meter.gaps { "Saved, but a part is missing at the source" } else if bare { "Saved, without subtitles" } else { "" } }
+    let note = if meter.gaps {
+        "Saved, but a part is missing at the source"
+    } else if left_behind(work) {
+        "Saved, but some chapters or subtitles could not be"
+    } else if bare {
+        "Saved, without subtitles"
+    } else {
+        ""
+    }
+    .Placed { path, note }
 }
 
 /// Runs yt-dlp once in the work folder, from `info` or, without it, from the link.

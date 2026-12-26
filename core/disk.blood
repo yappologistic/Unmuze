@@ -195,6 +195,11 @@ pub fn place_files(work: str, dir: str, stem: str, wanted: str) -> str needs { s
     fail .Refused
 }
 
+/// Whether `place_files` had to leave a chapter or subtitles in the work folder.
+pub fn left_behind(work: str) -> bool needs { std.sys.Fs } {
+    names_in(work).any { n => !is_leftover(n) && (read_part(n) is .Some(_) || subtitle_name("", n) is .Some(_)) }
+}
+
 fn placed_name(stem: str, leaf: str) -> str {
     if read_part(leaf) is .Some(p) {
         return "${chapter_name(stem, p.index, p.title)}.${p.extension}"

@@ -177,6 +177,11 @@ fn fetch(link: str, told: bool, gaps: bool, ending: str) -> u8 needs { std.sys.F
                 return 1
             }
         }
+        "twin" => { for leaf in ["part 001 One.$ending", "part 001 One .$ending"] { let _ = try std.sys.write_text(leaf, "x") } }
+        "cuts" if told => {
+            std.sys.Stdio.eprintln("ERROR: [download] Got error: Downloaded 5 bytes, expected 10 bytes. Giving up after 10 retries")
+            return 1
+        }
         // The connection breaks. Asking the link again would work, but takes as long once more.
         "away" if told => {
             load(5, 1)

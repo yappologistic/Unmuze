@@ -109,6 +109,20 @@ test "a playlist folder goes again when nothing was saved to it" {
     }
 }
 
+test "a chapter that finds no place is told of" {
+    provide { std.sys.MemFs } {
+        for dir in ["/w", "/out"] { std.sys.Fs.make_dir_all(dir)? }
+        for leaf in ["media.mp4", "part 001 Intro.mp4", "media.webp"] { put("/w", leaf, "new")? }
+        assert left_behind("/w")
+        let _ = place_files("/w", "/out", "Song", "media.mp4")?
+        assert !left_behind("/w")
+        // Both would be "Song - 01 - Intro.mp4".
+        for leaf in ["media.mp4", "part 001 Intro.mp4", "part 001 Intro .mp4"] { put("/w", leaf, "new")? }
+        let _ = place_files("/w", "/out", "Song", "media.mp4")?
+        assert left_behind("/w")
+    }
+}
+
 test "the chosen folder stays, also when it is empty after a failed download" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("unmuze")?
