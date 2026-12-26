@@ -37,7 +37,7 @@ pub(crate) struct Sent {
     /// Items of a playlist, or 0 for one thing alone.
     items: u32,
     /// Its downloads, as soon as the queue has them.
-    ids: Vec<String>,
+    ids: BTreeSet<String>,
 }
 
 /// What the Download, Queue and Library pages keep for themselves.
@@ -159,12 +159,12 @@ impl Pages {
             (Some(playlist), _) => Some(Sent {
                 title: playlist.title.clone(),
                 items: playlist.selected,
-                ids: Vec::new(),
+                ids: BTreeSet::new(),
             }),
             (None, Some(media)) => Some(Sent {
                 title: media.title.clone(),
                 items: 0,
-                ids: Vec::new(),
+                ids: BTreeSet::new(),
             }),
             (None, None) => None,
         };
