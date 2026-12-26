@@ -7,7 +7,7 @@ pub(crate) mod windows;
 
 use std::path::{Path, PathBuf};
 
-use crate::run::{cmd, install, run, write};
+use crate::run::{cmd, install, output, run, write};
 use crate::{Result, core};
 
 /// The oldest macOS that a core built by Blood runs on.
@@ -20,6 +20,15 @@ pub(crate) fn package(root: &Path) -> Result {
         "windows" => windows::programs(root),
         other => Err(format!("there are no packages for {other}")),
     }
+}
+
+/// The time of the commit, as the tools that pack expect it in `SOURCE_DATE_EPOCH`. With their own
+/// time in it, no two packages from the same files would ever be the same.
+fn source_date(root: &Path) -> Result<String> {
+    // In a container the folder belongs to somebody else, which git refuses unless it is told.
+    let ours = format!("safe.directory={}", root.display());
+    let time = output(cmd("git", root).args(["-c", &ours, "log", "-1", "--format=%ct"]))?;
+    Ok(time.trim().to_owned())
 }
 
 /// Where the packages go.

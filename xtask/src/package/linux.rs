@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use super::{Programs, build, dist, install_programs};
+use super::{Programs, build, dist, install_programs, source_date};
 use crate::Result;
 use crate::run::{cmd, fresh_dir, install, make_dir, output, run, write};
 use crate::tidy::version;
@@ -15,12 +15,13 @@ pub(super) fn package(root: &Path) -> Result {
     let version = version(root)?;
     let programs = build(root)?;
     let glibc = check_glibc(root, &programs)?;
+    let date = source_date(root)?;
     let dist = dist(root);
     fresh_dir(&dist)?;
 
-    deb(root, &dist, &programs, &version, glibc)?;
-    rpm(root, &dist, &programs, &version)?;
-    appimage(root, &dist, &programs, &version)?;
+    deb(root, &dist, &programs, &version, glibc, &date)?;
+    rpm(root, &dist, &programs, &version, &date)?;
+    appimage(root, &dist, &programs, &version, &date)?;
     fs::remove_dir_all(dist.join("work")).map_err(|error| error.to_string())?;
     println!("package: {}", dist.display());
     Ok(())
@@ -66,10 +67,18 @@ fn tree(root: &Path, dir: &Path, programs: &Programs, kind: &str) -> Result {
 
 /// `dpkg -i`, which the updater of 0.5 runs, does not fetch what is missing. So only what 0.5
 /// itself brought along is required; the rest is recommended.
-fn deb(root: &Path, dist: &Path, programs: &Programs, version: &str, glibc: (u32, u32)) -> Result {
+fn deb(
+    root: &Path,
+    dist: &Path,
+    programs: &Programs,
+    version: &str,
+    glibc: (u32, u32),
+    date: &str,
+) -> Result {
     let dir = dist.join("work/deb");
     tree(root, &dir, programs, "deb")?;
-    let size = output(cmd("du", root).arg("-sk").arg(&dir))?;
+    // What the files hold, not what they take on this disk.
+    let size = output(cmd("du", root).args(["-sk", "--apparent-size"]).arg(&dir))?;
     let size = size.split_whitespace().next().unwrap_or("0");
     let (major, minor) = glibc;
     write(
@@ -94,17 +103,19 @@ fn deb(root: &Path, dist: &Path, programs: &Programs, version: &str, glibc: (u32
     )?;
     let out = dist.join(format!("Unmuze_{version}_amd64.deb"));
     run(cmd("dpkg-deb", root)
+        .env("SOURCE_DATE_EPOCH", date)
         .args(["--root-owner-group", "-Zxz", "--build"])
         .arg(dir)
         .arg(out))
 }
 
-fn rpm(root: &Path, dist: &Path, programs: &Programs, version: &str) -> Result {
+fn rpm(root: &Path, dist: &Path, programs: &Programs, version: &str, date: &str) -> Result {
     let dir = dist.join("work/rpm-tree");
     let top = dist.join("work/rpm");
     tree(root, &dir, programs, "rpm")?;
     let define = |name: &str, value: &str| ["--define".to_owned(), format!("{name} {value}")];
     run(cmd("rpmbuild", root)
+        .env("SOURCE_DATE_EPOCH", date)
         .args(["-bb", "--quiet", "--target", "x86_64"])
         .args(define("version", version))
         .args(define("tree", &dir.to_string_lossy()))
@@ -120,7 +131,7 @@ fn rpm(root: &Path, dist: &Path, programs: &Programs, version: &str) -> Result {
 }
 
 /// The runtime program, then a compressed file system: that is all an `AppImage` is.
-fn appimage(root: &Path, dist: &Path, programs: &Programs, version: &str) -> Result {
+fn appimage(root: &Path, dist: &Path, programs: &Programs, version: &str, date: &str) -> Result {
     let dir = dist.join("work/appimage");
     let runtime = dist.join("work/runtime");
     let image = dist.join("work/image");
@@ -137,7 +148,9 @@ fn appimage(root: &Path, dist: &Path, programs: &Programs, version: &str) -> Res
     link("unmuze.png", &dir.join(".DirIcon"))?;
 
     run(cmd("packaging/linux/appimage-runtime.sh", root).arg(&runtime))?;
-    run(cmd("mksquashfs", root).arg(&dir).arg(&image).args([
+    let mut squash = cmd("mksquashfs", root);
+    squash.env("SOURCE_DATE_EPOCH", date);
+    run(squash.arg(&dir).arg(&image).args([
         "-root-owned",
         "-noappend",
         "-no-xattrs",

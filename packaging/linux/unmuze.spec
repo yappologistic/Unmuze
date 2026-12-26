@@ -19,6 +19,10 @@ Recommends: /usr/bin/pkexec
 %global debug_package %{nil}
 %global __strip /bin/true
 %global _build_id_links none
+# The times in the package are those of the commit, and nothing names the computer that packed it.
+%global use_source_date_epoch_as_buildtime 1
+%global clamp_mtime_to_source_date_epoch 1
+%global _buildhost localhost
 
 %description
 Paste the link of a public video, track or playlist, choose a format, and keep a copy on your own
