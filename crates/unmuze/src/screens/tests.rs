@@ -4,7 +4,7 @@ use rune::{
     Color, Cx, El, ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, TextStyle,
 };
 use unmuze_link::protocol::{
-    DateRange, Draft, Event, Filter, Grouping, Mode, Msg, Progress, Status,
+    DateRange, Draft, Event, Filter, Grouping, Mode, Msg, Progress, Settings, Status,
 };
 
 mod library;
@@ -12,6 +12,7 @@ mod places;
 mod says;
 
 use super::fixtures;
+use super::settings::Section;
 use crate::app::{Page, State};
 use crate::bridge::Bridge;
 use crate::scenes;
@@ -466,6 +467,59 @@ fn a_colour_is_taken_when_it_is_whole_and_the_field_says_when_it_is_none() {
         "nothing is not wrong"
     );
     assert_eq!(now(&runtime), "#112233", "the last that was whole");
+}
+
+/// What holds is shown as chosen, and a press on another one is what is sent.
+#[test]
+fn the_choices_of_the_settings_show_what_holds_and_send_what_is_pressed() {
+    let open_at = |section, change: &dyn Fn(&mut Settings)| {
+        let mut runtime = open("settings", (1120.0, 2400.0));
+        *runtime.state.settings.section() = section;
+        let mut view = scenes::settings();
+        change(&mut view.settings);
+        hear(&mut runtime, Event::Settings(view));
+        settle(&mut runtime);
+        runtime
+    };
+    let set = |runtime: &Runtime<State>| match &sent(runtime)[..] {
+        [Msg::SetSettings(settings)] => settings.clone(),
+        other => panic!("{other:?}"),
+    };
+    let on = |runtime: &Runtime<State>, key: &str| places::told(runtime, key).1;
+    for now in 1..=3 {
+        for to in (1..=3).filter(|to| *to != now) {
+            let mut runtime = open_at(Section::Downloads, &|all| all.playlist_concurrency = now);
+            for many in 1..=3 {
+                let key = format!("concurrency/{}", many - 1);
+                assert_eq!(on(&runtime, &key), many == now, "{many} of {now}");
+            }
+            runtime.click(&format!("concurrency/{}", to - 1));
+            assert_eq!(set(&runtime).playlist_concurrency, to);
+        }
+    }
+    // Another kind begins with its best quality.
+    for (now, to, other) in [(Mode::Audio, Mode::Video, 1), (Mode::Video, Mode::Audio, 0)] {
+        let mut runtime = open_at(Section::Downloads, &|all| all.default_format = now);
+        assert!(!on(&runtime, &format!("mode/default/{other}")));
+        assert!(on(&runtime, &format!("mode/default/{}", 1 - other)));
+        runtime.click(&format!("mode/default/{other}"));
+        let (view, set) = (scenes::settings(), set(&runtime));
+        let best = match to {
+            Mode::Audio => &view.audio_presets,
+            Mode::Video => &view.video_presets,
+        };
+        assert_eq!(
+            (set.default_format, set.default_quality),
+            (to, best[0].value.clone())
+        );
+    }
+    let mut runtime = open_at(Section::Appearance, &|all| {
+        all.appearance.contrast = "medium".into();
+    });
+    let shown = [0, 1, 2].map(|at| on(&runtime, &format!("contrast/{at}")));
+    assert_eq!(shown, [false, true, false]);
+    runtime.click("contrast/2");
+    assert_eq!(set(&runtime).appearance.contrast, "high");
 }
 
 /// Every step of a slider is seen at once. Saving each would write the file a hundred times.

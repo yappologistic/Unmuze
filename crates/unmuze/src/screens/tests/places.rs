@@ -299,17 +299,16 @@ fn the_rows_of_a_playlist_keep_to_the_columns_below_them() {
     }
 }
 
-/// Whether a screen reader is told that the switch `key` is on.
-fn told(runtime: &Runtime<State>, key: &str) -> bool {
+/// What a screen reader is told of `key`: what it is, and whether it is on.
+pub(super) fn told(runtime: &Runtime<State>, key: &str) -> (String, bool) {
     let tree = runtime.accessibility_json();
     let mut left = vec![&tree];
     while let Some(node) = left.pop() {
         if node["key"] == key {
-            assert_eq!(node["role"], "switch");
             let states = node["states"].as_array().unwrap();
             let on = states.iter().any(|state| *state == "checked");
             assert!(on || states.iter().any(|state| *state == "unchecked"));
-            return on;
+            return (node["role"].as_str().unwrap().to_owned(), on);
         }
         left.extend(node["children"].as_array().into_iter().flatten());
     }
@@ -354,7 +353,7 @@ fn a_switch_looks_and_reads_as_what_holds() {
             draft.options.playlist_folder = on;
             hear(&mut runtime, Event::Draft(draft));
             settle(&mut runtime);
-            assert_eq!(told(&runtime, "own-folder"), on);
+            assert_eq!(told(&runtime, "own-folder"), ("switch".into(), on));
             let [x, y, width, height] = by_key(&runtime, "own-folder").unwrap().rect;
             assert!(width >= 24.0 && height >= 24.0);
             let inside: Vec<_> = runtime
