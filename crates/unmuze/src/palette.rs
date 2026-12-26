@@ -301,9 +301,6 @@ fn found(state: &State, query: &str) -> Vec<Entry> {
 
 impl State {
     pub(crate) fn open_palette(&mut self, tx: &mut Tx) {
-        if self.dead.is_some() || self.ask.is_some() {
-            return;
-        }
         self.menu = None;
         self.search("");
         if let Some(palette) = &mut self.palette {

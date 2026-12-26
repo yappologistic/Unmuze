@@ -331,9 +331,6 @@ impl State {
 
     /// Text that was pasted or dropped on the window, and not into a field.
     pub(crate) fn take_link(&mut self, text: &str, tx: &mut Tx) {
-        if self.dead.is_some() || self.ask.is_some() {
-            return;
-        }
         let Some(link) = keys::link_in(text) else {
             self.say("There is no link in that.", tx);
             return;
