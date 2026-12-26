@@ -304,7 +304,7 @@ pub fn core_name() -> &'static str {
 /// The core that belongs to the program at `exe`: beside it, once links are followed, because
 /// `/usr/bin/unmuze` is a link into `/usr/lib/unmuze`. Never looked for in `PATH`.
 pub fn find_core(exe: &Path) -> Option<PathBuf> {
-    let real = exe.canonicalize().ok()?;
+    let real = exe.canonicalize().unwrap_or_else(|_| exe.to_owned());
     let core = real.with_file_name(OsStr::new(core_name()));
     core.is_file().then_some(core)
 }
@@ -312,7 +312,7 @@ pub fn find_core(exe: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{Cursor, Read};
 
     fn events(input: &[u8]) -> Vec<Event> {
         let mut got = Vec::new();
@@ -332,6 +332,20 @@ mod tests {
         assert_eq!(events(input), [ready("1"), ready("2")]);
     }
 
+    /// A signal breaks off every other read.
+    struct Interrupted<R>(R, bool);
+
+    impl<R: Read> Read for Interrupted<R> {
+        fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+            self.1 = !self.1;
+            if self.1 {
+                Err(io::ErrorKind::Interrupted.into())
+            } else {
+                self.0.read(to)
+            }
+        }
+    }
+
     /// However the lines arrive, in whatever parts, the same comes out.
     #[test]
     fn lines_do_not_depend_on_how_they_arrive() {
@@ -345,7 +359,8 @@ mod tests {
         for _ in 0..2000 {
             let text: Vec<u8> = (0..pick(60)).map(|_| b"\nab"[pick(3)]).collect();
             let limit = 1 + pick(8);
-            let mut input = BufReader::with_capacity(1 + pick(9), Cursor::new(&text));
+            let input = Interrupted(Cursor::new(&text), false);
+            let mut input = BufReader::with_capacity(1 + pick(9), input);
             let mut line = Vec::new();
             let mut lines: Vec<_> = text.split(|byte| *byte == b'\n').collect();
             // What no newline ends is a line that broke off.
