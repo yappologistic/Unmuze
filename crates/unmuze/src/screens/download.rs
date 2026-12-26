@@ -12,8 +12,8 @@ use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
-    Button, Frame, Kind, TextField, badge, hairline, line, mark, renewal, section, setup, skeleton,
-    thumbnail, words,
+    Button, Frame, Kind, TextField, badge, hairline, is_low, line, mark, renewal, section, setup,
+    skeleton, thumbnail, words,
 };
 
 /// The key of the link field.
@@ -162,7 +162,9 @@ fn start(state: &State, look: &Look, draft: &Draft) -> El {
         .children((!missing && !state.pages.recent.is_empty()).then(|| lately(state, look)))
         .children(renewal(state, look).map(|renewal| renewal.mt(24.0)));
     // The field keeps its place whatever is said below it.
-    let above = if missing {
+    let above = if is_low(look) {
+        0.0
+    } else if missing {
         16.0
     } else {
         (look.height * 0.16).max(16.0)

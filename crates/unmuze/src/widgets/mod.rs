@@ -48,6 +48,12 @@ pub(crate) fn floating(mut panel: El, look: &Look, height: Elevation) -> El {
     panel.fill(look.raised()).border(1.0, line)
 }
 
+/// The window is so low that what only fills a page is in the way, as the smallest one is with
+/// large text.
+pub(crate) fn is_low(look: &Look) -> bool {
+    look.height < 480.0
+}
+
 /// Text in one colour, cut with an ellipsis when there is no room.
 pub(crate) fn line(words: impl Into<String>, font: TextStyle, color: Color) -> El {
     rune::text(words.into()).font(font).color(color).truncate()

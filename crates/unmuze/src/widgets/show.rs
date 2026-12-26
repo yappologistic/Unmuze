@@ -6,7 +6,7 @@ use rune::{Color, Easing, El, ImageCache, Live, LoopSpec, Pixels, SurfaceFit};
 use rusty_glass::material3::shape;
 use unmuze_link::protocol::Mode;
 
-use super::words;
+use super::{is_low, words};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
@@ -58,13 +58,14 @@ pub(crate) fn placeholder(
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
     let centred = |text: El| text.align(rune::Align::Center).max_w(360.0);
+    let mark = (!is_low(look)).then(|| rune::icon(&icons::MARK, 80.0).color(quiet).mb(8.0));
     rune::col()
         .w_full()
         .items_center()
         .justify_center()
         .gap(4.0)
         .padding(24.0)
-        .child(rune::icon(&icons::MARK, 80.0).color(quiet).mb(8.0))
+        .children(mark)
         .child(centred(words(title, type_scale::SECTION, scheme.on_surface)).role("heading"))
         .child(centred(words(body, type_scale::SECOND, quiet)))
         .children(action.into().map(|action| action.mt(12.0)))

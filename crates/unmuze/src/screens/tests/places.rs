@@ -209,6 +209,31 @@ fn a_menu_stays_in_the_window_and_its_last_line_can_be_pressed() {
     }
 }
 
+/// Large text in the smallest window: what a page is for, and what to do next, without scrolling.
+#[test]
+fn a_page_with_nothing_on_it_says_so_in_the_lowest_window() {
+    for (scene, words) in [
+        ("queue-empty", ["Nothing in the queue", "Add a link"]),
+        ("library-empty", ["Nothing saved yet", "Add a link"]),
+        ("library-no-match", ["No match", "Reset filters"]),
+        ("download-empty", ["Paste a link to save it", "Paste"]),
+        ("download-failed", ["Paste a link to save it", "Try again"]),
+    ] {
+        let runtime = open(scene, (507.0, 373.0));
+        let foot = by_key(&runtime, "places/0").unwrap().rect[1];
+        for word in words {
+            let elements = runtime.elements();
+            let shown = elements.iter().find(|el| el.text.as_deref() == Some(word));
+            let [_, y, _, height] = shown.unwrap_or_else(|| panic!("{scene}: {word}")).rect;
+            assert!(
+                y + height <= foot,
+                "{scene}: {word} ends at {}, the page at {foot}",
+                y + height
+            );
+        }
+    }
+}
+
 /// The foot of the page neither covers a menu nor takes what is pressed in it.
 #[test]
 fn a_menu_that_reaches_over_the_foot_can_be_pressed_there() {
