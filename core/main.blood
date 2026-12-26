@@ -19,14 +19,14 @@ fn read_input(to: std.sync.Sink<Input>) needs { std.sys.Stdio } {
         let n = std.sys.Stdio.read_in(mut buf) ?? 0
         if n == 0 { break }
         lines.feed(buf.view_of(), INPUT_LIMIT) { line =>
-            let read = try std.json.decode<Msg>(line)
+            let read = read_msg(line)
             match move read {
-                .Ok(m) => {
+                .Some(m) => {
                     let end = m is .Quit
                     let _ = to.send(if end { .End } else { .Msg(move m) })
                 }
                 // Not what it said: it may hold a link.
-                .Err(_) => std.sys.Stdio.eprintln("skipped a message of ${line.len()} bytes that is not in the protocol")
+                .None => std.sys.Stdio.eprintln("skipped a message of ${line.len()} bytes that is not in the protocol")
             }
         }
     }

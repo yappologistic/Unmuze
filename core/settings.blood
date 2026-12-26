@@ -127,65 +127,16 @@ pub fn normal_settings(move s: Settings, download_dir: str) -> Settings {
     }
 }
 
-/// Writes `old` as JSON, and in place of each value the saved one if that is of the same kind.
-priv fn merge(old: std.json.DocNode, saved: Option<std.json.DocNode>, mut out: str) {
-    if old.is_object() {
-        let mark = "{"
-        let it = old.fields()
-        while it.next(old) is .Some(field) {
-            let key = field.key_str()
-            out.push("$mark${std.json.encode(key)}:")
-            merge(field.value, if saved is .Some(n) { n.get(key) } else { .None }, mut out)
-            mark = ","
-        }
-        out.push("}")
-        return
-    }
-    let own = match saved {
-        .Some(n) if old.is_number() => count_text(n)
-        .Some(n) if is_like(n, old) => n.encode()
-        _ => ""
-    }
-    out.push(if own.is_empty() { old.encode() } else { own })
-}
-
-/// A whole number, or nothing. Out of range it becomes the nearest end.
-priv fn count_text(n: std.json.DocNode) -> str {
-    let .Some(x) = n.as_f64() else { return "" }
-    if std.f64.is_finite(x) { "${(x + 0.5).to_u32()}" } else { "" }
-}
-
-/// Any text can be put in order later, but for the name of a mode.
-priv fn is_like(new: std.json.DocNode, old: std.json.DocNode) -> bool {
-    if old.is_bool() { return new.is_bool() }
-    let text = new.as_str() ?? ""
-    !text.is_empty() && (!is_mode(old.as_str() ?? "") || is_mode(text))
-}
-
-priv fn is_mode(text: str) -> bool { text == "audio" || text == "video" }
-
 /// Reads `settings.json`. A field that is missing or of the wrong kind gets its default, so one
 /// bad line does not cost the others.
 pub fn read_settings(text: str, download_dir: str) -> Settings fails { Damaged } {
     let base = default_settings(download_dir)
-    try {
-        let doc = std.json.Doc.parse(text)?
-        if !doc.root().is_object() { fail Damaged {} }
-        // A platform without its own default follows the general one, so that is read first.
-        let general = read_over(base, doc.root())?
-        base.platform_defaults = platform_defaults(general.default_format, general.default_quality)
-        normal_settings(read_over(base, doc.root())?, download_dir)
-    } catch {
-        std.json.Bad { .. } => fail Damaged {}
-        _ => ?
-    }
-}
-
-priv fn read_over(base: Settings, saved: std.json.DocNode) -> Settings fails { std.json.Bad } {
-    let old = std.json.Doc.parse(std.json.encode(base))?
-    let text = ""
-    merge(old.root(), .Some(saved), mut text)
-    std.json.decode<Settings>(text)?
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => fail Damaged {} }
+    if !doc.root().is_object() { fail Damaged {} }
+    // A platform without its own default follows the general one, so that is read first.
+    let general = settings_over(base, doc.root())
+    base.platform_defaults = platform_defaults(general.default_format, general.default_quality)
+    normal_settings(settings_over(base, doc.root()), download_dir)
 }
 
 pub fn write_settings(s: Settings) -> str {
