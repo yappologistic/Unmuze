@@ -26,7 +26,7 @@ const SIGN: f32 = 18.0;
 const AROUND: f32 = 6.0;
 const COUNT: f32 = 5.0;
 
-fn icon(page: Page) -> &'static Icon {
+pub(crate) fn icon(page: Page) -> &'static Icon {
     match page {
         Page::Download => &icons::DOWNLOAD,
         Page::Queue => &icons::LIST,

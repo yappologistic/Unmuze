@@ -8,7 +8,7 @@ use crate::activity;
 use crate::app::{Page, State};
 use crate::icons;
 use crate::keys::{self, Command};
-use crate::navigation::place_key;
+use crate::navigation::{icon, place_key};
 use crate::screens::settings::Section;
 use crate::theme::Look;
 use crate::type_scale;
@@ -157,20 +157,20 @@ fn commands(state: &State) -> Vec<Entry> {
         ));
     }
     let places = [
-        (&icons::DOWNLOAD, "Ctrl 1", "new paste link"),
-        (&icons::LIST, "Ctrl 2", "running progress"),
-        (&icons::LIBRARY, "Ctrl 3", "saved files history"),
-        (&icons::SETTINGS, "Ctrl ,", "options preferences"),
-        (
-            &icons::CIRCLE_QUESTION_MARK,
-            "Ctrl 5",
-            "keys shortcuts about version",
-        ),
+        ("Ctrl 1", "new paste link"),
+        ("Ctrl 2", "running progress"),
+        ("Ctrl 3", "saved files history"),
+        ("Ctrl ,", "options preferences"),
+        ("Ctrl 5", "keys shortcuts about version"),
     ];
-    for (page, (icon, keys, also)) in Page::ALL.into_iter().zip(places) {
+    for (page, (keys, also)) in Page::ALL.into_iter().zip(places) {
         if page != state.page {
             let name = format!("Go to {}", page.name());
-            all.push(Entry::new(icon, name, Does::Go(page)).also(also).keys(keys));
+            all.push(
+                Entry::new(icon(page), name, Does::Go(page))
+                    .also(also)
+                    .keys(keys),
+            );
         }
     }
     let queue = &state.core.queue;
@@ -635,6 +635,21 @@ mod tests {
             theme.clone_into(&mut view.settings.theme);
             crate::scenes::put(&mut state, unmuze_link::protocol::Event::Settings(view));
             assert!(!has(&state, name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_keys_beside_a_page_go_there() {
+        for page in Page::ALL {
+            let mut state = full();
+            state.page = page;
+            for entry in commands(&state) {
+                if let Does::Go(to) = entry.does {
+                    assert_eq!(keys::written(entry.keys), Some(Command::Go(to)));
+                } else {
+                    assert_eq!(entry.keys, "", "{}", entry.name);
+                }
+            }
         }
     }
 

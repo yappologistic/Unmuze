@@ -653,16 +653,18 @@ mod tests {
     }
 
     /// How the window looks with each accent, style, contrast and theme. Any colour can be typed
-    /// as the accent, so there are some that nobody would offer.
+    /// as the accent, so there are some that nobody would offer, and some from all over.
     fn every_look() -> impl Iterator<Item = (String, Look)> {
         let typed = ["#ffff00", "#00ff00", "#ffffff", "#000000"];
         let accents = ACCENTS.map(|(hex, _)| hex).into_iter().chain(typed);
+        let scattered = (1..=8_u32).map(|at| format!("#{:06x}", at * 0x9e_3779 % 0x100_0000));
+        let accents = accents.map(str::to_owned).chain(scattered);
         accents.flat_map(|accent| {
             ["content", "tonalSpot", "vibrant", "expressive", "neutral"]
                 .into_iter()
                 .flat_map(move |style| {
                     ["standard", "medium", "high"].map(|contrast| Appearance {
-                        accent: accent.to_owned(),
+                        accent: accent.clone(),
                         style: style.to_owned(),
                         contrast: contrast.to_owned(),
                         ..appearance()

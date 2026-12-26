@@ -296,6 +296,8 @@ mod tests {
     use super::*;
     use unmuze_link::protocol::Progress;
 
+    use crate::keys::{Command, written};
+
     fn queue(items: &[(&str, Status)]) -> Event {
         let items: Vec<Download> = items
             .iter()
@@ -399,6 +401,28 @@ mod tests {
         activity.on_event(&queue(&[("b", Status::Waiting)]));
         assert_eq!(activity.on_event(&queue(&[("b", Status::Cancelled)])), None);
         assert_eq!(activity.phase, Phase::Away);
+    }
+
+    #[test]
+    fn the_keys_at_the_foot_do_what_stands_beside_them() {
+        for page in Page::ALL {
+            for side in [false, true] {
+                for (keys, does) in keys(page, side) {
+                    let then = match does {
+                        "Paste a link" => None,
+                        "Edit the link" => Some(Command::Link),
+                        "Search" => Some(Command::Search),
+                        "Fold the side" => Some(Command::Names),
+                        name => Page::ALL
+                            .into_iter()
+                            .find(|page| page.name() == name)
+                            .map(Command::Go),
+                    };
+                    assert_eq!(written(keys), then, "{does}");
+                    assert_eq!(then.is_none(), keys == "Ctrl V", "{does}");
+                }
+            }
+        }
     }
 
     #[test]
