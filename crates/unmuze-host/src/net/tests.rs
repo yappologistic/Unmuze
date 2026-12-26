@@ -738,6 +738,8 @@ fn every_failure_has_its_words() {
             io(ErrorKind::NetworkUnreachable),
             "a.b could not be reached",
         ),
+        (io(ErrorKind::NetworkDown), "a.b could not be reached"),
+        (io(ErrorKind::AddrNotAvailable), "a.b could not be reached"),
         (Error::Timeout(Timeout::Global), "a.b stopped answering"),
         (io(ErrorKind::TimedOut), "a.b stopped answering"),
         (Error::LargeResponseHeader(9, 1), "makes no sense"),
