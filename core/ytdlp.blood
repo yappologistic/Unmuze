@@ -162,7 +162,7 @@ priv fn video_selector(preset: str) -> str {
 }
 
 priv fn height_selector(h: str) -> str {
-    "bv*[ext=mp4][height<=$h]+ba[ext=m4a]/b[ext=mp4][height<=$h]/bv*[height<=$h]+ba/b[height<=$h]"
+    "bv*[ext=mp4][height<=$h]+ba[ext=m4a]/b[ext=mp4][height<=$h]/bv*[height<=$h]+ba/b[height<=$h]/bv*[height<=?$h]+ba/b[height<=?$h]"
 }
 
 /// A format name with only the characters yt-dlp uses for them, so it cannot become an expression.

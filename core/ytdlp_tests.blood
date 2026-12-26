@@ -44,6 +44,13 @@ test "each video preset has its height and ends up as MP4" {
     }
 }
 
+test "a source that does not tell its height still has something for a limit, after all others" {
+    let choices = height_selector("720").split("/")
+    let known = choices.count { c => c.contains("[height<=720]") }
+    assert known == 4 && choices.len() == 6
+    for i in 0..choices.len() { assert choices[i].contains("[height<=?720]") == (i >= known) }
+}
+
 test "an exact format is asked for by its name, if it is a name" {
     let r = Recipe { format: .Some("251"), ..recipe(.Audio, "audio-mp3") }
     assert has_pair(download_args(r, "", "2026.12.12"), "-f", "251/bestaudio/best")

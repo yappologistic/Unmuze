@@ -134,7 +134,8 @@ priv fn pick_video(offers: Vec<Offer>, limit: f64) -> Vec<Offer> {
     []
 }
 
-/// With a limit, a format of unknown height is passed over.
+/// With a limit, a format of unknown height is only taken when there is no other, and then there is
+/// nothing to say about it.
 priv fn fits(o: Offer, limit: f64) -> bool {
     limit >= 1e15 || (o.height > 0.0 && o.height <= limit)
 }
