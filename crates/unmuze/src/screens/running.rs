@@ -150,6 +150,11 @@ mod tests {
         runs.queue(&queue(&[Status::Downloading]));
         assert!(runs.step(&step("0", Status::Converting, 1.0)));
         assert!(!runs.step(&step("0", Status::Converting, 1.0)));
+        // The phase is the same and what is said of it is not, as while MP4 is made of two files.
+        let mut said = step("0", Status::Converting, 1.0);
+        said.message = "Writing the MP4".into();
+        assert!(runs.step(&said));
+        assert!(!runs.step(&said));
     }
 
     #[test]
