@@ -63,6 +63,17 @@ pub struct Info {
     until: u64
 }
 
+/// What a look-up waits for.
+@derive(Copy, Eq, Show)
+pub enum Awaits {
+    /// The tools, or the end of an older program.
+    Turn
+    /// The window, which asks where a short link leads.
+    Hop
+    /// The program that reads the link.
+    Program(u64)
+}
+
 /// A link that is being looked up.
 pub struct Look {
     link: Link
@@ -71,9 +82,7 @@ pub struct Look {
     hops: u64
     /// The end of the time for all hops, or 0 before the first.
     until: u64
-    waiting_for_window: bool
-    /// The program that reads the link, or 0.
-    run: u64
+    awaits: Awaits
 }
 
 pub struct Engine {
@@ -367,7 +376,7 @@ fn Engine.inspect(mut e: Engine) {
     e.dirty.draft = true
     let .Some(link) = e.draft.begin() else { return }
     let at = link.url.clone()
-    e.look = .Some(Look { link, at, hops: 0, until: 0, waiting_for_window: false, run: 0 })
+    e.look = .Some(Look { link, at, hops: 0, until: 0, awaits: .Turn })
     e.pump_look()
 }
 
@@ -394,7 +403,7 @@ fn Engine.fail_look(mut e: Engine, move why: Problem) {
 fn Engine.pump_look(mut e: Engine) {
     if e.leaving || !e.tools.is_settled() { return }
     let .Some(l) = e.look.clone() else { return }
-    if l.waiting_for_window || l.run != 0 { return }
+    if l.awaits != .Turn { return }
     if e.tools.yt_dlp.is_empty() { return e.fail_look(missing_program_problem()) }
     if is_short_pin(l.link.url) {
         match pin_hop(l.at) {
@@ -402,7 +411,7 @@ fn Engine.pump_look(mut e: Engine) {
             .Follow(url) => {
                 let until = if l.until == 0 { e.now.ns + PIN_LIMIT } else { l.until }
                 if l.hops >= PIN_HOPS || e.now.ns >= until { return e.fail_look(pin_problem()) }
-                e.look = .Some(Look { hops: l.hops + 1, until, waiting_for_window: true, ..l })
+                e.look = .Some(Look { hops: l.hops + 1, until, awaits: .Hop, ..l })
                 let _ = e.ask(.Pin, until - e.now.ns, .Redirect { url })
                 return
             }
@@ -415,14 +424,14 @@ fn Engine.pump_look(mut e: Engine) {
     e.look_run = run
     let link = Link { url: l.at.clone(), ..l.link.clone() }
     let args = inspect_args(link, e.tools.ffmpeg, e.tools.yt_dlp_version)
-    e.look = .Some(Look { run, ..l })
+    e.look = .Some(Look { awaits: .Program(run), ..l })
     e.run(.Inspect { run, program: e.tools.yt_dlp.clone(), args, link })
 }
 
 fn Engine.pin_reply(mut e: Engine, reply: HostReply) {
     let .Some(l) = e.look.clone() else { return }
     if reply is .Redirect { location: .Some(next), .. } {
-        e.look = .Some(Look { at: next.clone(), waiting_for_window: false, ..l })
+        e.look = .Some(Look { at: next.clone(), awaits: .Turn, ..l })
         return e.pump_look()
     }
     e.fail_look(pin_problem())
@@ -430,7 +439,7 @@ fn Engine.pin_reply(mut e: Engine, reply: HostReply) {
 
 fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
     if e.look_run == run { e.look_run = 0 }
-    let current = if e.look is .Some(l) { l.run == run } else { false }
+    let current = if e.look is .Some(l) { l.awaits == .Program(run) } else { false }
     if current && e.look is .Some(l) {
         let url = l.link.url.clone()
         let source = l.at.clone()

@@ -2,7 +2,7 @@ namespace unmuze_core
 
 /// Finished downloads that stay on the list. Older ones go; their files and records stay.
 const MAX_FINISHED: u64 = 200
-/// Waiting and running ones. A longer list has to be started in parts.
+/// With this many waiting and running, nothing more is added. One playlist may go past it.
 const MAX_ACTIVE: u64 = 5_000
 /// The shortest time between two progress messages of one download.
 const STEP_NS: u64 = 100_000_000

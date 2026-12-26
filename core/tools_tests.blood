@@ -128,6 +128,9 @@ test "a person's question and a program that is gone have the tools started" {
     w.settle()
     w.send(.CheckTools)
     assert w.sure_looks() == [true]
+    // Which ones to fetch is known when the look is over.
+    w.send(.InstallTools)
+    assert w.e.tools.install is .None
     w.settle()
     w.queue_one()
     let run = w.fetch(0).run
