@@ -98,12 +98,18 @@ fn World.take(mut w: World, move effects: Vec<Effect>) {
 /// What must hold for a job when it starts.
 fn World.check_job(w: World, job: Job) {
     // A program is not replaced while one runs.
-    if job is .Download { .. } | .Inspect { .. } { assert !(w.jobs.any { j => j is .SetUpTool { .. } }) }
+    if job is .Download(_) | .Inspect { .. } { assert !(w.jobs.any { j => j is .SetUpTool { .. } }) }
     match job {
-        .SetUpTool { .. } => assert !(w.jobs.any { j => j is .Download { .. } | .Inspect { .. } })
-        .Download { slot, program, .. } => {
-            assert !program.is_empty()
-            assert !(w.jobs.any { j => if j is .Download { slot: other, .. } { other == slot } else { false } })
+        .SetUpTool { .. } => assert !(w.jobs.any { j => j is .Download(_) | .Inspect { .. } })
+        .Download(f) => {
+            assert !f.program.is_empty()
+            assert !(w.jobs.any { j => if j is .Download(other) { other.slot == f.slot } else { false } })
+            // What a look-up found is for the same address, not old, and has no subtitles.
+            if !f.info.is_empty() {
+                let at = f.info.find(" ") ?? 0
+                assert f.info[at + 1..] == f.url && !f.args.contains("--write-subs")
+                assert w.now.ns < (std.num.parse_u64(f.info[0..at]) ?? 0) + INFO_AGE
+            }
             assert downloads(w.jobs) < std.num.clamp(w.e.settings.playlist_concurrency.to_u64(), 1, 3)
         }
         .Inspect { .. } => assert !(w.jobs.any { j => j is .Inspect { .. } })
@@ -113,7 +119,7 @@ fn World.check_job(w: World, job: Job) {
 }
 
 fn downloads(jobs: Vec<Job>) -> u64 {
-    jobs.count { j => j is .Download { .. } }
+    jobs.count { j => j is .Download(_) }
 }
 
 fn World.send(mut w: World, m: Msg) {
@@ -171,10 +177,11 @@ fn World.end_job(mut w: World, at: u64, how: u64) {
         .Forget { .. } | .Sweep { .. } => {}
         .Inspect { run, link, .. } => {
             let found: Inspection = if link.playlist { .List(media_list(6)) } else { .Single(media_item("Song")) }
-            let end: InspectEnd = if w.stopped.contains(INSPECT_SLOT) { .Stopped } else if how == 0 { .Found(move found) } else { .Failed(why) }
+            let end: InspectEnd = if w.stopped.contains(INSPECT_SLOT) { .Stopped } else if how == 0 { .Found { what: move found, info: if link.playlist { "" } else { "${w.now.ns} ${link.url}" } } } else { .Failed(why) }
             w.report(.Inspected { run, end })
         }
-        .Download { run, slot, name, .. } => {
+        .Download(f) => {
+            let Fetch { run, slot, name, .. } = f
             let end: DownloadEnd = if how == 0 { .Placed("/music/$name-$run.mp3") } else if w.stopped.contains(slot) { .Stopped } else { .Failed(why) }
             w.report(.Downloaded { run, end })
             // Whatever became of its row, a saved file has a record.
@@ -196,8 +203,8 @@ fn found_tools(there: bool) -> Vec<FoundTool> {
 
 /// A step of the download that was started at `at` in `jobs`.
 fn World.step(mut w: World, at: u64, fraction: f64) {
-    if !(w.jobs[at] is .Download { .. }) { return }
-    let run = if w.jobs[at] is .Download { run: n, .. } { n } else { 0 }
+    if !(w.jobs[at] is .Download(_)) { return }
+    let run = w.fetch(at).run
     w.report(.Moved { run, step: Step { status: .Downloading, message: "Downloading", fraction, speed: "1 MB/s", eta: "0:01 left" } })
 }
 
@@ -238,6 +245,11 @@ fn World.job(w: World, fits: Job -> bool from { fits }) -> u64 {
     w.jobs.find_index({ j => fits(j) }) ?? std.u64.MAX
 }
 
+fn World.fetch(w: World, at: u64) -> Fetch {
+    if w.jobs[at] is .Download(f) { return f.clone() }
+    Fetch { run: 0, slot: 0, program: "", args: [], url: "", info: "", base: "", folder: "", name: "", work: "" }
+}
+
 fn World.queue_list(mut w: World) {
     w.send(.SetUrl(LIST_URL))
     w.send(.Inspect)
@@ -245,10 +257,14 @@ fn World.queue_list(mut w: World) {
     w.send(.Start)
 }
 
-fn World.queue_one(mut w: World) {
+fn World.look_up_one(mut w: World) {
     w.send(.SetUrl("https://youtu.be/abc"))
     w.send(.Inspect)
     w.end_job(w.job({ j => j is .Inspect { .. } }), 0)
+}
+
+fn World.queue_one(mut w: World) {
+    w.look_up_one()
     w.send(.Start)
 }
 
@@ -335,7 +351,7 @@ test "whatever happens, the queue adds up, limits hold and everything comes to a
 test "progress goes out ten times a second, and the last step always" {
     let w = new_world()
     w.queue_one()
-    let at = w.job({ j => j is .Download { .. } })
+    let at = w.job({ j => j is .Download(_) })
     w.step(at, 0.01)
     let before = w.steps
     for i in 0..1_050u64 {
@@ -366,8 +382,8 @@ test "a longer queue starts in order, and a changed limit counts at once" {
     assert downloads(w.jobs) == 3
     assert [r.title.clone() for r in w.e.rows if is_running(r.status)] == [names[0].clone(), names[1].clone(), names[2].clone()]
     w.send(.SetSettings(Settings { playlist_concurrency: 1, ..default_settings("/music") }))
-    w.end_job(w.job({ j => j is .Download { .. } }), 0)
-    w.end_job(w.job({ j => j is .Download { .. } }), 0)
+    w.end_job(w.job({ j => j is .Download(_) }), 0)
+    w.end_job(w.job({ j => j is .Download(_) }), 0)
     assert downloads(w.jobs) == 1
 }
 
@@ -380,7 +396,7 @@ test "a cancelled download is over at once, but its place is free only when the 
     assert w.e.rows[0].status == .Cancelled && w.stopped.contains(0) && downloads(w.jobs) == 1
     // Another try goes to the end of the line.
     w.send(.Retry { id })
-    w.end_job(w.job({ j => j is .Download { .. } }), 2)
+    w.end_job(w.job({ j => j is .Download(_) }), 2)
     assert w.e.rows[0].status == .Waiting && w.e.rows[1].status == .Checking
     assert !w.stopped.contains(0)
 }
@@ -394,7 +410,7 @@ test "a file that was saved before the cancel arrived is not denied" {
         if again { w.send(.Retry { id: id.clone() }) }
         // The first program has not gone yet, so a second one could only save the file twice.
         assert downloads(w.jobs) == 1
-        w.end_job(w.job({ j => j is .Download { .. } }), 0)
+        w.end_job(w.job({ j => j is .Download(_) }), 0)
         assert w.e.rows[0].status == .Completed && w.e.rows[0].path is .Some(_) && w.e.rows[0].message == "Saved"
         assert w.e.records.len() == 1 && w.e.records[0].id == id && downloads(w.jobs) == 0
         assert w.notices[w.notices.len() - 1].tone == .Success
@@ -405,7 +421,7 @@ test "a program that ends after its cancel changes nothing" {
     let w = new_world()
     w.queue_one()
     let id = w.e.rows[0].id.clone()
-    let at = w.job({ j => j is .Download { .. } })
+    let at = w.job({ j => j is .Download(_) })
     w.send(.Cancel { id })
     w.step(at, 0.5)
     assert w.e.rows[0].status == .Cancelled && w.queue.items[0].fraction == 0.0
@@ -419,12 +435,12 @@ test "one message sums up a queue" {
     w.settle()
     assert w.notices.len() == 1 && w.notices[0].message.contains("Song")
     w.queue_list()
-    w.end_job(w.job({ j => j is .Download { .. } }), 1)
+    w.end_job(w.job({ j => j is .Download(_) }), 1)
     w.settle()
     assert w.notices.len() == 2 && w.notices[1].message == "5 saved, 1 failed" && w.notices[1].tone == .Error
     w.queue_list()
     w.send(.CancelAll)
-    while downloads(w.jobs) > 0 { w.end_job(w.job({ j => j is .Download { .. } }), 2) }
+    while downloads(w.jobs) > 0 { w.end_job(w.job({ j => j is .Download(_) }), 2) }
     w.settle()
     assert w.notices.len() == 2
 }
@@ -440,7 +456,7 @@ test "a failure for want of a tool leads to the tools, any other to the queue" {
             w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
         }
         w.send(.Start)
-        if !gone { w.end_job(w.job({ j => j is .Download { .. } }), 1) }
+        if !gone { w.end_job(w.job({ j => j is .Download(_) }), 1) }
         assert w.e.rows[0].status == .Failed && w.notices.len() == 1
         assert w.notices[0].action == .Some(if gone { .ShowTools } else { .ShowQueue })
     }
@@ -457,15 +473,43 @@ test "the version of the yt-dlp in use decides what it is asked" {
         let _ = w.jobs.swap_remove(w.job({ j => j is .FindTools { .. } }))?
         w.report(.ToolsFound { tools })
         w.queue_one()
-        let asked = w.jobs.any { j => if j is .Download { args, .. } { args.contains("--js-runtimes") } else { false } }
+        let asked = w.jobs.any { j => if j is .Download(f) { f.args.contains("--js-runtimes") } else { false } }
         assert asked == !managed.is_empty()
     }
+}
+
+test "a download starts from what the look-up found, once and not too late" {
+    for wait in [0u64, INFO_AGE - 1, INFO_AGE] {
+        let w = new_world()
+        w.look_up_one()
+        w.pass(wait)
+        w.send(.Start)
+        assert w.fetch(0).info.is_empty() == (wait == INFO_AGE)
+        w.end_job(0, 1)
+        w.send(.Retry { id: w.queue.items[0].id.clone() })
+        assert w.fetch(0).info.is_empty()
+    }
+    // The answer about one address is no use for another.
+    let w = new_world()
+    w.look_up_one()
+    w.send(.SetUrl(LIST_URL))
+    w.send(.Inspect)
+    w.end_job(0, 0)
+    w.send(.Start)
+    assert downloads(w.jobs) > 1 && w.jobs.all { j => if j is .Download(f) { f.info.is_empty() } else { true } }
+    // yt-dlp looks for subtitles only when it is asked for them.
+    let s = new_world()
+    s.look_up_one()
+    s.send(.SetMode(.Video))
+    s.send(.SetSubtitles(true))
+    s.send(.Start)
+    assert s.fetch(0).info.is_empty() && s.fetch(0).args.contains("--write-subs")
 }
 
 test "a program that is gone when it is needed has the tools looked at again" {
     let w = new_world()
     w.queue_one()
-    let run = if w.jobs[0] is .Download { run: n, .. } { n } else { 0 }
+    let run = w.fetch(0).run
     let _ = try w.jobs.swap_remove(0)
     w.report(.Downloaded { run, end: .Failed(missing_program_problem()) })
     w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
@@ -488,7 +532,7 @@ test "a row that was kept for its program goes with it, however that ends" {
         for _ in 0..50 { w.queue_list() }
         w.send(.CancelAll)
         let runs: Vec<u64> = []
-        for j in w.jobs { if j is .Download { run, .. } { runs.push(run) } }
+        for j in w.jobs { if j is .Download(f) { runs.push(f.run) } }
         assert !runs.is_empty() && w.e.rows.len() == MAX_FINISHED + runs.len()
         for run in runs { w.report(.Downloaded { run, end: if saved { .Placed("/d/a.mp3") } else { .Stopped } }) }
         assert w.e.rows.len() == MAX_FINISHED
@@ -503,7 +547,7 @@ test "a file that was saved in the moment of a cancel has a record, also when it
         w.send(.Cancel { id: id.clone() })
         if how == 1 { w.send(.Remove { id: id.clone() }) }
         if how == 2 { w.send(.ClearFinished) }
-        w.end_job(w.job({ j => j is .Download { .. } }), 0)
+        w.end_job(w.job({ j => j is .Download(_) }), 0)
         assert w.library.total == 1 && w.e.records[0].id == id && w.e.dropped.is_empty()
     }
 }
@@ -573,7 +617,7 @@ test "a short pin is followed for eight hops and fifteen seconds, and only to Pi
     assert w.e.draft.view().stage == .Single && w.draft.url == "https://pin.it/abc"
     // The download asks for the pin too, and the library remembers it.
     w.send(.Start)
-    assert (w.jobs.any { j => if j is .Download { args, .. } { args[args.len() - 1] == "https://www.pinterest.com/pin/1234/" } else { false } })
+    assert (w.jobs.any { j => if j is .Download(f) { f.url == "https://www.pinterest.com/pin/1234/" } else { false } })
     w.settle()
     assert w.e.records[0].url == .Some("https://www.pinterest.com/pin/1234/")
 }

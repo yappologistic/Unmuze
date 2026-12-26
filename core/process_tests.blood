@@ -2,9 +2,13 @@ namespace unmuze_core
 
 /// Runs the stand-in, which `cargo xtask test` builds first. It is there on every system, and a
 /// shell is not.
-fn play(part: str, limit_ns: u64, max_out: u64, stops: Stops) -> Ran needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let program = std.sys.Fs.resolve("build/${program_file("fake-tool")}") ?? ""
-    capture_program(program, ["--play", part.clone()], limit_ns, max_out, stops, 3)
+fn play(part: str, limit_ns: u64, max_out: u64, on: Launcher) -> Ran needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    play_with(part, "", limit_ns, max_out, on)
+}
+
+fn play_with(part: str, input: str, limit_ns: u64, max_out: u64, on: Launcher) -> Ran needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let path = std.sys.Fs.resolve("build/${program_file("fake-tool")}") ?? ""
+    capture_program(Program { path, args: ["--play", part.clone()], input: input.clone(), limit_ns, slot: 3 }, max_out, on)
 }
 
 fn program_file(name: str) -> str {
@@ -19,14 +23,14 @@ fn lines_of(out: std.bytes.Bytes) -> Vec<str> {
 
 test "a program's output and its end are kept" {
     provide { std.sys.Host } {
-        let stops = Stops.new()
-        let good = play("talk", FIVE_SECONDS, 100, stops)
+        let on = Launcher.new("")
+        let good = play("talk", FIVE_SECONDS, 100, on)
         assert good.end == .Done { ok: true }
         assert lines_of(good.out) == ["a", "b"]
         assert good.err.trim() == "why"
-        let bad = play("bad", FIVE_SECONDS, 100, stops)
+        let bad = play("bad", FIVE_SECONDS, 100, on)
         assert bad.end == .Done { ok: false }
-        assert capture_program("build/no-such-program", [], FIVE_SECONDS, 100, stops, 3).end == .NotStarted
+        assert capture_program(Program { path: "build/no-such-program", args: [], limit_ns: FIVE_SECONDS, slot: 3 }, 100, on).end == .NotStarted
     }
 }
 
@@ -45,14 +49,14 @@ test "a new tool takes the old one's place only when it starts" {
         std.sys.write_text(tool_path(dir, asset), "old")?
         // A checksum does not say that it runs here.
         std.sys.write_text(temp, "no program")?
-        assert set_up_tool(asset, dir, temp, Stops.new()) is .Some(_)
+        assert set_up_tool(asset, dir, temp, Launcher.new("")) is .Some(_)
         assert std.sys.Fs.read_text(tool_path(dir, asset))? == "old" && !std.sys.Fs.exists(temp)?
         assert names_in(home).len() == 2
 
         std.sys.Fs.copy_file("build/${program_file("fake-tool")}", temp)?
         std.sys.write_text(path_in(own, "part-0"), "the rest of a broken download")?
-        assert set_up_tool(asset, dir, temp, Stops.new()) is .None
-        assert version_of(tool_path(dir, asset), Stops.new()) == "2026.12.12"
+        assert set_up_tool(asset, dir, temp, Launcher.new("")) is .None
+        assert version_of(tool_path(dir, asset), Launcher.new("")) == "2026.12.12"
         assert names_in(home) == [asset.version] && names_in(own) == [asset.executable]
     }
 }
@@ -76,14 +80,14 @@ test "a tool of an earlier Unmuze is found until the new one is there" {
         for version in ["2025.01.01", "2026.06.09", "2026.07.01", asset.version.clone()] { std.sys.Fs.make_dir_all(folder_of(place_of(dir, asset, version)))? }
         for version in ["2025.01.01", "2026.06.09"] { std.sys.Fs.copy_file("build/${program_file("fake-tool")}", place_of(dir, asset, version))? }
         std.sys.write_text(place_of(dir, asset, "2026.07.01"), "no program")?
-        let old = find_tools(dir, os, "x86_64", "", Stops.new())
+        let old = find_tools(dir, os, "x86_64", Launcher.new(""))
         assert old[0].path == place_of(dir, asset, "2026.06.09") && old[0].old && !old[0].managed.is_empty()
         assert old[1].path == "" && old[1].managed == ""
 
         let temp = path_in(folder_of(tool_path(dir, asset)), "part-1-${asset.executable}")
         std.sys.Fs.copy_file("build/${program_file("fake-tool")}", temp)?
-        assert set_up_tool(asset, dir, temp, Stops.new()) is .None
-        let new = find_tools(dir, os, "x86_64", "", Stops.new())
+        assert set_up_tool(asset, dir, temp, Launcher.new("")) is .None
+        let new = find_tools(dir, os, "x86_64", Launcher.new(""))
         assert new[0].path == tool_path(dir, asset) && !new[0].old
         assert names_in(path_in(dir, "yt-dlp")) == [asset.version]
     }
@@ -91,9 +95,9 @@ test "a tool of an earlier Unmuze is found until the new one is there" {
 
 test "output has a limit and stderr keeps its end" {
     provide { std.sys.Host } {
-        let stops = Stops.new()
-        assert play("endless", FIVE_SECONDS, 10_000, stops).end == .TooLarge
-        let loud = play("loud", FIVE_SECONDS * 4, 100, stops)
+        let on = Launcher.new("")
+        assert play("endless", FIVE_SECONDS, 10_000, on).end == .TooLarge
+        let loud = play("loud", FIVE_SECONDS * 4, 100, on)
         assert loud.end == .Done { ok: true }
         assert loud.err.trim().ends_with("last")
         assert loud.err.len() <= STDERR_KEEP * 2
@@ -116,10 +120,23 @@ fn check_gone(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
     false
 }
 
+test "a program gets all of its input, and may leave it" {
+    provide { std.sys.Host } {
+        let on = Launcher.new("")
+        // More than fits a pipe, to a program that takes its time.
+        let long = "0123456789".repeat(100_000)
+        let echo = play_with("echo", long, FIVE_SECONDS, 2_000_000, on)
+        assert echo.end == .Done { ok: true } && std.text.from_utf8_lossy(echo.out.view_of()) == long
+        assert play_with("talk", long, FIVE_SECONDS, 100, on).end == .Done { ok: true }
+        // One that never reads can still be stopped.
+        assert play_with("family", long, SECOND, 1000, on).end == .TimedOut
+    }
+}
+
 test "a child of the child that ignores a polite stop is gone too" {
     provide { std.sys.Host } {
-        let stops = Stops.new()
-        let ran = play("family", SECOND, 1000, stops)
+        let on = Launcher.new("")
+        let ran = play("family", SECOND, 1000, on)
         assert ran.end == .TimedOut
         let pids = lines_of(ran.out)
         assert pids.len() == 2
@@ -129,9 +146,9 @@ test "a child of the child that ignores a polite stop is gone too" {
 
 test "a child that outlives its parent does not keep the job open" {
     provide { std.sys.Host } {
-        let stops = Stops.new()
+        let on = Launcher.new("")
         let from = std.sys.Clock.now()
-        let ran = play("orphan", FIVE_SECONDS * 4, 1000, stops)
+        let ran = play("orphan", FIVE_SECONDS * 4, 1000, on)
         assert ran.end == .Done { ok: true }
         assert std.sys.Clock.now() - from < FIVE_SECONDS
         let pids = lines_of(ran.out)
@@ -142,14 +159,14 @@ test "a child that outlives its parent does not keep the job open" {
 
 test "a stop flag ends its own job only" {
     provide { std.sys.Host } {
-        let stops = Stops.new()
-        stops.set(2)
-        assert play("nothing", FIVE_SECONDS, 10, stops).end == .Done { ok: true }
-        stops.set(3)
-        assert play("family", FIVE_SECONDS, 1000, stops).end == .Stopped
-        stops.clear(3)
-        assert play("nothing", FIVE_SECONDS, 10, stops).end == .Done { ok: true }
-        assert stops.is_set(2)
+        let on = Launcher.new("")
+        on.stops.set(2)
+        assert play("nothing", FIVE_SECONDS, 10, on).end == .Done { ok: true }
+        on.stops.set(3)
+        assert play("family", FIVE_SECONDS, 1000, on).end == .Stopped
+        on.stops.clear(3)
+        assert play("nothing", FIVE_SECONDS, 10, on).end == .Done { ok: true }
+        assert on.stops.is_set(2)
     }
 }
 

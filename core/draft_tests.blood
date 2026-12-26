@@ -5,7 +5,7 @@ const LIST_URL: str = "https://www.youtube.com/playlist?list=PL1"
 priv fn media_item(title: str) -> MediaItem {
     let audio: Vec<Choice> = [Choice { value: "251", label: "a", detail: "" }]
     let video: Vec<Choice> = [Choice { value: "137", label: "v", detail: "" }]
-    MediaItem { title: title.clone(), creator: "Ana", duration: .Some(221), thumbnail: "https://i/a.jpg", formats: Formats { audio, video, audio_presets: presets(.Audio), video_presets: presets(.Video) } }
+    MediaItem { title: title.clone(), creator: "Ana", duration: .Some(221), thumbnail: "https://i/a.jpg", formats: Formats { audio, video, audio_presets: presets(.Audio), video_presets: presets(.Video) }, alone: true }
 }
 
 /// A list whose second and third place could not be loaded: 1, 4, 5, 6 and so on.

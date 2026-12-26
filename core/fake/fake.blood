@@ -48,9 +48,19 @@ fn play(part: str) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, 
             }
         }
         "bad" => return 3
+        "echo" => {
+            wait_ms(300)
+            let _ = try std.sys.Stdio.write_out(read_all())
+        }
         _ => {}
     }
     0
+}
+
+fn read_all() -> str needs { std.sys.Stdio } {
+    let all = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut all) ?? 0) > 0 {}
+    std.text.from_utf8_lossy(all.view_of())
 }
 
 /// Sits for half a minute and does not listen to a polite stop.
@@ -64,6 +74,13 @@ fn sit() needs { std.sys.Clock, std.sys.Signals } {
 fn after(link: str, mark: str) -> str {
     let at = link.find(mark) catch { NotFound => return "" }
     link[at + mark.len()..].clone()
+}
+
+/// The link of the item that `describe` has told about.
+fn link_in(info: str) -> str {
+    let id = after(info, "\"id\":\"")
+    let end = id.find("\"") catch { NotFound => return "" }
+    "v=${id[0..end]}"
 }
 
 fn kind_of(id: str) -> str {
@@ -100,7 +117,8 @@ fn finish(ending: str) needs { std.sys.Fs, std.sys.Stdio } {
     say("unmuze-file \"media.$ending\"")
 }
 
-fn fetch(link: str, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
+/// `told` means that it knows the item from a look-up and has no link.
+fn fetch(link: str, told: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
     match kind_of(after(link, "v=")) {
         "slow" => {
             let _ = try std.sys.write_text("media.$ending.part", "half")
@@ -121,6 +139,11 @@ fn fetch(link: str, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
         "utf8" => {
             let _ = try std.sys.Stdio.write_out(b"unmuze-load \xff\xfe {\n\xc3\n\x00\n")
             load(5, 1)
+        }
+        "info" if !told => return 1
+        "link" if told => {
+            let _ = try std.sys.write_text("media.$ending.part", "half")
+            return 1
         }
         "void" => {
             load(5, 1)
@@ -163,6 +186,7 @@ pub fn main() -> u8 {
         }
         let ending = "mp4"
         for i in 1..args.len() { if args[i - 1] == "--audio-format" { ending = args[i].clone() } }
-        fetch(link, ending)
+        let told = args.contains("--load-info-json")
+        fetch(if told { link_in(read_all()) } else { link.to_owned() }, told, ending)
     }
 }

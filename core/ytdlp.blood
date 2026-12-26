@@ -70,9 +70,16 @@ pub fn inspect_args(link: Link, ffmpeg: str, version: str) -> Vec<str> {
     add(mut args, ["--ignore-config", "--dump-single-json", "--flat-playlist", "--skip-download", "--no-warnings"])
     add(mut args, [if link.playlist { "--yes-playlist" } else { "--no-playlist" }, "--playlist-end", "$MAX_ENTRIES"])
     add_helpers(mut args, ffmpeg, version)
-    add(mut args, ["--", link.url.clone()])
+    add(mut args, link_args(link.url))
     args
 }
+
+/// Comes after `download_args` in place of a link: what a look-up has found is on standard input.
+/// That saves asking the site a second time.
+pub const INFO_ARGS: [str; 2] = ["--load-info-json", "-"]
+
+/// The link, after all other arguments. Whatever it is, it is never read as an option.
+pub fn link_args(url: str) -> [str; 2] { ["--", url.clone()] }
 
 /// Downloads one item into the folder the program is started in, as `media.<ending>`, with
 /// chapters as `part 001 Title.<ending>` and subtitles as `media.<language>.srt`. The folder and
@@ -117,7 +124,6 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
             add(mut args, ["-f", source, "--merge-output-format", "mp4"])
         }
     }
-    add(mut args, ["--", r.url.clone()])
     args
 }
 
@@ -161,6 +167,9 @@ pub fn clean_language(text: str) -> str {
 pub fn Meter.new() -> Meter {
     Meter { streams: [], fraction: 0.0, converting: false, file: "" }
 }
+
+/// Something of the media has arrived.
+pub fn Meter.has_begun(m: Meter) -> bool { m.fraction > 0.0 }
 
 /// Reads one line of standard output. Most lines change nothing.
 pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {

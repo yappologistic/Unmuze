@@ -174,17 +174,18 @@ test "chapters and subtitles arrive, bad output does no harm" {
         defer std.r#test.TempDir.close_quiet(move t)
         let home = std.sys.Fs.resolve(t.path())?
         let r = open_core(home, true)?
-        for kind in ["subs", "huge", "utf8"] {
+        // One takes only what the look-up found, one only the link.
+        for kind in ["subs", "huge", "utf8", "info", "link"] {
             assert r.download(video(kind))
             assert r.expect({ e => has_status(e, .Completed) })
         }
-        assert names_in(path_in(home, "out")).len() == 5
+        assert names_in(path_in(home, "out")).len() == 7
         for kind in ["fail", "void"] {
             assert r.download(video(kind))
             assert r.expect({ e => has_status(e, .Failed) })
             assert !r.last_queue().items[0].suggestion.is_empty()
         }
-        assert names_in(path_in(home, "out")).len() == 5
+        assert names_in(path_in(home, "out")).len() == 7
         let _ = close_core(move r)
         assert check_no_programs(home)
     }

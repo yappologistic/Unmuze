@@ -105,17 +105,27 @@ fn Engine.launch(mut e: Engine, at: u64, slot: u64) {
     e.rows[at].status = .Checking
     e.rows[at].message = status_message(.Checking)
     e.dirty.queue = true
-    let args = download_args(e.tasks[at].plan.recipe, e.tools.ffmpeg, e.tools.yt_dlp_version)
-    e.run(.Download {
+    let plan = e.tasks[at].plan.clone()
+    e.run(.Download(Fetch {
         run
         slot
         program: e.tools.yt_dlp.clone()
-        args
-        base: e.tasks[at].plan.folder.clone()
-        folder: e.tasks[at].plan.subfolder.clone()
-        name: e.tasks[at].plan.name.clone()
+        args: download_args(plan.recipe, e.tools.ffmpeg, e.tools.yt_dlp_version)
+        url: plan.recipe.url.clone()
+        info: e.take_info(plan.recipe)
+        base: plan.folder
+        folder: plan.subfolder
+        name: plan.name
         work
-    })
+    }))
+}
+
+/// What the look-up found out about this download, once: a second try starts from the link.
+/// Subtitles are not in it, for yt-dlp only looks for them when they are asked for.
+fn Engine.take_info(mut e: Engine, r: Recipe) -> str {
+    if !(e.info is .Some(i) && i.url == r.url) { return "" }
+    let .Some(i) = std.mem.replace(mut e.info, .None) else { return "" }
+    if r.subtitles || e.now.ns >= i.until { "" } else { i.text }
 }
 
 fn Engine.moved(mut e: Engine, run: u64, step: Step) {

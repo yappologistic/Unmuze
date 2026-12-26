@@ -16,9 +16,10 @@ fn tool_path(tools_dir: str, a: Asset) -> str {
     path_in(tool_dir(tools_dir, a), a.executable)
 }
 
-fn version_of(path: str, stops: Stops) -> str needs { std.sys.Process, std.sys.Clock } {
+fn version_of(path: str, on: Launcher) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     for flag in version_args() {
-        let ran = capture_program(path, [flag.clone()], VERSION_LIMIT, VERSION_OUTPUT, stops, TOOLS_SLOT)
+        let p = Program { path: path.clone(), args: [flag.clone()], limit_ns: VERSION_LIMIT, slot: TOOLS_SLOT }
+        let ran = capture_program(p, VERSION_OUTPUT, on)
         if ran.end == RunEnd.Done(true) {
             let version = read_version(std.text.from_utf8_lossy(ran.out.view_of()))
             if !version.is_empty() { return version }
@@ -30,7 +31,7 @@ fn version_of(path: str, stops: Stops) -> str needs { std.sys.Process, std.sys.C
 
 /// Ours first, then the one on PATH. The search skips relative folders of PATH, and on Windows the
 /// current one too, so a program next to a document is never started.
-fn find_tools(tools_dir: str, os: str, arch: str, path_env: str, stops: Stops) -> Vec<FoundTool>
+fn find_tools(tools_dir: str, os: str, arch: str, on: Launcher) -> Vec<FoundTool>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let tools: Vec<FoundTool> = []
     for id in BOTH_TOOLS {
@@ -40,7 +41,7 @@ fn find_tools(tools_dir: str, os: str, arch: str, path_env: str, stops: Stops) -
         if tool_asset(id, os, arch) is .Some(asset) {
             for version in our_versions(tools_dir, asset) {
                 let ours = tool_path(tools_dir, Asset { version: version.clone(), ..asset.clone() })
-                managed = version_of(ours, stops)
+                managed = version_of(ours, on)
                 if managed.is_empty() { continue }
                 path = move ours
                 old = version != asset.version
@@ -48,9 +49,9 @@ fn find_tools(tools_dir: str, os: str, arch: str, path_env: str, stops: Stops) -
             }
         }
         let system = ""
-        let on_path = provide { std.sys.Env.Fixed(path_only(path_env)) } { std.sys.which(tool_name(id), .BinaryOnly) }
+        let on_path = provide { std.sys.Env.Fixed(path_only(on.path)) } { std.sys.which(tool_name(id), .BinaryOnly) }
         if on_path is .Some(other) {
-            system = version_of(other, stops)
+            system = version_of(other, on)
             if path.is_empty() && !system.is_empty() { path = other.clone() }
         }
         tools.push(FoundTool { id, path, managed, old, system })
@@ -74,11 +75,11 @@ fn path_only(path_env: str) -> std.sys.EnvMap {
 
 /// Takes a checked download into use. It has to run first: until then the tool in its place stays
 /// what it is. Then older versions and the rests of broken downloads go.
-fn set_up_tool(asset: Asset, tools_dir: str, temp: str, stops: Stops) -> Option<Problem>
+fn set_up_tool(asset: Asset, tools_dir: str, temp: str, on: Launcher) -> Option<Problem>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let path = tool_path(tools_dir, asset)
     let ready = try make_runnable(temp)
-    if ready.is_ok() && version_of(temp, stops).is_empty() {
+    if ready.is_ok() && version_of(temp, on).is_empty() {
         let _ = try std.sys.Fs.remove(temp)
         return .Some(problem(
             "The new copy of ${tool_label(asset.tool)} does not start.",

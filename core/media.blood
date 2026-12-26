@@ -10,6 +10,8 @@ pub struct MediaItem {
     /// An `https` address, or empty.
     pub thumbnail: str
     pub formats: Formats
+    /// It is all the look-up found, and not the first of several.
+    pub alone: bool
 }
 
 @derive(std.Eq, std.Show)
@@ -168,5 +170,6 @@ pub fn read_inspection(text: str, link: Link) -> Inspection {
         duration: seconds_of(item),
         thumbnail: picture(text_of(item, "thumbnail")),
         formats,
+        alone: !is_list,
     })
 }

@@ -92,13 +92,10 @@ test "a link is never an option, and nothing typed reaches a template" (seed: u6
     let url = t.utf8(40)
     let typed = t.utf8(40)
     let r = Recipe { url: url.clone(), format: .Some(typed.clone()), subtitles: true, subtitle_language: typed, ..recipe(if t.bool() { .Audio } else { .Video }, t.utf8(10)) }
+    assert link_args(url) == ["--", url]
     let args = download_args(r, "", "2026.12.12")
-    assert args[args.len() - 1] == url && args[args.len() - 2] == "--"
-    let first = args.index_of("--")?
-    assert first <= args.len() - 2
-    for a in args[0..args.len() - 1] {
-        for i in 0..a.len() { assert a.byte(i) < 127 }
-    }
+    assert !args.contains("--")
+    for a in args { for i in 0..a.len() { assert a.byte(i) < 127 } }
 }
 
 test "a look-up asks for the whole list or for one item" {

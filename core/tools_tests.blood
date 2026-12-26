@@ -114,7 +114,7 @@ test "a tool of an earlier Unmuze works on, and only it is updated" {
         if other {
             w.queue_one()
             assert downloads(w.jobs) == 1
-            w.end_job(w.job({ j => j is .Download { .. } }), 0)
+            w.end_job(w.job({ j => j is .Download(_) }), 0)
         }
         w.send(.InstallTools)
         let todo = if w.e.tools.install is .Some(i) { i.todo.map { a => a.tool } } else { [] }

@@ -52,6 +52,17 @@ pub struct SaveState {
     lost: bool = false
 }
 
+/// How long the addresses in the answer of a look-up are trusted. Sites let them expire after some
+/// hours; yt-dlp has its own rules for a link that waited longer.
+const INFO_AGE: u64 = 1800 * SECOND
+
+/// The answer to the last look-up, so that its download need not ask again.
+pub struct Info {
+    url: str
+    text: str
+    until: u64
+}
+
 /// A link that is being looked up.
 pub struct Look {
     link: Link
@@ -91,6 +102,7 @@ pub struct Engine {
     look: Option<Look>
     /// The program in the inspect slot. It may still work on an older link, until it has stopped.
     look_run: u64
+    info: Option<Info>
 
     rows: Vec<Download>
     tasks: Vec<Task>
@@ -139,6 +151,7 @@ pub fn Engine.new() -> Engine {
         draft
         look: .None
         look_run: 0
+        info: .None
         rows: []
         tasks: []
         slots: Vec.filled(DOWNLOAD_SLOTS, 0)
@@ -230,7 +243,7 @@ fn Engine.say(mut e: Engine, move event: Event) {
 
 fn Engine.run(mut e: Engine, move job: Job) {
     match job {
-        .Download { slot, .. } => e.out.push(.Free { slot })
+        .Download(f) => e.out.push(.Free { slot: f.slot })
         .Inspect { .. } => e.out.push(.Free { slot: INSPECT_SLOT })
         _ => {}
     }
@@ -424,7 +437,10 @@ fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
         e.look = .None
         e.dirty.draft = true
         match move end {
-            .Found(found) => { let _ = e.draft.finish(url, source, move found, e.settings) }
+            .Found { what, info } => {
+                e.info = if info.is_empty() { .None } else { .Some(Info { url: source.clone(), text: info, until: e.now.ns + INFO_AGE }) }
+                let _ = e.draft.finish(url, source, move what, e.settings)
+            }
             .Failed(why) => {
                 e.doubt_tools(why)
                 let _ = e.draft.fail(url, move why)

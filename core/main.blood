@@ -159,18 +159,17 @@ pub fn main() {
         let to_inspect = std.sync.Channel.new<Job>(0)
         let to_download = std.sync.Channel.new<Job>(0)
         let to_tools = std.sync.Channel.new<Job>(0)
-        let stops = Stops.new()
         // Only the first thread may read the environment.
-        let path_env = std.sys.Env.var("PATH") ?? ""
+        let on = Launcher.new(std.sys.Env.var("PATH") ?? "")
         scope {
             let reader = fork { read_input(sink) }
-            let disk = fork { work_lane(to_disk, sink, stops, path_env) }
-            let inspect = fork { work_lane(to_inspect, sink, stops, path_env) }
-            let first = fork { work_lane(to_download, sink, stops, path_env) }
-            let second = fork { work_lane(to_download, sink, stops, path_env) }
-            let third = fork { work_lane(to_download, sink, stops, path_env) }
-            let tools = fork { work_lane(to_tools, sink, stops, path_env) }
-            let state = fork { serve(inputs, to_disk, to_inspect, to_download, to_tools, stops) }
+            let disk = fork { work_lane(to_disk, sink, on) }
+            let inspect = fork { work_lane(to_inspect, sink, on) }
+            let first = fork { work_lane(to_download, sink, on) }
+            let second = fork { work_lane(to_download, sink, on) }
+            let third = fork { work_lane(to_download, sink, on) }
+            let tools = fork { work_lane(to_tools, sink, on) }
+            let state = fork { serve(inputs, to_disk, to_inspect, to_download, to_tools, on.stops) }
             // A watcher stays on the thread that opened it, so this thread does nothing else.
             watch_signals(signals, sink)
             state.join_ok()
