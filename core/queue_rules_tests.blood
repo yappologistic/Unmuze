@@ -50,12 +50,12 @@ test "a new row waits and says so" {
 }
 
 test "the summary counts what was wanted" {
-    assert queue_view([]).summary == "" && queue_view([]).fraction == 0.0
-    let q = queue_view([row(.Downloading, 0.5), row(.Waiting, 0.0), row(.Completed, 1.0), row(.Failed, 0.3), row(.Failed, 0.0), row(.Cancelled, 0.9)])
+    assert queue_view([], 0).summary == "" && queue_view([], 0).fraction == 0.0
+    let q = queue_view([row(.Downloading, 0.5), row(.Waiting, 0.0), row(.Completed, 1.0), row(.Failed, 0.3), row(.Failed, 0.0), row(.Cancelled, 0.9)], 3)
     assert q.active == 2
-    assert q.summary == "1 of 5 done, 2 failed" && q.fraction == 0.25
-    assert queue_view([row(.Cancelled, 0.0)]).summary == ""
-    assert queue_view([row(.Completed, 1.0), row(.Checking, 0.0)]).summary == "1 of 2 done"
+    assert q.summary == "1 of 5 done, 2 failed" && q.fraction == 0.7
+    assert queue_view([row(.Cancelled, 0.0)], 0).summary == ""
+    assert queue_view([row(.Completed, 1.0), row(.Checking, 0.0)], 1).summary == "1 of 2 done"
 }
 
 test "every state has words" {
@@ -67,7 +67,8 @@ test "every state has words" {
 test "the counts of a queue add up" (seed: u64, mut t: std.Tape) {
     let items: Vec<Download> = []
     for _ in 0..t.pick(12) { items.push(row(ALL_STATES[t.pick(7)], t.uint_span(0, 200).to_f64() / 100.0)) }
-    let q = queue_view(items)
+    let ended = t.pick(5)
+    let q = queue_view(items, ended)
     assert q.active.to_u64() == (items.count { d => d.status == .Waiting || is_running(d.status) })
-    assert q.fraction >= 0.0 && q.fraction <= 1.0 && (q.active > 0 || q.fraction == 0.0)
+    assert q.fraction >= 0.0 && q.fraction <= 1.0 && (q.active > 0 || ended > 0 || q.fraction == 0.0)
 }

@@ -51,13 +51,23 @@ priv fn is_host(host: str, domain: str) -> bool {
     host.len() > domain.len() && host.ends_with(domain) && host.byte(host.len() - domain.len() - 1) == '.'
 }
 
+/// Pinterest has a host for each country: "de.pinterest.com", "pinterest.co.uk". None of them is ever
+/// asked, for the number of a pin is the same everywhere.
+priv fn is_pinterest(host: str) -> bool {
+    if is_host(host, "pinterest.com") { return true }
+    let ending = std.text.strip_prefix(host, "pinterest.") ?? ""
+    for second in ["co.", "com."] { ending = std.text.strip_prefix(ending, second) ?? ending.clone() }
+    ending.len() == 2 && !ending.contains(".")
+}
+
 priv fn host_platform(host: str) -> Platform {
     if is_host(host, "youtube.com") || host == "youtu.be" { return .YouTube }
     if is_host(host, "soundcloud.com") { return .SoundCloud }
     if is_host(host, "tiktok.com") { return .TikTok }
     if host == "instagram.com" { return .Instagram }
-    if host == "twitter.com" || host == "mobile.twitter.com" || host == "x.com" { return .Twitter }
-    if host == "pinterest.com" || host == "pin.it" { return .Pinterest }
+    let site = std.text.strip_prefix(host, "mobile.") ?? host.clone()
+    if site == "twitter.com" || site == "x.com" { return .Twitter }
+    if is_pinterest(host) || host == "pin.it" { return .Pinterest }
     if is_host(host, "spotify.com") { return .Spotify }
     .Unsupported
 }
@@ -110,10 +120,11 @@ priv fn is_tiktok_video(host: str, path: str) -> bool {
     false
 }
 
+/// "/reel/Abc", also behind the name of the person: "/someone/reel/Abc".
 priv fn is_instagram_item(path: str) -> bool {
-    let parts = segments(path)
-    if parts.len() != 2 { return false }
-    let kind = std.text.ascii_lower_str(parts[0])
+    let parts = segments(std.text.ascii_lower_str(path))
+    if parts.len() < 2 || parts.len() > 3 || (parts.len() == 3 && parts[0] == "share") { return false }
+    let kind = parts[parts.len() - 2]
     kind == "p" || kind == "reel" || kind == "reels" || kind == "tv"
 }
 
@@ -132,13 +143,12 @@ priv fn is_twitter_post(path: str) -> bool {
     rest == 2 && (parts[id + 1] == "photo" || parts[id + 1] == "video") && is_digits(parts[id + 2])
 }
 
-/// The canonical address of a pin. A shared pin has `/sent` after its number, which only counts
-/// when a short link led there.
-priv fn canonical_pin(url: std.url.Url, shared: bool) -> Option<str> {
-    if bare_host(url) != "pinterest.com" { return .None }
+/// The canonical address of a pin. A shared one has `/sent` after its number.
+priv fn canonical_pin(url: std.url.Url) -> Option<str> {
+    if !is_pinterest(bare_host(url)) { return .None }
     let parts = segments(url.path)
     if parts.len() < 2 || !std.text.eq_ignore_ascii_case(parts[0], "pin") { return .None }
-    let sent = shared && parts.len() == 3 && std.text.eq_ignore_ascii_case(parts[2], "sent")
+    let sent = parts.len() == 3 && std.text.eq_ignore_ascii_case(parts[2], "sent")
     if parts.len() != 2 && !sent { return .None }
     .Some("https://www.pinterest.com/pin/${parts[1]}/")
 }
@@ -153,7 +163,7 @@ pub fn is_short_pin(text: str) -> bool {
 /// own hosts are asked, over `https` and on the usual port.
 pub fn pin_hop(text: str) -> PinHop {
     let .Some(url) = web_address(text) else { return .Refused }
-    if canonical_pin(url, true) is .Some(pin) { return .Found(pin) }
+    if canonical_pin(url) is .Some(pin) { return .Found(pin) }
     let host = bare_host(url)
     if host != "pin.it" && host != "api.pinterest.com" && host != "pinterest.com" { return .Refused }
     let query = if url.query is .Some(q) { "?$q" } else { "" }
@@ -173,7 +183,7 @@ priv fn single_item_limit(p: Platform, url: std.url.Url) -> Option<str> {
         .TikTok if !is_tiktok_video(host, url.path) => .Some("Paste an individual public TikTok video URL, not a profile or playlist.")
         .Instagram if !is_instagram_item(url.path) => .Some("Paste an individual public Instagram post, reel, or TV URL, not a profile, story, hashtag, or search.")
         .Twitter if !is_twitter_post(url.path) => .Some("Paste an individual public Twitter/X post URL, not a profile, search, list, or timeline.")
-        .Pinterest if !(canonical_pin(url, false) is .Some(_)) && !(host == "pin.it" && segments(url.path).len() == 1) => {
+        .Pinterest if canonical_pin(url) is .None && !(host == "pin.it" && segments(url.path).len() == 1) => {
             .Some("Paste an individual public Pinterest video Pin URL under /pin/ or a pin.it short link, not a board, profile, or search.")
         }
         _ => .None
@@ -216,7 +226,7 @@ pub fn check_link(text: str) -> Result<Link, Problem> {
         ))
     }
     if single_item_limit(platform, url) is .Some(message) { return .Err(problem(message, limit)) }
-    if canonical_pin(url, false) is .Some(pin) {
+    if canonical_pin(url) is .Some(pin) {
         return .Ok(Link { url: pin, platform, playlist: false, video: "" })
     }
     let playlist = false

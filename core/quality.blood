@@ -4,7 +4,7 @@ namespace unmuze_core
 
 /// One format of a source, with what the picks look at.
 @derive(std.Eq)
-priv struct Offer {
+pub struct Offer {
     ext: str
     codec: str
     has_video: bool
@@ -22,8 +22,7 @@ priv struct Offer {
 
 /// The presets of a mode with details that hold for this source. Where too little is known, the
 /// general words stay.
-pub fn preset_rows(item: std.json.DocNode, mode: Mode, duration: Option<u64>) -> Vec<Choice> {
-    let offers = read_offers(item)
+pub fn preset_rows(offers: Vec<Offer>, mode: Mode, duration: Option<u64>) -> Vec<Choice> {
     let seconds = std.num.min(duration ?? 0, 10_000_000).to_f64()
     let out = presets(mode)
     if mode == .Audio {
@@ -48,18 +47,23 @@ pub fn preset_rows(item: std.json.DocNode, mode: Mode, duration: Option<u64>) ->
 }
 
 /// Best first, like the exact formats.
-priv fn read_offers(item: std.json.DocNode) -> Vec<Offer> {
+pub fn read_offers(item: std.json.DocNode) -> Vec<Offer> {
     let out: Vec<Offer> = []
     let .Some(list) = item.get("formats") else { return out }
     if !list.is_array() { return out }
     let left = list.len()
-    while left > 0 && out.len() < MAX_FORMATS {
+    // Of sound, and of what has a picture.
+    let kept: [u64; 2] = [0, 0]
+    while left > 0 {
         left -= 1
         let .Some(f) = list.at(left) else { break }
         // A codec yt-dlp does not know may be there. Only "none" says that it is not.
         let has_video = text_of(f, "vcodec") != "none"
         let has_audio = text_of(f, "acodec") != "none"
         if !has_video && !has_audio { continue }
+        let kind: u64 = if has_video { 1 } else { 0 }
+        if kept[kind] == MAX_FORMATS { continue }
+        kept[kind] += 1
         let exact = positive(f, "filesize") > 0.0
         let rate = if !has_video && positive(f, "abr") > 0.0 { positive(f, "abr") } else { positive(f, "tbr") }
         let channels = if positive(f, "audio_channels") > 0.0 { positive(f, "audio_channels") } else { 2.0 }
@@ -130,7 +134,8 @@ priv fn pick_video(offers: Vec<Offer>, limit: f64) -> Vec<Offer> {
     []
 }
 
-/// With a limit, a format of unknown height is passed over.
+/// With a limit, a format of unknown height is only taken when there is no other, and then there is
+/// nothing to say about it.
 priv fn fits(o: Offer, limit: f64) -> bool {
     limit >= 1e15 || (o.height > 0.0 && o.height <= limit)
 }
@@ -144,26 +149,27 @@ priv fn size_label(bytes: f64, exact: bool) -> str {
     if exact || label.is_empty() { label } else { "about $label" }
 }
 
+priv fn is_aac(codec: str) -> bool {
+    let low = std.text.ascii_lower_str(codec)
+    low.starts_with("mp4a.40") || low.starts_with("aac")
+}
+
 /// Sound that is in the wanted codec already is only moved to its new file. Any other is converted.
 priv fn audio_detail(offers: Vec<Offer>, preset: str, seconds: f64) -> str {
-    let source = offers.find { o => !o.has_video }
+    let source: Option<Offer> = if preset == "balanced" { offers.find { o => !o.has_video && is_aac(o.codec) } } else { .None }
+    if source is .None { source = offers.find { o => !o.has_video } }
     if source is .None { source = offers.find { o => o.has_audio } }
     let .Some(o) = source else { return "" }
     let ending = preset_extension(preset, .Audio)
     if ending == "wav" { return joined(["Uncompressed", size_label(o.unpacked * seconds, false)], " · ") }
     let kind = if ending == "opus" { "Opus" } else { std.text.ascii_upper_str(ending) }
     if o.codec.is_empty() { return "" }
-    let codec = std.text.ascii_lower_str(o.codec)
-    let kept = (ending == "m4a" && (codec.starts_with("mp4a.40") || codec.starts_with("aac"))) || codec.starts_with(ending)
+    let kept = (ending == "m4a" && is_aac(o.codec)) || std.text.ascii_lower_str(o.codec).starts_with(ending)
     if kept && !o.has_video {
         return joined([rate_label(o.rate, ""), kind, size_label(bytes_of(o, seconds), o.exact)], " · ")
     }
     if kept { return "$kind, unchanged from the source" }
     // Of music. Silence and speech get smaller.
-    let rate = match ending {
-        "mp3" => 240.0
-        "opus" => 96.0
-        _ => if preset == "balanced" { 240.0 } else { 360.0 }
-    }
+    let rate = if ending == "opus" { 96.0 } else if preset == "audio-m4a" { 360.0 } else { 240.0 }
     joined(["About ${rate_label(rate, "")}", kind, bytes_label(rate * 125.0 * seconds)], " · ")
 }

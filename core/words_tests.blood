@@ -22,3 +22,62 @@ test "a size never shows four digits below the last unit" (seed: u64, mut t: std
     let number = std.num.parse_f64(label.split(" ")[0])?
     assert number < 1024.0 && number > 0.0
 }
+
+/// JSON with the names our readers look for and values that do not fit them.
+priv fn odd_json(mut t: std.Tape, depth: u64) -> str {
+    let plain: [str; 22] = [
+        "null", "true", "false", "0", "-1", "0.4", "7", "1e308", "-1e308", "18446744073709551616", "\"\"", "\" \"", "\"playlist\"", "\"none\"",
+        "\"mp4\"", "\"video\"", "\"is_live\"", "\"0.7.0\"", "\"9999-12-31T23:59:59Z\"", "\"[Private video]\"",
+        "\"https://www.youtube.com/watch?v=a\"", "\"https://github.com/yappologistic/Unmuze/releases/download/v1/a.deb\"",
+    ]
+    let names: [str; 40] = [
+        "_type", "entries", "formats", "title", "id", "url", "webpage_url", "duration", "thumbnail", "thumbnails", "width", "height", "fps", "tbr",
+        "filesize", "vcodec", "acodec", "ext", "format_id", "format_note", "live_status", "uploader", "path", "platform", "mode", "completedAt",
+        "playlistIndex", "playlistTotal", "quality", "platformDefaults", "youTube", "appearance", "scale", "glass", "accent", "playlistConcurrency",
+        "version", "platforms", "linux-x86_64-deb", "signature",
+    ]
+    if depth == 0 || t.pick(5) < 2 { return plain[t.pick(22)].clone() }
+    let parts: Vec<str> = []
+    let list = t.pick(3) == 0
+    for _ in 0..t.pick(9) {
+        let value = odd_json(mut t, depth - 1)
+        if list { parts.push(value) } else { parts.push("\"${names[t.pick(40)]}\":$value") }
+    }
+    let inside = std.text.join(parts, ",")
+    if list { "[$inside]" } else { "{$inside}" }
+}
+
+test "a saved file and an answer of any shape are read or refused" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    for _ in 0..20 {
+        let text = odd_json(mut t, 4)
+        if (try read_history(text)) is .Ok(records) {
+            assert read_history(write_history(records))? == records
+            let l = library_view(records, Filter { platform: .None, mode: .None, playlist: .None, dates: .All, grouping: .Date, query: "" }, Set.new<str>(), 1_700_000_000_000, 60)
+            assert l.shown == l.total && l.audio + l.video == l.total
+        }
+        if (try read_settings(text, "/music")) is .Ok(s) { assert normal_settings(s.clone(), "/music") == s && read_settings(write_settings(s), "/x")? == s }
+        if (try read_release(text)) is .Ok(r) { assert is_newer("99.0.0", r.version) }
+        for list in [false, true] {
+            let link = Link { url: "https://www.youtube.com/watch?v=a", platform: .YouTube, playlist: list, video: "" }
+            match read_inspection(text, link) {
+                .Refused(why) => assert !why.message.is_empty()
+                .Single(item) => {
+                    assert !item.title.is_empty() && !item.title.contains("\n") && item.formats.audio.len() + item.formats.video.len() <= 120
+                    assert item.thumbnail.is_empty() || item.thumbnail.starts_with("https://")
+                    for rows in [item.formats.audio, item.formats.video, item.formats.audio_presets, item.formats.video_presets] {
+                        for c in rows { assert !c.label.is_empty() && !c.value.is_empty() }
+                    }
+                }
+                .List(all) => {
+                    let last: u32 = 0
+                    assert !all.entries.is_empty()
+                    for e in all.entries {
+                        assert e.index > last && !e.title.is_empty() && check_link(e.url).is_ok()
+                        last = e.index
+                    }
+                }
+            }
+        }
+    }
+}

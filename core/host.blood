@@ -78,9 +78,13 @@ fn Engine.abort_call(mut e: Engine, id: u64) {
     let .Some(at) = e.calls.find_index({ c => c.id == id }) else { return }
     e.calls[at].patience = 5 * SECOND
     e.calls[at].until = e.now.ns + 5 * SECOND
+    e.say_abort(id)
+}
+
+/// Nobody waits for an answer to this one, so it is no call of its own.
+fn Engine.say_abort(mut e: Engine, fetch: u64) {
     e.last_call += 1
-    let own = e.last_call
-    e.say(.Host { id: own, call: .Abort { fetch: id } })
+    e.say(.Host { id: e.last_call, call: .Abort { fetch } })
 }
 
 /// Forgets a call whose answer has no use any more.
@@ -93,11 +97,7 @@ fn Engine.end_late_calls(mut e: Engine) {
         let owner = e.calls[at].owner
         let id = e.calls[at].id
         let _ = try e.calls.swap_remove(at)
-        if is_fetch(owner) {
-            e.last_call += 1
-            let own = e.last_call
-            e.say(.Host { id: own, call: .Abort { fetch: id } })
-        }
+        if is_fetch(owner) { e.say_abort(id) }
         e.hand_over(owner, .Failed("There was no answer in time."))
     }
 }

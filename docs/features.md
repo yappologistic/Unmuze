@@ -48,8 +48,9 @@ resolution, codecs and size. A playlist has no such list, since each item offers
 One to three downloads run at once, single items and playlist items alike. The page shows what runs
 now, how far it is and how long it will take, then what waits and what is finished. Each download can
 be stopped and tried again. The line at the foot of the window says on every page how
-far everything is; press it to get to the queue. The queue is not kept when Unmuze is closed; the
-library is.
+far everything is; press it to get to the queue. What is not finished when Unmuze closes starts again,
+from its beginning, when Unmuze is opened the next time. With **Keep a library of what was saved** off,
+no link is written down, so the queue is not kept either.
 
 ## The library
 

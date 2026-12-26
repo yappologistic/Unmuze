@@ -68,13 +68,31 @@ fn load(hello: Hello) -> Start needs { std.sys.Fs, std.sys.Clock, std.sys.Random
             true
         } catch { Damaged { .. } => false }
     }
-    let noise = std.sys.Random.bytes(2) catch { std.os.Errno { .. } => Vec.filled(2, 0) }
-    let salt = noise[0].to_u64() << 8 | noise[1].to_u64()
-    Start { hello: hello.clone(), settings, records, problems, salt }
+    let queue: Vec<Plan> = []
+    let queue_path = path_in(hello.data_dir, "queue.json")
+    load_text(queue_path, "The queue", ms, mut problems) { text =>
+        try {
+            queue = read_queue(text)?
+            true
+        } catch { Damaged { .. } => false }
+    }
+    // Gone before the first of them starts, so that one that brings the core down does it once.
+    if (try std.sys.Fs.remove(queue_path)).is_err() { queue = [] }
+    Start { hello: hello.clone(), settings, records, queue, problems, salt: random_bits() }
 }
 
+/// Where the jobs wait. Three threads share the downloads, and one works on each of the others.
+struct Lanes {
+    disk: std.sync.Channel<Job>
+    inspect: std.sync.Channel<Job>
+    download: std.sync.Channel<Job>
+    tools: std.sync.Channel<Job>
+}
+
+const LANE_COUNT: u64 = 6
+
 /// Does what the engine wants. False when the window cannot be reached any more.
-fn act(move effects: Vec<Effect>, disk: std.sync.Channel<Job>, inspect: std.sync.Channel<Job>, download: std.sync.Channel<Job>, tools: std.sync.Channel<Job>, stops: Stops, mut line: std.bytes.Bytes) -> bool needs { std.sys.Stdio } {
+fn act(move effects: Vec<Effect>, lanes: Lanes, stops: Stops, mut line: std.bytes.Bytes) -> bool needs { std.sys.Stdio } {
     line.clear()
     for e in move effects {
         match move e {
@@ -86,10 +104,10 @@ fn act(move effects: Vec<Effect>, disk: std.sync.Channel<Job>, inspect: std.sync
             .Free { slot } => stops.clear(slot)
             .Run(job) => {
                 let _ = match job.lane() {
-                    .Disk => disk.send(move job)
-                    .Inspect => inspect.send(move job)
-                    .Download => download.send(move job)
-                    .Tools => tools.send(move job)
+                    .Disk => lanes.disk.send(move job)
+                    .Inspect => lanes.inspect.send(move job)
+                    .Download => lanes.download.send(move job)
+                    .Tools => lanes.tools.send(move job)
                 }
             }
         }
@@ -98,9 +116,7 @@ fn act(move effects: Vec<Effect>, disk: std.sync.Channel<Job>, inspect: std.sync
     (try std.sys.Stdio.write_out(line.view_of())).is_ok()
 }
 
-const LANE_COUNT: u64 = 6
-
-fn serve(inputs: std.sync.Channel<Input>, disk: std.sync.Channel<Job>, inspect: std.sync.Channel<Job>, download: std.sync.Channel<Job>, tools: std.sync.Channel<Job>, stops: Stops)
+fn serve(inputs: std.sync.Channel<Input>, lanes: Lanes, stops: Stops)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Process } {
     let e = Engine.new()
     let line = std.bytes.Bytes.new()
@@ -115,20 +131,20 @@ fn serve(inputs: std.sync.Channel<Input>, disk: std.sync.Channel<Job>, inspect: 
             .Some(other) => e.handle(move other, now())
             .None => e.tick(now())
         }
-        if !act(move effects, disk, inspect, download, tools, stops, mut line) { break }
+        if !act(move effects, lanes, stops, mut line) { break }
     }
-    leave(mut e, inputs, disk, inspect, download, tools, stops)
+    leave(mut e, inputs, lanes, stops)
 }
 
 /// Stops every program, waits a moment until they are gone, and writes what is not written yet.
-fn leave(mut e: Engine, inputs: std.sync.Channel<Input>, disk: std.sync.Channel<Job>, inspect: std.sync.Channel<Job>, download: std.sync.Channel<Job>, tools: std.sync.Channel<Job>, stops: Stops)
+fn leave(mut e: Engine, inputs: std.sync.Channel<Input>, lanes: Lanes, stops: Stops)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     e.leaving = true
     stops.set_all()
-    disk.close()
-    inspect.close()
-    download.close()
-    tools.close()
+    lanes.disk.close()
+    lanes.inspect.close()
+    lanes.download.close()
+    lanes.tools.close()
     let until = std.sys.Clock.now() + LEAVE_NS
     let open = LANE_COUNT
     while open > 0 {
@@ -155,22 +171,23 @@ pub fn main() {
         let signals = try std.sys.Signals.open([.Int, .Term, .Hup])
         let inputs = std.sync.Channel.new<Input>(REPORTS)
         let sink = inputs.sink()
-        let to_disk = std.sync.Channel.new<Job>(0)
-        let to_inspect = std.sync.Channel.new<Job>(0)
-        let to_download = std.sync.Channel.new<Job>(0)
-        let to_tools = std.sync.Channel.new<Job>(0)
-        let stops = Stops.new()
+        let lanes = Lanes {
+            disk: std.sync.Channel.new<Job>(0)
+            inspect: std.sync.Channel.new<Job>(0)
+            download: std.sync.Channel.new<Job>(0)
+            tools: std.sync.Channel.new<Job>(0)
+        }
         // Only the first thread may read the environment.
-        let path_env = std.sys.Env.var("PATH") ?? ""
+        let on = Launcher.new(std.sys.Env.var("PATH") ?? "")
         scope {
             let reader = fork { read_input(sink) }
-            let disk = fork { work_lane(to_disk, sink, stops, path_env) }
-            let inspect = fork { work_lane(to_inspect, sink, stops, path_env) }
-            let first = fork { work_lane(to_download, sink, stops, path_env) }
-            let second = fork { work_lane(to_download, sink, stops, path_env) }
-            let third = fork { work_lane(to_download, sink, stops, path_env) }
-            let tools = fork { work_lane(to_tools, sink, stops, path_env) }
-            let state = fork { serve(inputs, to_disk, to_inspect, to_download, to_tools, stops) }
+            let disk = fork { work_lane(lanes.disk, sink, on) }
+            let inspect = fork { work_lane(lanes.inspect, sink, on) }
+            let first = fork { work_lane(lanes.download, sink, on) }
+            let second = fork { work_lane(lanes.download, sink, on) }
+            let third = fork { work_lane(lanes.download, sink, on) }
+            let tools = fork { work_lane(lanes.tools, sink, on) }
+            let state = fork { serve(inputs, lanes, on.stops) }
             // A watcher stays on the thread that opened it, so this thread does nothing else.
             watch_signals(signals, sink)
             state.join_ok()
@@ -185,9 +202,10 @@ pub fn main() {
         if move signals is .Ok(w) { let _ = try std.sys.Signals.close(move w) }
         std.sync.Sink.release(move sink)
         std.sync.Channel.release(move inputs)
-        std.sync.Channel.release(move to_disk)
-        std.sync.Channel.release(move to_inspect)
-        std.sync.Channel.release(move to_download)
-        std.sync.Channel.release(move to_tools)
+        let Lanes { disk, inspect, download, tools } = move lanes
+        std.sync.Channel.release(move disk)
+        std.sync.Channel.release(move inspect)
+        std.sync.Channel.release(move download)
+        std.sync.Channel.release(move tools)
     }
 }

@@ -30,7 +30,7 @@ test "each audio preset has its format and quality" {
     for r in rows {
         let args = download_args(recipe(.Audio, r.0), "", "2026.12.12")
         assert args.contains("-x") && has_pair(args, "--audio-format", r.1) && has_pair(args, "--audio-quality", r.2)
-        assert has_pair(args, "-f", "bestaudio/best") && !args.contains("--ffmpeg-location")
+        assert has_pair(args, "-f", if r.0 == "balanced" { "ba[acodec^=aac]/ba[acodec^=mp4a.40.]/bestaudio/best" } else { "bestaudio/best" }) && !args.contains("--ffmpeg-location")
     }
 }
 
@@ -42,6 +42,30 @@ test "each video preset has its height and ends up as MP4" {
         assert has_pair(args, "--merge-output-format", "mp4") && has_pair(args, "--ffmpeg-location", "/tools/ffmpeg")
         assert !args.contains("-x")
     }
+}
+
+test "a source that does not tell its height still has something for a limit, after all others" {
+    let choices = height_selector("720").split("/")
+    let known = choices.count { c => c.contains("[height<=720]") }
+    assert known == 4 && choices.len() == 6
+    for i in 0..choices.len() { assert choices[i].contains("[height<=?720]") == (i >= known) }
+}
+
+test "a download without a connection says so, and gives up where nothing has a chance" {
+    let gone = "[download] Got error: HTTPSConnection(host='x', port=443): Failed to establish a new connection: [Errno 111] Connection refused. Retrying (1/10)..."
+    let cut = "[download] Got error: 1048576 bytes read, 9437184 more expected. Retrying (1/10)..."
+    for r in [(gone, true), (cut, false)] {
+        let new = Meter.new()
+        assert new.read(r.0) is .Some(s) && s.message == WAITING && s.speed.is_empty()
+        assert new.offline == r.1
+        // One that has begun may get its connection back.
+        let begun = Meter.new()
+        let _ = begun.read("unmuze-load {\"id\":\"1\",\"at\":{\"status\":\"downloading\",\"downloaded_bytes\":5,\"total_bytes\":10}}")
+        assert begun.read(r.0) is .Some(s) && s.message == WAITING && s.fraction > 0.4 && !begun.offline
+    }
+    let other = Meter.new()
+    assert !other.gaps && other.read("[download] fragment not found; Skipping fragment 41 ...") is .None && other.gaps
+    assert other.read("[download] Got error: HTTP Error 404: Not Found. Retrying fragment 3 (1/10)...") is .None && !other.offline
 }
 
 test "an exact format is asked for by its name, if it is a name" {
@@ -72,7 +96,8 @@ test "every download reports on one stream and stays in its folder" {
     for mode in [Mode.Audio, Mode.Video] {
         let args = download_args(recipe(mode, "best"), "", "2026.12.12")
         // Without the second one, the lines about converting go to standard error and are lost.
-        for flag in ["--ignore-config", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
+        for flag in ["--ignore-config", "--ignore-errors", "--abort-on-unavailable-fragments", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
+        assert has_pair(args, "--retry-sleep", "exp=1:5") && has_pair(args, "--concurrent-fragments", "4") && has_pair(args, "--break-match-filters", "!is_live")
         assert has_pair(args, "-o", "media.%(ext)s") && has_pair(args, "--playlist-items", "1")
         for word in ["before_dl:unmuze-plan ", "download:unmuze-load ", "postprocess:unmuze-work ", "after_move:unmuze-file "] {
             assert (args.count { a => a.starts_with(word) }) == 1
@@ -92,13 +117,10 @@ test "a link is never an option, and nothing typed reaches a template" (seed: u6
     let url = t.utf8(40)
     let typed = t.utf8(40)
     let r = Recipe { url: url.clone(), format: .Some(typed.clone()), subtitles: true, subtitle_language: typed, ..recipe(if t.bool() { .Audio } else { .Video }, t.utf8(10)) }
+    assert link_args(url) == ["--", url]
     let args = download_args(r, "", "2026.12.12")
-    assert args[args.len() - 1] == url && args[args.len() - 2] == "--"
-    let first = args.index_of("--")?
-    assert first <= args.len() - 2
-    for a in args[0..args.len() - 1] {
-        for i in 0..a.len() { assert a.byte(i) < 127 }
-    }
+    assert !args.contains("--")
+    for a in args { for i in 0..a.len() { assert a.byte(i) < 127 } }
 }
 
 test "a look-up asks for the whole list or for one item" {
@@ -158,7 +180,7 @@ test "a download in two streams is one bar and names its steps" {
         if messages.is_empty() || messages[messages.len() - 1] != message { messages.push(message) }
     }
     assert messages == ["Downloading", "Joining picture and sound", "Adding title and creator", "Adding artwork", "Splitting chapters"]
-    assert m.file == "media.mp4"
+    assert m.file == "media.mp4" && m.has_file()
 }
 
 test "streams weigh as much as they are big" {
@@ -195,6 +217,22 @@ test "a report after converting began does not turn the state back" {
     assert m.read(VIDEO_RUN[9]) is .None
 }
 
+test "a picture or a title that failed leaves the file good, a conversion does not" {
+    // The step that fails, and whether what is left is what was asked for.
+    for r in [("EmbedThumbnail", true), ("ThumbnailsConvertor", true), ("Metadata", true), ("SubtitlesConvertor", true), ("Merger", false), ("ExtractAudio", false), ("SplitChapters", false)] {
+        let m = Meter.new()
+        for name in ["ThumbnailsConvertor", "SubtitlesConvertor", "Merger", "ExtractAudio", "Metadata", "EmbedThumbnail", "SplitChapters", "MoveFiles"] {
+            for status in ["started", "finished"] {
+                if name == r.0 && status == "finished" { continue }
+                let _ = m.read("unmuze-work {\"status\": \"$status\", \"postprocessor\": \"$name\"}")
+            }
+        }
+        assert !m.has_file()
+        let _ = m.read("unmuze-file \"media.mp4\"")
+        assert m.has_file() == r.1 && m.broken != r.1
+    }
+}
+
 test "only the name of the finished file counts" {
     for line in ["unmuze-file \"/a/b/media.mp3\"", "unmuze-file \"C:\\\\a b\\\\media.mp3\"", "unmuze-file \"media.mp3\""] {
         let m = Meter.new()
@@ -228,8 +266,9 @@ test "no line can break the meter or move it out of range" (seed: u64, mut t: st
 test "errors of yt-dlp become words a person can use" {
     let access = "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits."
     let missing = "No downloadable video was found at this URL."
-    let unknown = "yt-dlp could not read this URL. Update managed tools and try again."
-    let rows: [(str, str); 15] = [
+    let unknown = "yt-dlp could not read this URL. Update the media tools and try again."
+    let gone = "This media is not available. It may have been removed."
+    let rows: [(str, str); 38] = [
         ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),
         ("ERROR: Sign in to confirm you are not a bot", access.clone()),
         ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", access.clone()),
@@ -239,30 +278,56 @@ test "errors of yt-dlp become words a person can use" {
         ("", unknown.clone()),
         ("WARNING: login may be needed\nERROR: Unsupported URL: x", unknown.clone()),
         ("ERROR: unable to write data: [Errno 28] No space left on device", "The disk is full."),
-        ("ERROR: Postprocessing: ffprobe and ffmpeg not found. Please install", "FFmpeg is missing or unavailable."),
-        ("ERROR: Postprocessing: Conversion failed!", "The file was downloaded but could not be converted."),
+        ("ERROR: ffprobe and ffmpeg not found. Please install", "FFmpeg is missing or unavailable."),
+        ("ERROR: Conversion failed!", "The file was downloaded but could not be converted."),
         ("ERROR: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>", "The site could not be reached."),
         ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This media is not available. It may have been removed."),
         ("ERROR: [youtube] x: Video unavailable", "This media is not available. It may have been removed."),
         ("Traceback: login", access.clone()),
+        // A name is no reason.
+        ("ERROR: [soundcloud] tina/private-dancer: Unable to download JSON metadata: HTTP Error 404: Not Found (caused by <HTTPError 404: Not Found>)", gone.clone()),
+        ("ERROR: [youtube] forbidden_x: Video unavailable. This video has been removed by the uploader", gone.clone()),
+        ("ERROR: [TikTok] 7: Video not available, status code 10204", gone.clone()),
+        ("ERROR: [generic] Unable to download webpage: HTTP Error 403: Forbidden", access.clone()),
+        ("ERROR: [youtube] x: Join this channel to get access to members-only content like this video.", access.clone()),
+        ("ERROR: [TikTok] 7: Your IP address is blocked from accessing this post", access.clone()),
+        ("ERROR: [Instagram] C0: There is no video in this post", missing.clone()),
+        ("ERROR: [youtube] x: Video unavailable. The uploader has not made this video available in your country", "This media is not available in your country."),
+        ("ERROR: [soundcloud] 1: This video is not available from your location due to geo restriction", "This media is not available in your country."),
+        ("ERROR: [soundcloud] 1: This video is DRM protected", "This media is protected against copying."),
+        ("ERROR: [youtube] x: Premieres in 3 hours", "This media is not out yet."),
+        ("ERROR: [youtube] x: This live event will begin in a few moments.", "This media is not out yet."),
+        ("ERROR: [download] Got error: 1048576 bytes read, 9437184 more expected. Giving up after 10 retries", "The site could not be reached."),
+        ("ERROR: [youtube] x: Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate is not yet valid", "The site could not be reached."),
+        ("ERROR: fragment 5 not found, unable to continue", "A part of the media could not be downloaded."),
+        ("ERROR: [download] Got error: [Errno 104] Connection reset by peer. Giving up after 10 retries\nERROR: fragment 5 not found, unable to continue", "The site could not be reached."),
+        // The address has expired, which the link gets over.
+        ("ERROR: [download] Got error: HTTP Error 403: Forbidden. Giving up after 10 retries\nERROR: fragment 5 not found, unable to continue", "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits."),
+        // This is how it ends when more than one is loaded at once.
+        ("ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: Unable to download video: [Errno 2] No such file or directory: 'media.mp4.part-Frag33'", "A part of this media is missing at the source."),
+        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This media is not available. It may have been removed."),
+        ("ERROR: [twitter] 1: Requested tweet is unavailable", gone.clone()),
+        ("ERROR: [twitter] 1: Media #1 is not a video", missing.clone()),
+        ("ERROR: [soundcloud] a/b: Unable to download webpage: HTTP Error 503: Service Unavailable", "The site could not be reached."),
+        ("ERROR: Unable to download webpage: HTTPSConnection(host='x'): Failed to establish a new connection: [WinError 10061] No connection could be made", "The site could not be reached."),
     ]
-    for r in rows { assert failure_from(r.0).message == r.1 && !failure_from(r.0).suggestion.is_empty() }
+    for r in rows { assert failure_from(r.0, r.0.contains("Conversion")).message == r.1 && !failure_from(r.0, false).suggestion.is_empty() }
 }
 
 test "a file with a part missing is not a finished one" {
     for mode in [Mode.Audio, Mode.Video] {
         assert download_args(recipe(mode, "best"), "", "").contains("--abort-on-unavailable-fragments")
     }
-    for said in [
-        "ERROR: \r[download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: fragment 4 not found, unable to continue",
-        "ERROR: \r[download] Got error: Downloaded 65536 bytes, expected 309364 bytes. Giving up after 10 retries",
-    ] { assert failure_from(said).message == "A part of the media could not be downloaded." }
-    let away = failure_from("ERROR: \r[download] Got error: [Errno 111] Connection refused. Giving up after 10 retries")
+    let lost = failure_from("ERROR: \r[download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: fragment 4 not found, unable to continue", false)
+    assert lost == missing_part_problem()
+    let short = failure_from("ERROR: \r[download] Got error: Downloaded 65536 bytes, expected 309364 bytes. Giving up after 10 retries", false)
+    assert short.message == "A part of the media could not be downloaded."
+    let away = failure_from("ERROR: \r[download] Got error: [Errno 111] Connection refused. Giving up after 10 retries", false)
     assert away.message == "The site could not be reached."
 }
 
 test "a failed conversion points at the free space" {
-    let p = failure_from("ERROR: Postprocessing: audio conversion failed: Conversion failed!")
+    let p = failure_from("ERROR: Postprocessing: audio conversion failed: Conversion failed!", true)
     assert p.message == "The file was downloaded but could not be converted." && p.suggestion.contains("free space")
 }
 

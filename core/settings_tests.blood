@@ -64,6 +64,9 @@ test "a wrong field gets its default and leaves the others alone" {
         assert read_settings("{\"appearance\":{\"style\":\"$style\"}}", HOME)?.appearance.style == style
     }
     assert read_settings("{\"appearance\":{\"accent\":\"#12345g\"}}", HOME)?.appearance.accent == "#2f7fc8"
+    // The name of a mode that does not exist is no reason to give the whole file up.
+    let other = read_settings("{\"theme\":\"dark\",\"defaultFormat\":\"smell\",\"platformDefaults\":{\"youTube\":{\"mode\":\"\",\"quality\":\"audio-wav\"}}}", HOME)?
+    assert other.theme == "dark" && other.default_format == .Audio && other.platform_defaults.you_tube == PlatformDefault { mode: .Audio, quality: "audio-wav" }
 }
 
 test "a damaged file is noticed" {

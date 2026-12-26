@@ -5,8 +5,9 @@ namespace unmuze_core
 /// Longer playlists are cut here. Channels and mixes can go on without an end.
 pub const MAX_ENTRIES: u64 = 5000
 
-/// Everything yt-dlp has to know about one download. Kept for another try.
-@derive(std.Eq, std.Show)
+/// Everything yt-dlp has to know about one download. Kept as its `Plan` is.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
 pub struct Recipe {
     pub url: str
     pub mode: Mode
@@ -43,9 +44,21 @@ pub struct Meter {
     streams: Vec<Stream>
     fraction: f64
     converting: bool
+    /// The step after loading that has not said it is done.
+    step: str
+    /// A step failed without which the file is not what was asked for.
+    pub broken: bool
+    /// Nothing has arrived, and there is no way to the site: more tries would be of no use.
+    pub offline: bool
+    /// A piece of a stream was left out.
+    pub gaps: bool
     /// The name of the finished file, empty until yt-dlp has put it in place.
     pub file: str
 }
+
+/// Without these steps the media is still the one that was wanted. A picture in a format that has no
+/// place for it is no reason to throw a download away.
+priv const EXTRA_STEPS: [str; 4] = ["ThumbnailsConvertor", "EmbedThumbnail", "Metadata", "SubtitlesConvertor"]
 
 /// The part of the bar for loading. The rest is for converting, which has no numbers.
 priv const LOADING_SHARE: f64 = 0.95
@@ -70,9 +83,22 @@ pub fn inspect_args(link: Link, ffmpeg: str, version: str) -> Vec<str> {
     add(mut args, ["--ignore-config", "--dump-single-json", "--flat-playlist", "--skip-download", "--no-warnings"])
     add(mut args, [if link.playlist { "--yes-playlist" } else { "--no-playlist" }, "--playlist-end", "$MAX_ENTRIES"])
     add_helpers(mut args, ffmpeg, version)
-    add(mut args, ["--", link.url.clone()])
+    add(mut args, link_args(link.url))
     args
 }
+
+/// Comes after `download_args` in place of a link: what a look-up has found is on standard input.
+/// That saves asking the site a second time.
+pub const INFO_ARGS: [str; 2] = ["--load-info-json", "-"]
+
+/// For a stream that lacks a piece at the source as well. Undoes what `download_args` says.
+pub const WITH_GAPS: str = "--skip-unavailable-fragments"
+
+/// How yt-dlp ends when `--break-match-filters` refuses the item.
+pub const REJECTED: i64 = 101
+
+/// The link, after all other arguments. Whatever it is, it is never read as an option.
+pub fn link_args(url: str) -> [str; 2] { ["--", url.clone()] }
 
 /// Downloads one item into the folder the program is started in, as `media.<ending>`, with
 /// chapters as `part 001 Title.<ending>` and subtitles as `media.<language>.srt`. The folder and
@@ -82,6 +108,16 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
     // `--print` alone would send half of the lines to standard error.
     add(mut args, ["--ignore-config", "--no-quiet", "--no-warnings", "--newline", "--progress", "--progress-delta", "0.1"])
     add(mut args, ["--no-playlist", "--playlist-items", "1", "--no-overwrites"])
+    // Subtitles that cannot be had, or a picture that does not fit, do not end the download. `Meter`
+    // tells which step failed.
+    add(mut args, ["--ignore-errors"])
+    // A look-up at one link refuses what is live, but an entry of a list is not known to be.
+    add(mut args, ["--break-match-filters", "!is_live"])
+    // A piece of a stream that is left out would be a hole in a file that looks whole.
+    add(mut args, ["--abort-on-unavailable-fragments"])
+    // Without a pause ten tries are over in a moment, and a connection that is away for some seconds
+    // ends the download.
+    add(mut args, ["--retry-sleep", "exp=1:5", "--concurrent-fragments", "4"])
     add(mut args, ["--print", "before_dl:unmuze-plan %(requested_formats.:.{format_id,filesize,filesize_approx,tbr}|[])j"])
     add(mut args, [
         "--progress-template",
@@ -90,8 +126,6 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
     add(mut args, ["--progress-template", "postprocess:unmuze-work %(progress.{status,postprocessor})j"])
     add(mut args, ["--print", "after_move:unmuze-file %(filepath)j"])
     add(mut args, ["-o", "media.%(ext)s"])
-    // Else it leaves out the parts it cannot get, and calls a file with holes a success.
-    args.push("--abort-on-unavailable-fragments")
     add_helpers(mut args, ffmpeg, version)
     if r.embed_metadata {
         add(mut args, ["--embed-metadata", "--parse-metadata", "%(uploader|)s:%(meta_artist)s"])
@@ -106,7 +140,14 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
     let format = if r.format is .Some(id) { clean_format_id(id) } else { Option<str>.None }
     match r.mode {
         .Audio => {
-            let source = if format is .Some(id) { "$id/bestaudio/best" } else { "bestaudio/best" }
+            // The small file takes sound that is AAC already. Made from another, it would be larger.
+            let source = if format is .Some(id) {
+                "$id/bestaudio/best"
+            } else if r.preset == "balanced" {
+                "ba[acodec^=aac]/ba[acodec^=mp4a.40.]/bestaudio/best"
+            } else {
+                "bestaudio/best"
+            }
             let quality = if r.preset == "balanced" { "5" } else { "0" }
             add(mut args, ["-f", source, "-x", "--audio-format", preset_extension(r.preset, r.mode), "--audio-quality", quality])
         }
@@ -119,7 +160,6 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
             add(mut args, ["-f", source, "--merge-output-format", "mp4"])
         }
     }
-    add(mut args, ["--", r.url.clone()])
     args
 }
 
@@ -131,8 +171,9 @@ priv fn video_selector(preset: str) -> str {
     }
 }
 
+/// The question mark takes a format of unknown height too, so that comes last.
 priv fn height_selector(h: str) -> str {
-    "bv*[ext=mp4][height<=$h]+ba[ext=m4a]/b[ext=mp4][height<=$h]/bv*[height<=$h]+ba/b[height<=$h]"
+    "bv*[ext=mp4][height<=$h]+ba[ext=m4a]/b[ext=mp4][height<=$h]/bv*[height<=$h]+ba/b[height<=$h]/bv*[height<=?$h]+ba/b[height<=?$h]"
 }
 
 /// A format name with only the characters yt-dlp uses for them, so it cannot become an expression.
@@ -161,11 +202,41 @@ pub fn clean_language(text: str) -> str {
 }
 
 pub fn Meter.new() -> Meter {
-    Meter { streams: [], fraction: 0.0, converting: false, file: "" }
+    Meter { streams: [], fraction: 0.0, converting: false, step: "", broken: false, offline: false, gaps: false, file: "" }
 }
+
+/// Another run for the same download, from the start. The bar stays where it was until it is passed.
+pub fn Meter.begin_again(mut m: Meter) { m = Meter { fraction: m.fraction, ..Meter.new() } }
+
+/// Whether the file is there and is what was asked for, whatever yt-dlp says at the end.
+pub fn Meter.has_file(m: Meter) -> bool { !m.file.is_empty() && !m.broken }
+
+/// No machine answers there, or this one has no connection at all.
+priv const NO_WAY: [str; 8] = [
+    "getaddrinfo", "name resolution", "name or service not known", "failed to resolve",
+    "connection refused", "network is unreachable", "no route to host", "failed to establish",
+]
+/// The connection was there and broke.
+priv const CUT_OFF: [str; 9] = [
+    "timed out", "connection reset", "connection aborted", "connection broken", "remote end closed", "eof occurred",
+    "more expected", "did not get any data", "certificate verify failed",
+]
+
+/// yt-dlp could not load something and tries again after a pause.
+priv fn trouble_step(mut m: Meter, line: str) -> Option<Step> {
+    let text = std.text.ascii_lower_str(line)
+    if m.converting || !(has_any(text, NO_WAY) || has_any(text, CUT_OFF)) { return .None }
+    if m.fraction == 0.0 && has_any(text, NO_WAY) { m.offline = true }
+    .Some(Step { status: .Downloading, message: WAITING, fraction: m.fraction, speed: "", eta: "" })
+}
+
+/// What a download says that has heard nothing for a while.
+pub const WAITING: str = "Waiting for the connection"
 
 /// Reads one line of standard output. Most lines change nothing.
 pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
+    if line.starts_with("[download]") && line.contains(" Skipping fragment ") { m.gaps = true }
+    if line.contains("[download] Got error: ") { return trouble_step(mut m, line) }
     let space = line.find(" ") catch { NotFound => return .None }
     let word = line[0..space]
     if !word.starts_with("unmuze-") { return .None }
@@ -177,7 +248,7 @@ pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
             .None
         }
         "unmuze-load" => load_step(mut m, doc.root())
-        "unmuze-work" => work_step(mut m, text_of(doc.root(), "postprocessor"))
+        "unmuze-work" => work_step(mut m, text_of(doc.root(), "postprocessor"), text_of(doc.root(), "status") == "finished")
         "unmuze-file" => {
             m.file = file_name(doc.root().as_str() ?? "")
             .None
@@ -263,7 +334,10 @@ priv fn load_step(mut m: Meter, line: std.json.DocNode) -> Option<Step> {
     })
 }
 
-priv fn work_step(mut m: Meter, name: str) -> Option<Step> {
+priv fn work_step(mut m: Meter, name: str, done: bool) -> Option<Step> {
+    // The next step begins although this one never ended.
+    if !m.step.is_empty() && m.step != name && !has_any(m.step, EXTRA_STEPS) { m.broken = true }
+    m.step = if done { "" } else { name.clone() }
     // Those that run before the download, or that only move the file, are not worth a word.
     let message = match name {
         "Merger" => "Joining picture and sound"
@@ -279,74 +353,118 @@ priv fn work_step(mut m: Meter, name: str) -> Option<Step> {
 }
 
 priv fn has_any(text: str, words: [str]) -> bool {
-    for w in words {
-        if text.contains(w) { return true }
-    }
-    false
+    words.any { w => text.contains(w) }
 }
 
-/// Why yt-dlp failed, from its error output.
-pub fn failure_from(stderr: str) -> Problem {
-    // Only what it calls an error counts, if there is any: a warning may name a sign-in too.
+/// What follows the first `mark`, or all of it.
+priv fn after(text: str, mark: str) -> str {
+    let at = text.find(mark) catch { NotFound => return text.clone() }
+    text[at + mark.len()..].clone()
+}
+
+/// What yt-dlp calls an error, or all it said when it calls nothing so: a warning may name a sign-in
+/// too. The name of the item goes, for a song may be called "Private Dancer".
+priv fn errors_in(stderr: str) -> str {
     let errors = ""
     for line in stderr.lines() {
-        if line.starts_with("ERROR") { errors.push("$line\n") }
+        if !line.starts_with("ERROR") { continue }
+        let text = line.clone()
+        if text.starts_with("ERROR: [") {
+            text = after(text, "] ")
+            let rest = after(text, ": ")
+            // The first word, not half of a sentence.
+            if !text[0..text.len() - rest.len()].trim().contains(" ") { text = rest }
+        }
+        errors.push("$text\n")
     }
-    let text = std.text.ascii_lower_str(if errors.is_empty() { stderr } else { errors })
+    std.text.ascii_lower_str(if errors.is_empty() { stderr } else { errors })
+}
+
+/// Why yt-dlp failed, from its error output. The first reason that fits counts: a disk that is full
+/// also breaks the conversion. `broken` is that of a `Meter`.
+pub fn failure_from(stderr: str, broken: bool) -> Problem {
+    let text = errors_in(stderr)
     if has_any(text, ["no space left", "not enough space", "disk full"]) {
         return problem("The disk is full.", "Free some space or choose another folder, then try again.")
     }
-    // The link was read, so an HTTP error in the same text is not about the link.
-    if has_any(text, ["unable to continue", "bytes, expected "]) {
-        return problem("A part of the media could not be downloaded.", "Check your internet connection and try again.")
+    // The link was read, so what follows is not about the link. Only the pieces of a stream are asked
+    // for again after such an answer.
+    if has_any(text, ["got error: http error 404", "got error: http error 410"]) { return missing_part_problem() }
+    let network = has_any(text, NO_WAY) || has_any(text, CUT_OFF) || text.contains("http error 5")
+    if has_any(text, ["unable to continue", "bytes, expected "]) && !network && !text.contains("http error ") {
+        return short_problem()
+    }
+    if has_any(text, ["drm protected", "drm-protected"]) {
+        return problem("This media is protected against copying.", "Unmuze cannot save it. Another upload of it may work.")
+    }
+    if has_any(text, ["in your country", "geo restriction", "geo-restrict"]) {
+        return problem("This media is not available in your country.", "Unmuze cannot change that. Another upload of it may work.")
+    }
+    if has_any(text, ["premieres in", "live event will begin", "live event has not started", "is processing"]) {
+        return problem("This media is not out yet.", "Try again when it plays in a browser.")
     }
     if has_any(text, [
-        "login", "private", "forbidden", "http error 403", "cookies", "sign in", "sign-in", "age-restricted",
+        "login", "log in", "private", "forbidden", "http error 403", "cookies", "sign in", "sign-in", "age-restricted",
         "http error 429", "rate limit", "rate-limit", "too many requests",
+        "members-only", "join this channel", "requires payment", "ip address is blocked",
     ]) {
         return problem(
             "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits.",
             "Use a public URL that does not require protected access, or try again later if the platform is rate-limiting anonymous access.",
         )
     }
-    if has_any(text, ["no video formats", "no video could be found", "no formats", "requested format is not available", "no downloadable"]) {
+    if has_any(text, [
+        "no video formats", "no video could be found", "no formats", "requested format is not available", "no downloadable",
+        "no video found", "no media found", "no video in this post", "is not a video",
+    ]) {
         return problem(
             "No downloadable video was found at this URL.",
             "Check that the URL points to a public video/media item and not an image-only post.",
         )
     }
-    if has_any(text, ["ffmpeg not found", "ffprobe and ffmpeg not found", "ffmpeg is not installed", "ffprobe not found"]) {
+    if has_any(text, ["ffmpeg not found", "ffmpeg is not installed", "ffprobe not found", "ffmpeg could not be found"]) {
         return missing_ffmpeg_problem()
     }
-    if has_any(text, ["postprocessing:", "conversion failed"]) {
+    if broken {
         // yt-dlp keeps to itself that FFmpeg found the disk full.
-        return problem("The file was downloaded but could not be converted.", "Check the free space in the output folder. Then try another preset, or refresh managed media tools in Settings.")
+        return problem("The file was downloaded but could not be converted.", "Check the free space in the folder. Then try another preset, or reinstall the media tools in Settings.")
     }
+    if network { return unreachable_problem() }
     if has_any(text, [
-        "getaddrinfo", "name resolution", "name or service not known", "timed out", "connection refused",
-        "connection reset", "network is unreachable", "failed to resolve", "no route to host",
+        "video unavailable", "http error 404", "http error 410", "has been removed", "no longer available", "does not exist",
+        " is unavailable", "video not available",
     ]) {
-        return problem("The site could not be reached.", "Check your internet connection and try again.")
-    }
-    if has_any(text, ["video unavailable", "http error 404", "http error 410", "has been removed", "no longer available", "does not exist"]) {
         return problem("This media is not available. It may have been removed.", "Open the URL in a browser to check that it still plays there.")
     }
     problem(
-        "yt-dlp could not read this URL. Update managed tools and try again.",
-        "Open Settings to refresh managed media tools, then retry the URL if it is public and permitted.",
+        "yt-dlp could not read this URL. Update the media tools and try again.",
+        "Open Settings to update the media tools, then retry the URL if it is public and permitted.",
     )
+}
+
+/// The source stopped sending each time before the end.
+pub fn short_problem() -> Problem {
+    problem("A part of the media could not be downloaded.", "Check your internet connection and try again.")
+}
+
+pub fn missing_part_problem() -> Problem {
+    problem("A part of this media is missing at the source.", "Try again later, or choose another format.")
+}
+
+pub fn unreachable_problem() -> Problem {
+    problem("The site could not be reached.", "Check your internet connection and try again.")
 }
 
 pub fn missing_program_problem() -> Problem {
     problem(
         "yt-dlp is missing or unavailable.",
-        "Install managed tools from Settings, or install yt-dlp manually and make sure it is on your PATH.",
+        "Install the media tools in Settings, or install yt-dlp manually and make sure it is on your PATH.",
     )
 }
 
 pub fn missing_ffmpeg_problem() -> Problem {
     problem(
         "FFmpeg is missing or unavailable.",
-        "Install managed tools from Settings, or install FFmpeg manually and make sure it is on your PATH.",
+        "Install the media tools in Settings, or install FFmpeg manually and make sure it is on your PATH.",
     )
 }

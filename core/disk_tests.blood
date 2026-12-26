@@ -73,9 +73,10 @@ test "the main file is the one that was named, or else the largest" {
         put("/w", "media.m4a", "tiny")?
         put("/w", "media.webm", "much larger")?
         assert place_files("/w", "/out", "A", "media.m4a")? == path_in("/out", "A.m4a")
+        assert read_all("/out")? == ["A.m4a=tiny"]
         put("/w", "media.m4a", "tiny")?
-        put("/w", "media.webm", "much larger")?
         assert place_files("/w", "/out", "B", "")? == path_in("/out", "B.webm")
+        assert read_all("/out")? == ["A.m4a=tiny", "B.webm=much larger"]
         std.sys.Fs.make_dir_all("/empty")?
         put("/empty", "media.mp4.part", "half")?
         assert (try place_files("/empty", "/out", "C", "media.mp4")) == .Err(PlaceError.Nothing)
@@ -105,6 +106,20 @@ test "a playlist folder goes again when nothing was saved to it" {
         put(kept, "Song.mp3", "old")?
         drop_work(kept, t.path(), "2")
         assert read_all(kept)? == ["Song.mp3=old"]
+    }
+}
+
+test "a chapter that finds no place is told of" {
+    provide { std.sys.MemFs } {
+        for dir in ["/w", "/out"] { std.sys.Fs.make_dir_all(dir)? }
+        for leaf in ["media.mp4", "part 001 Intro.mp4", "media.webp"] { put("/w", leaf, "new")? }
+        assert left_behind("/w")
+        let _ = place_files("/w", "/out", "Song", "media.mp4")?
+        assert !left_behind("/w")
+        // Both would be "Song - 01 - Intro.mp4".
+        for leaf in ["media.mp4", "part 001 Intro.mp4", "part 001 Intro .mp4"] { put("/w", leaf, "new")? }
+        let _ = place_files("/w", "/out", "Song", "media.mp4")?
+        assert left_behind("/w")
     }
 }
 
@@ -163,14 +178,14 @@ test "only old work folders of ours are swept" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("unmuze")?
         defer std.r#test.TempDir.close_quiet(move t)
-        for leaf in [".unmuze-0123456789abcdef", ".unmuze-mine", ".unmuze-0123456789ABCDEE", "Music"] { std.sys.Fs.make_dir_all(t.join(leaf)?)? }
+        for leaf in [".unmuze-0123456789abcdef", ".unmuze-mine", ".unmuze-0123456789ABCDEE", ".unmuze-0123456789abcdef0", "000000000123456789abcdef", "Music"] { std.sys.Fs.make_dir_all(t.join(leaf)?)? }
         put(t.path(), ".unmuze-fedcba9876543210", "a file")?
         let now = std.sys.Clock.wall()
         sweep_work(t.path(), now)
-        assert std.sys.Fs.list(t.path())?.len() == 5
+        assert std.sys.Fs.list(t.path())?.len() == 7
         sweep_work(t.path(), std.time.Timestamp { ns: now.ns + 2 * STALE_NS })
         assert !std.sys.Fs.exists(t.join(".unmuze-0123456789abcdef")?)?
-        assert std.sys.Fs.list(t.path())?.len() == 4
+        assert std.sys.Fs.list(t.path())?.len() == 6
     }
 }
 

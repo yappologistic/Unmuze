@@ -5,7 +5,7 @@ const LIST_URL: str = "https://www.youtube.com/playlist?list=PL1"
 priv fn media_item(title: str) -> MediaItem {
     let audio: Vec<Choice> = [Choice { value: "251", label: "a", detail: "" }]
     let video: Vec<Choice> = [Choice { value: "137", label: "v", detail: "" }]
-    MediaItem { title: title.clone(), creator: "Ana", duration: .Some(221), thumbnail: "https://i/a.jpg", formats: Formats { audio, video, audio_presets: presets(.Audio), video_presets: presets(.Video) } }
+    MediaItem { title: title.clone(), creator: "Ana", duration: .Some(221), thumbnail: "https://i/a.jpg", formats: Formats { audio, video, audio_presets: presets(.Audio), video_presets: presets(.Video) }, alone: true }
 }
 
 /// A list whose second and third place could not be loaded: 1, 4, 5, 6 and so on.
@@ -177,7 +177,7 @@ test "nothing starts without a folder, and the page says so" {
     let s = home()
     let d = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
     let _ = d.apply(.SetOutputDir("  "), s)
-    assert !d.view().can_start && d.view().problem is .Some(p) && p.message == "Choose an output folder before saving."
+    assert !d.view().can_start && d.view().problem is .Some(p) && p.message == "Choose a folder before saving."
     assert d.take_plans(s).is_empty() && d.view().stage == .Single
 }
 
@@ -186,7 +186,7 @@ test "a playlist starts with everything, ranges work both ways" {
     let d = looked_up(LIST_URL, .List(media_list(6)), s)
     assert indexes(d) == [1, 4, 5, 6, 7, 8] && d.view().start_label == "Download 6 items" && d.view().options.file_name == ""
     let _ = d.apply(.SelectAll(false), s)
-    assert indexes(d).is_empty() && !d.view().can_start && d.view().start_label == "Nothing selected" && d.take_plans(s).is_empty()
+    assert indexes(d).is_empty() && !d.view().can_start && d.view().start_label == "Nothing chosen" && d.take_plans(s).is_empty()
     let _ = d.apply(.SelectEntry { index: 5, on: true }, s)
     let _ = d.apply(.SelectEntry { index: 2, on: true }, s)
     assert indexes(d) == [5] && d.view().start_label == "Download 1 item"
@@ -240,6 +240,10 @@ test "changed settings reach a page that still shows the old ones" {
     let _ = own.apply(.SetOutputDir("/mine"), s)
     own.settings_changed(s, new)
     assert own.view().options.output_dir == "/mine"
+    // A setting about something else does not undo a choice.
+    let _ = own.apply(.SetMode(.Audio), new)
+    own.settings_changed(new, Settings { theme: "dark", ..new.clone() })
+    assert own.view().options.mode == .Audio
     // What was found keeps its options.
     let found = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
     found.settings_changed(s, new)
