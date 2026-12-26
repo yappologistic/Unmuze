@@ -380,9 +380,8 @@ fn Engine.reported(mut e: Engine, move r: Report) {
         .Moved { run, step } => e.moved(run, step)
         .Downloaded { run, end } => e.downloaded(run, end)
         .ToolsFound { tools } => e.tools_found(tools)
-        .ToolFolderMade { ok } => e.tool_folder_made(ok)
+        .FolderMade { owner, ok } => if owner == .Tool { e.tool_folder_made(ok) } else { e.update_folder_made(ok) }
         .ToolSetUp { problem } => e.tool_set_up(problem)
-        .UpdateFolderMade { ok } => e.update_folder_made(ok)
     }
 }
 

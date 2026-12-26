@@ -48,9 +48,9 @@ pub enum Job {
     Download(Fetch)
     /// `sure` starts even the ones that need no proof.
     FindTools { tools_dir: str, os: str, arch: str, sure: bool }
-    ToolFolder { dir: str }
+    /// Make the folder that a fetch for `owner` writes to.
+    Folder { dir: str, owner: Owner }
     SetUpTool { asset: Asset, tools_dir: str, temp: str }
-    UpdateFolder { dir: str }
 }
 
 @derive(Eq, Show, Copy)
@@ -58,10 +58,10 @@ pub enum Lane { Disk, Inspect, Download, Tools }
 
 pub fn Job.lane(j: Job) -> Lane {
     match j {
-        .Save { .. } | .Look { .. } | .Aim { .. } | .Forget { .. } | .Sweep { .. } | .UpdateFolder { .. } => .Disk
+        .Save { .. } | .Look { .. } | .Aim { .. } | .Forget { .. } | .Sweep { .. } | .Folder { .. } => .Disk
         .Inspect { .. } => .Inspect
         .Download(_) => .Download
-        .FindTools { .. } | .ToolFolder { .. } | .SetUpTool { .. } => .Tools
+        .FindTools { .. } | .SetUpTool { .. } => .Tools
     }
 }
 
@@ -88,9 +88,8 @@ pub enum Report {
     Moved { run: u64, step: Step }
     Downloaded { run: u64, end: DownloadEnd }
     ToolsFound { tools: Vec<FoundTool> }
-    ToolFolderMade { ok: bool }
+    FolderMade { owner: Owner, ok: bool }
     ToolSetUp { problem: Option<Problem> }
-    UpdateFolderMade { ok: bool }
 }
 
 /// One lane works through its jobs in order, until the channel is closed.
@@ -123,11 +122,10 @@ fn do_job(move job: Job, back: std.sync.Sink<Input>, on: Launcher)
             let _ = try std.sys.Fs.remove_tree(update_dir)
             return
         }
-        .UpdateFolder { dir } => .UpdateFolderMade { ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
         .Inspect { run, program, args, link } => .Inspected { run, end: inspect(program, args, link, on) }
         .Download(f) => .Downloaded { run: f.run, end: download(f, back, on) }
         .FindTools { tools_dir, os, arch, sure } => .ToolsFound { tools: find_tools(tools_dir, os, arch, sure, on) }
-        .ToolFolder { dir } => .ToolFolderMade { ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
+        .Folder { dir, owner } => .FolderMade { owner, ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
         .SetUpTool { asset, tools_dir, temp } => .ToolSetUp { problem: set_up_tool(asset, tools_dir, temp, on) }
     }
     let _ = back.send(.Report(move report))

@@ -201,9 +201,8 @@ fn World.end_job(mut w: World, at: u64, how: u64) {
             assert how != 0 || !w.e.settings.keep_history || (w.e.records.any { r => r.path == path })
         }
         .FindTools { .. } => w.report(.ToolsFound { tools: found_tools(how != 1) })
-        .ToolFolder { .. } => w.report(.ToolFolderMade { ok: how != 1 })
+        .Folder { owner, .. } => w.report(.FolderMade { owner, ok: how != 1 })
         .SetUpTool { .. } => w.report(.ToolSetUp { problem: if how == 0 { .None } else { .Some(why) } })
-        .UpdateFolder { .. } => w.report(.UpdateFolderMade { ok: how != 1 })
     }
 }
 
@@ -704,7 +703,7 @@ test "an update is installed only after its signature was checked" {
         assert w.e.update.view.stage == .Available && w.e.update.view.can_install
         w.send(.InstallUpdate)
         w.send(.InstallUpdate)
-        w.end_job(w.job({ j => j is .UpdateFolder { .. } }), 0)
+        w.end_job(w.job({ j => j is .Folder { .. } }), 0)
         assert w.calls.len() == 1
         assert if w.calls[0].1 is .FetchFile { dest, .. } { dest.ends_with(".AppImage") } else { false }
         // Of two steps in one moment the second is held back, and still arrives.
@@ -719,8 +718,8 @@ test "an update is installed only after its signature was checked" {
         w.answer(0, .File { bytes: 1, sha256: "" })
         assert w.calls[0].1 is .Verify { .. }
         w.answer(0, if bad { .Failed("It is not signed.") } else { .Done })
-            assert w.update.message.ends_with(" It is not signed.")
         if bad {
+            assert w.update.message.ends_with(" It is not signed.")
             assert w.calls.is_empty() && w.e.update.view.stage == .Failed && (w.jobs.any { j => j is .Forget { .. } })
             continue
         }
@@ -729,6 +728,7 @@ test "an update is installed only after its signature was checked" {
         assert w.e.update.view.stage == .Installed
     }
 }
+
 test "an update that goes wrong says what the window said" {
     let w = new_world()
     w.send(.CheckUpdate)
@@ -741,7 +741,6 @@ test "an update that goes wrong says what the window said" {
     w.answer(0, .Failed("The disk is full."))
     assert w.update.message == "The new version could not be downloaded. The disk is full."
 }
-
 
 test "an error page, an older version and a file from elsewhere install nothing" {
     let rows: [(u32, str, UpdateStage); 5] = [

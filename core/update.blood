@@ -82,7 +82,7 @@ fn Engine.install_update(mut e: Engine) {
     e.update.view.fraction = 0.0
     e.update_stage(.Downloading, "Getting the new version")
     let dir = e.update_dir()
-    e.run(.UpdateFolder { dir })
+    e.run(.Folder { dir, owner: .UpdateFile })
 }
 
 fn Engine.update_failed(mut e: Engine, message: str) {
