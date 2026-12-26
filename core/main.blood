@@ -42,40 +42,25 @@ fn watch_signals(opened: Result<std.sys.SignalWatcher, std.sys.IoError>, to: std
 }
 
 /// Reads one saved file. A damaged one is put aside, and `trouble` says where it is now.
-fn load_text(path: str, label: str, ms: u64, mut trouble: Vec<Problem>, read: str -> bool from { read }) needs { std.sys.Fs } {
-    let good = match read_saved(path) {
-        .Missing => true
+fn load_file<T>(path: str, label: str, mut trouble: Vec<Problem>, read: str -> Option<T> from { read }) -> Option<T>
+    needs { std.sys.Fs, std.sys.Clock } {
+    let found: Option<T> = match read_saved(path) {
+        .Missing => return .None
         .Text(text) => read(text)
-        .Damaged => false
+        .Damaged => .None
     }
-    if !good { trouble.push(damaged_problem(label, set_aside(path, ms) ?? "")) }
+    if found is .None { trouble.push(damaged_problem(label, set_aside(path, now().ms.to_u64()) ?? "")) }
+    found
 }
 
 fn load(hello: Hello) -> Start needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    let settings = default_settings(hello.download_dir)
-    let records: Vec<Saved> = []
     let problems: Vec<Problem> = []
-    let ms = now().ms.to_u64()
-    load_text(path_in(hello.data_dir, "settings.json"), "Settings", ms, mut problems) { text =>
-        try {
-            settings = read_settings(text, hello.download_dir)?
-            true
-        } catch { Damaged { .. } => false }
-    }
-    load_text(path_in(hello.data_dir, "history.json"), "Download history", ms, mut problems) { text =>
-        try {
-            records = read_history(text)?
-            true
-        } catch { Damaged { .. } => false }
-    }
-    let queue: Vec<Plan> = []
+    let dir = hello.download_dir.clone()
+    let settings = load_file(path_in(hello.data_dir, "settings.json"), "Settings", mut problems) { text => (try read_settings(text, dir)).ok() }
+        ?? default_settings(dir)
+    let records = load_file(path_in(hello.data_dir, "history.json"), "Download history", mut problems) { text => (try read_history(text)).ok() } ?? []
     let queue_path = path_in(hello.data_dir, "queue.json")
-    load_text(queue_path, "The queue", ms, mut problems) { text =>
-        try {
-            queue = read_queue(text)?
-            true
-        } catch { Damaged { .. } => false }
-    }
+    let queue = load_file(queue_path, "The queue", mut problems) { text => (try read_queue(text)).ok() } ?? []
     // Gone before the first of them starts, so that one that brings the core down does it once.
     if (try std.sys.Fs.remove(queue_path)).is_err() { queue = [] }
     Start { hello: hello.clone(), settings, records, queue, problems, salt: random_bits() }
