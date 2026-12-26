@@ -52,13 +52,18 @@ pub fn read_offers(item: std.json.DocNode) -> Vec<Offer> {
     let .Some(list) = item.get("formats") else { return out }
     if !list.is_array() { return out }
     let left = list.len()
-    while left > 0 && out.len() < MAX_FORMATS {
+    // Of sound, and of what has a picture.
+    let kept: [u64; 2] = [0, 0]
+    while left > 0 {
         left -= 1
         let .Some(f) = list.at(left) else { break }
         // A codec yt-dlp does not know may be there. Only "none" says that it is not.
         let has_video = text_of(f, "vcodec") != "none"
         let has_audio = text_of(f, "acodec") != "none"
         if !has_video && !has_audio { continue }
+        let kind: u64 = if has_video { 1 } else { 0 }
+        if kept[kind] == MAX_FORMATS { continue }
+        kept[kind] += 1
         let exact = positive(f, "filesize") > 0.0
         let rate = if !has_video && positive(f, "abr") > 0.0 { positive(f, "abr") } else { positive(f, "tbr") }
         let channels = if positive(f, "audio_channels") > 0.0 { positive(f, "audio_channels") } else { 2.0 }
