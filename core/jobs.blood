@@ -170,7 +170,7 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
         let _ = prepare_dirs(base, f.plan.subfolder, f.work) catch { e => return .Failed(folder_problem(e)) }
         meter.begin_again()
         let again = f.clone()
-        if gaps { again.args.push(WITH_GAPS.clone()) }
+        if gaps { for a in WITH_GAPS { again.args.push(a.clone()) } }
         ran = run_yt_dlp(again, work, mut meter, "", back, on)
     }
     match ran.end {

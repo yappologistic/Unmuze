@@ -76,8 +76,9 @@ pub fn inspect_args(link: Link, ffmpeg: str, version: str) -> Vec<str> {
 /// saves asking the site a second time.
 pub fn info_args(path: str) -> [str; 2] { ["--load-info-json", path.clone()] }
 
-/// For a stream that lacks a piece at the source as well. Undoes what `download_args` says.
-pub const WITH_GAPS: str = "--skip-unavailable-fragments"
+/// For a stream that lacks a piece at the source as well. Undoes what `download_args` says. With
+/// several pieces at once, yt-dlp may look for a file it has used up when it leaves one out.
+pub const WITH_GAPS: [str; 3] = ["--skip-unavailable-fragments", "--concurrent-fragments", "1"]
 
 /// How yt-dlp ends when `--break-match-filters` refuses the item.
 pub const REJECTED: i64 = 101
