@@ -214,7 +214,9 @@ fn second(look: &Look, item: &Download) -> Vec<El> {
     let format = if columns && !running { "" } else { &*format };
     let about = facts([format, &item.creator, &item.playlist_label], quiet);
     // Where there is no room, the figures alone say that it downloads.
-    let says = sign.is_some() || running && (columns || !is_measured(item.status));
+    // What merely waits its turn needs no word, what waits for something does.
+    let held = item.status == Status::Waiting && item.message != "Waiting";
+    let says = sign.is_some() || held || running && (columns || !is_measured(item.status));
     let said = says.then(|| {
         let said = uncut(&*item.message, font, ink).key("message");
         beside(6.0).children(sign).child(said)
