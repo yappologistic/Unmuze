@@ -36,7 +36,7 @@ const NAME: f32 = 92.0;
 /// The same beside a few general words, which need more room than figures.
 const SHORT: f32 = 76.0;
 const KIND: f32 = 48.0;
-pub(super) const SIZE: f32 = 96.0;
+pub(super) const SIZE: f32 = 100.0;
 
 /// A row of the page that is pressed.
 pub(super) fn pressed(look: &Look, height: f32, on: bool) -> El {

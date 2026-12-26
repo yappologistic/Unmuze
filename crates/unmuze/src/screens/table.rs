@@ -116,10 +116,8 @@ mod tests {
     #[test]
     fn every_figure_is_as_wide_as_any_other() {
         for font in [type_scale::SECOND, type_scale::META] {
-            let widths = widths(
-                figures(font),
-                (0..10).map(|figure| figure.to_string().repeat(8)).collect(),
-            );
+            let rows = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map(|one| one.repeat(8));
+            let widths = widths(figures(font), &rows.each_ref().map(|row| &**row));
             assert!(
                 widths.iter().all(|width| (width - widths[0]).abs() < 0.01),
                 "{widths:?}"
@@ -139,7 +137,7 @@ mod tests {
             (queue::RATE, "1023 KB/s"),
             (queue::RATE, "88:08:08 left"),
         ] {
-            let width = widths(figures(type_scale::SECOND), vec![longest.into()])[0];
+            let width = widths(figures(type_scale::SECOND), &[longest])[0];
             assert!(width <= column, "{longest} is {width} wide in {column}");
         }
     }
