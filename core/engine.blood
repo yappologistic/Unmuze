@@ -156,7 +156,7 @@ pub fn Engine.new() -> Engine {
         tasks: []
         slots: Vec.filled(DOWNLOAD_SLOTS, 0)
         dropped: []
-        tally: Tally { saved: 0, failed: 0 }
+        tally: Tally { batch: 1, saved: 0, failed: 0 }
         tools: ToolState.new()
         update: UpdateState.new()
     }
@@ -273,7 +273,7 @@ fn Engine.flush(mut e: Engine) -> Vec<Effect> {
     if d.queue {
         e.trim_finished()
         for t in mut e.tasks { t.unsent = false }
-        e.say(.Queue(queue_view(e.rows)))
+        e.say(.Queue(queue_view(e.rows, e.tally.ended())))
     }
     if d.library { e.say(.Library(library_view(e.records, e.filter, e.missing, e.now.ms, e.hello.utc_offset))) }
     if d.settings { e.say(.Settings(settings_view(e.settings, e.hello.download_dir))) }

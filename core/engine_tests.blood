@@ -20,6 +20,8 @@ struct World {
     disk: Map<str, str>
     /// How many `progress` messages were sent.
     steps: u64
+    /// How far all of it is, by the last of them.
+    total: f64
 }
 
 fn hello() -> Hello {
@@ -42,7 +44,7 @@ fn bare_world() -> World {
         calls: []
         last_call: 0
         draft: DraftState.new(default_settings("")).view()
-        queue: queue_view([])
+        queue: queue_view([], 0)
         library: library_view([], Engine.new().filter, Set.new<str>(), 0, 0)
         settings: settings_view(default_settings(""), "")
         tools: ToolState.new().view
@@ -51,6 +53,7 @@ fn bare_world() -> World {
         stopped: Set.new()
         disk: Map.new()
         steps: 0
+        total: 0.0
     }
     let out = w.e.start(Start { hello: hello(), settings: default_settings("/music"), records: [], problems: [], salt: 7 }, w.now)
     w.take(move out)
@@ -63,6 +66,7 @@ fn World.take(mut w: World, move effects: Vec<Effect>) {
             .Say(.Queue(q)) => w.queue = move q
             .Say(.Progress(p)) => {
                 w.steps += 1
+                w.total = p.total
                 assert (w.queue.items.any { r => r.id == p.id })
                 for r in mut w.queue.items {
                     if r.id != p.id { continue }
@@ -383,6 +387,39 @@ test "a longer queue starts in order, and a changed limit counts at once" {
     w.end_job(w.job({ j => j is .Download(_) }), 0)
     w.end_job(w.job({ j => j is .Download(_) }), 0)
     assert downloads(w.jobs) == 1
+}
+
+test "the bar of a list only goes forward, and what worked at a second try did not fail" {
+    let w = new_world()
+    w.queue_list()
+    let last = 0.0
+    for i in 0..6u64 {
+        for part in [0.2f64, 0.9] {
+            w.step(w.job({ j => j is .Download(_) }), part)
+            w.pass(STEP_NS)
+            assert w.total > last && w.total < 1.0
+            last = w.total
+        }
+        w.end_job(w.job({ j => j is .Download(_) }), if i == 0 { 2 } else { 0 })
+        assert w.queue.active == 0 || w.queue.fraction >= last
+        // The one that failed is wanted again before the others are done.
+        if i == 1 {
+            w.send(.Retry { id: w.e.rows[0].id.clone() })
+            last = w.queue.fraction
+        }
+    }
+    assert w.notices.is_empty()
+    w.end_job(w.job({ j => j is .Download(_) }), 0)
+    assert w.notices.len() == 1 && w.notices[0].message == "6 items saved" && w.queue.fraction == 0.0
+    // One that failed in an earlier list is not taken from the count of this one.
+    for _ in 0..2u64 {
+        w.queue_one()
+        w.end_job(w.job({ j => j is .Download(_) }), 2)
+    }
+    w.queue_list()
+    w.end_job(w.job({ j => j is .Download(_) }), 2)
+    w.send(.Retry { id: w.e.rows[6].id.clone() })
+    assert w.e.tally.failed == 1
 }
 
 test "a cancelled download is over at once, but its place is free only when the program is gone" {

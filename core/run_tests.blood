@@ -87,7 +87,7 @@ fn Running.last_queue(r: Running) -> Queue {
         i -= 1
         if r.said[i] is .Queue(q) { return q.clone() }
     }
-    queue_view([])
+    queue_view([], 0)
 }
 
 /// Closes the input and waits for the end. The answer is how long that took, in milliseconds.

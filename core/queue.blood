@@ -19,6 +19,8 @@ pub struct Task {
     sent_ns: u64
     /// A step was held back and goes out when its time has come.
     unsent: bool
+    /// The `Tally.batch` that counts its end.
+    batch: u64
 }
 
 /// A download that was cancelled and taken off the list before its program was gone.
@@ -31,8 +33,13 @@ struct Dropped {
 /// Counts since the queue was last empty, for one message at the end.
 @derive(Copy, Eq, Show)
 pub struct Tally {
+    batch: u64
     saved: u64
     failed: u64
+}
+
+fn Tally.ended(t: Tally) -> u64 {
+    t.saved + t.failed
 }
 
 fn Engine.start_draft(mut e: Engine) {
@@ -48,7 +55,7 @@ fn Engine.start_draft(mut e: Engine) {
     for plan in plans {
         let id = e.new_id()
         rows.push(waiting_row(id, plan))
-        tasks.push(Task { plan: plan.clone(), order: e.new_run(), run: 0, sent_ns: 0, unsent: false })
+        tasks.push(Task { plan: plan.clone(), order: e.new_run(), run: 0, sent_ns: 0, unsent: false, batch: 0 })
     }
     // Newest first. Inside a playlist its own order is kept.
     rows.append_move(std.mem.take(mut e.rows))
@@ -147,7 +154,7 @@ fn Engine.send_progress(mut e: Engine, at: u64) {
     e.tasks[at].unsent = false
     // The whole list goes out in this turn anyway.
     if e.dirty.queue { return }
-    let total = queue_fraction(e.rows)
+    let total = queue_fraction(e.rows, e.tally.ended())
     e.say(.Progress(Progress {
         id: e.rows[at].id.clone()
         status: e.rows[at].status
@@ -210,15 +217,17 @@ fn Engine.finish_row(mut e: Engine, at: u64, status: Status, why: Option<Problem
     e.dirty.queue = true
     if status == .Completed { e.tally.saved += 1 }
     if status == .Failed { e.tally.failed += 1 }
+    e.tasks[at].batch = e.tally.batch
     if active_count(e.rows) == 0 { e.sum_up(at) }
 }
 
 /// One message when the last download has ended, not one for each item of a playlist.
 fn Engine.sum_up(mut e: Engine, last: u64) {
-    let t = std.mem.replace(mut e.tally, Tally { saved: 0, failed: 0 })
+    let t = e.tally
+    e.tally = Tally { batch: t.batch + 1, saved: 0, failed: 0 }
     let title = e.rows[last].title.clone()
     let id = e.rows[last].id.clone()
-    if t.saved + t.failed == 0 { return }
+    if t.ended() == 0 { return }
     if t.failed == 0 && t.saved == 1 && e.rows[last].status == .Completed {
         return e.notice(.Success, "Saved \"$title\"", "", .Some(.OpenFile { id }))
     }
@@ -282,6 +291,8 @@ fn Engine.cancel_row(mut e: Engine, at: u64) {
 fn Engine.retry(mut e: Engine, id: str) {
     let .Some(at) = e.row_of(id) else { return }
     if !can_retry(e.rows[at].status) { return }
+    // It is wanted again, so it has not failed yet.
+    if e.rows[at].status == .Failed && e.tasks[at].batch == e.tally.batch { e.tally.failed -= 1 }
     let fresh = waiting_row(id, e.tasks[at].plan)
     e.rows[at] = move fresh
     e.tasks[at].order = e.new_run()
