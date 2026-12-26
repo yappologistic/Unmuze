@@ -3,9 +3,6 @@ namespace unmuze_core
 /// How long a read waits before it looks at the stop flag again.
 const LOOK_NS: u64 = 50_000_000
 
-/// The same while the program still reads its input.
-const FEED_NS: u64 = 2_000_000
-
 /// A program that has ended may leave a child of its own holding the pipe. After this many looks
 /// its output counts as complete.
 const LINGER_LOOKS: u64 = 10
@@ -139,12 +136,12 @@ pub fn Launcher.new(path: str) -> Launcher needs { std.sys.Env, std.sys.Random }
     }
 }
 
-/// One program to run. `input` is all it can read.
+/// One program to run. It has nothing to read: on Windows a write to one that does not read waits
+/// until it does, and no stop or limit would be seen.
 pub struct Program {
     pub path: str
     pub args: Vec<str>
     pub cwd: str = ""
-    pub input: str = ""
     pub limit_ns: u64
     pub slot: u64
 }
@@ -171,8 +168,7 @@ pub fn run_program(p: Program, on: Launcher, on_out: [u8] -> bool from { on_out 
     let said = std.bytes.Bytes.new()
     let temp = on.temp_of(p.slot)
     defer remove_soon(temp)
-    let opts = std.sys.SpawnOptions { stdin: if p.input.is_empty() { .Null } else { .Pipe }, ..std.sys.SpawnOptions.piped() }
-    let started = try std.sys.spawn_io(command_of(p, on, temp), opts)
+    let started = try std.sys.spawn_io(command_of(p, on, temp), std.sys.SpawnOptions { stdin: .Null, ..std.sys.SpawnOptions.piped() })
     let .Ok(child) = move started else {
         return Ran { end: .NotStarted, out: move said, err: "" }
     }
@@ -180,18 +176,6 @@ pub fn run_program(p: Program, on: Launcher, on_out: [u8] -> bool from { on_out 
     child.abort()
     let err = std.text.from_utf8_lossy(said.view_of())
     Ran { end, out: std.bytes.Bytes.new(), err }
-}
-
-/// Gives a program what fits of its input. True when it has all of it, or wants no more.
-fn feed(mut child: std.sys.IoChild, input: str, mut fed: u64) -> bool needs { std.sys.Process } {
-    while fed < input.len() {
-        match try child.write_some(std.bytes.of_str(input)[fed..input.len()]) {
-            .Ok(n) => fed += n
-            .Err(e) => if e.kind == std.sys.IoKind.WouldBlock { return false } else { break }
-        }
-    }
-    child.close_stdin()
-    true
 }
 
 fn done(exit: std.sys.Exit) -> RunEnd {
@@ -206,8 +190,6 @@ fn follow(
     on_out: [u8] -> bool from { on_out },
 ) -> RunEnd needs { std.sys.Process, std.sys.Clock } {
     let deadline = std.sys.Clock.now().saturating_add(p.limit_ns)
-    let fed: u64 = 0
-    let hungry = !p.input.is_empty()
     let buf = std.bytes.Bytes.new()
     let out_open = true
     let err_open = true
@@ -221,11 +203,10 @@ fn follow(
             if over is .Some(code) { return done(code) }
             continue
         }
-        if hungry { hungry = !feed(mut child, p.input, mut fed) }
         let quiet = true
         if out_open {
             buf.clear()
-            match try child.read_stdout_within(mut buf, if hungry { FEED_NS } else { LOOK_NS }) {
+            match try child.read_stdout_within(mut buf, LOOK_NS) {
                 .Ok(n) => {
                     if n == 0 { out_open = false } else {
                         quiet = false

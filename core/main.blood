@@ -167,6 +167,9 @@ pub fn main() {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         // A window that is gone is seen when writing fails, not by being killed.
         std.sys.Process.ignore_sigpipe()
+        // Only the first thread may read the environment. Before the channels too: a list that grows
+        // after 128 KiB are in use makes the runtime keep freed blocks of up to 32 MiB for good.
+        let on = Launcher.new(std.sys.Env.var("PATH") ?? "")
         // Before the first thread, so that every one of them leaves the signals to the watcher.
         let signals = try std.sys.Signals.open([.Int, .Term, .Hup])
         let inputs = std.sync.Channel.new<Input>(REPORTS)
@@ -177,8 +180,6 @@ pub fn main() {
             download: std.sync.Channel.new<Job>(0)
             tools: std.sync.Channel.new<Job>(0)
         }
-        // Only the first thread may read the environment.
-        let on = Launcher.new(std.sys.Env.var("PATH") ?? "")
         scope {
             let reader = fork { read_input(sink) }
             let disk = fork { work_lane(lanes.disk, sink, on) }

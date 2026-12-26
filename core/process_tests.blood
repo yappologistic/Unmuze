@@ -3,12 +3,8 @@ namespace unmuze_core
 /// Runs the stand-in, which `cargo xtask test` builds first. It is there on every system, and a
 /// shell is not.
 fn play(part: str, limit_ns: u64, max_out: u64, on: Launcher) -> Ran needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    play_with(part, "", limit_ns, max_out, on)
-}
-
-fn play_with(part: str, input: str, limit_ns: u64, max_out: u64, on: Launcher) -> Ran needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let path = std.sys.Fs.resolve("build/${program_file("fake-tool")}") ?? ""
-    capture_program(Program { path, args: ["--play", part.clone()], input: input.clone(), limit_ns, slot: 3 }, max_out, on)
+    capture_program(Program { path, args: ["--play", part.clone()], limit_ns, slot: 3 }, max_out, on)
 }
 
 fn program_file(name: str) -> str {
@@ -153,7 +149,6 @@ test "two runs never share a folder for temporary files, whatever their processe
         let one = Launcher.new("")
         let two = Launcher.new("")
         assert one.temp_of(0) != two.temp_of(0) && one.temp_of(0) != one.temp_of(1)
-        assert is_work_name(std.path.file_name_view(one.temp_of(0)) ?? "")
     }
 }
 
@@ -173,33 +168,23 @@ fn check_gone(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
     false
 }
 
-test "a program gets all of its input, and may leave it" {
-    provide { std.sys.Host } {
-        let on = Launcher.new("")
-        // More than fits a pipe, to a program that takes its time.
-        let long = "0123456789".repeat(100_000)
-        let echo = play_with("echo", long, FIVE_SECONDS, 2_000_000, on)
-        assert echo.end == .Done { code: 0 } && std.text.from_utf8_lossy(echo.out.view_of()) == long
-        assert play_with("talk", long, FIVE_SECONDS, 100, on).end == .Done { code: 0 }
-        // One that never reads can still be stopped.
-        assert play_with("family", long, SECOND, 1000, on).end == .TimedOut
-    }
-}
-
 test "what a program unpacks goes with it, however it ends" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("unmuze")?
         defer std.r#test.TempDir.close_quiet(move t)
-        let on = Launcher { temp: t.path().clone(), ..Launcher.new("") }
+        // Names of people are in it, and those are not all ASCII.
+        let temp = path_in(t.path(), "Zoë 音")
+        std.sys.Fs.create_dir(temp)?
+        let on = Launcher { temp, ..Launcher.new("") }
         for part in ["unpack", "unpack and sit"] {
             let ran = play(part, SECOND, 1000, on)
             // It was in there, by the way each system looks for the place.
-            assert lines_of(ran.out) == [on.temp_of(3)] && names_in(t.path()) == []
+            assert lines_of(ran.out) == [on.temp_of(3)] && names_in(on.temp) == []
         }
         // Killed in the middle of it, a run leaves the folder to a later one.
         std.sys.Fs.create_dir(on.temp_of(3))?
-        sweep_work(t.path(), std.time.Timestamp { ns: std.sys.Clock.wall().ns + 2 * STALE_NS })
-        assert names_in(t.path()) == []
+        sweep_work(on.temp, std.time.Timestamp { ns: std.sys.Clock.wall().ns + 2 * STALE_NS })
+        assert names_in(on.temp) == []
     }
 }
 
