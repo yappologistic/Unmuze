@@ -160,7 +160,7 @@ fn World.check(w: World) {
     // The window knows what is true now, but for steps that are held back a moment.
     assert w.draft == w.e.draft.view() && w.settings == settings_view(w.e.settings, "/music")
     assert w.library == library_view(w.e.records, w.e.filter, w.e.missing, w.now.ms, 0)
-    assert (w.tools == w.e.tools.view || w.e.tools.unsent) && (w.update == w.e.update.view || w.e.update.unsent)
+    assert (w.tools == w.e.tools.view || w.e.held.tools) && (w.update == w.e.update.view || w.e.held.update)
     let ended = w.e.rows.count { r => is_finished(r.status) }
     // A cancelled one stays until its program is gone.
     assert ended <= MAX_FINISHED + DOWNLOAD_SLOTS && w.e.dropped.len() <= DOWNLOAD_SLOTS

@@ -9,8 +9,6 @@ pub struct UpdateState {
     /// Nobody asked for this look: a failure is not worth a word.
     quiet: bool = false
     file: str = ""
-    sent_ns: u64 = 0
-    unsent: bool = false
 }
 
 /// Copies that are replaced by hand do not look at the start either.
@@ -104,7 +102,7 @@ fn Engine.update_file_reply(mut e: Engine, reply: HostReply) {
     match reply {
         .Progress { received, total } => {
             if total > 0 { e.update.view.fraction = std.num.clamp(received.to_f64() / total.to_f64(), 0.0, 1.0) }
-            if e.now.ns < e.update.sent_ns + STEP_NS { e.update.unsent = true } else { e.dirty.update = true }
+            if e.now.ns < e.bars_ns + STEP_NS { e.held.update = true } else { e.dirty.update = true }
         }
         .File { .. } => {
             let .Some(file) = e.wanted_file() else { return }

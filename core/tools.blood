@@ -133,8 +133,6 @@ pub struct ToolState {
     /// Something changed while a look was under way.
     look_again: bool = false
     install: Option<Install> = .None
-    sent_ns: u64 = 0
-    unsent: bool = false
 }
 
 /// The program to start, without a path when there is none.
@@ -340,13 +338,11 @@ fn Engine.end_install(mut e: Engine, move trouble: Option<Problem>) {
 
 /// Ten steps a second are enough for a bar.
 fn Engine.show_install(mut e: Engine) {
-    if e.now.ns < e.tools.sent_ns + STEP_NS { e.tools.unsent = true } else { e.dirty.tools = true }
+    if e.now.ns < e.bars_ns + STEP_NS { e.held.tools = true } else { e.dirty.tools = true }
 }
 
 /// What the page shows, filled in just before it is sent.
 fn Engine.tools_view(mut e: Engine) -> Tools {
-    e.tools.sent_ns = e.now.ns
-    e.tools.unsent = false
     e.tools.view.installing = e.tools.install is .Some(_)
     if e.tools.install.clone() is .Some(i) {
         let last = std.num.min(i.at, i.todo.len() - 1)

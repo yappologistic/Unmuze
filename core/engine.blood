@@ -91,6 +91,9 @@ pub struct Engine {
     now: Now = Now { ns: 0, ms: 0 }
     out: Vec<Effect> = []
     dirty: Dirty = Dirty {}
+    /// Steps of the tools and the update that came too soon after the last one, at `bars_ns`.
+    held: Dirty = Dirty {}
+    bars_ns: u64 = 0
     hello: Hello = Hello { app_version: "", data_dir: "", download_dir: "", os: "", arch: "", install: "", utc_offset: 0 }
     last_ms: u64 = 0
     salt: u64 = 0
@@ -184,8 +187,6 @@ pub fn Engine.tick(mut e: Engine, now: Now) -> Vec<Effect> {
     for i in 0..e.tasks.len() {
         if e.tasks[i].unsent && now.ns >= e.tasks[i].sent_ns + STEP_NS { e.send_progress(i) }
     }
-    if e.tools.unsent && now.ns >= e.tools.sent_ns + STEP_NS { e.dirty.tools = true }
-    if e.update.unsent && now.ns >= e.update.sent_ns + STEP_NS { e.dirty.update = true }
     for file in [SavedFile.Settings, SavedFile.History] {
         let s = e.saves[file.place()]
         if s.due != 0 && !s.busy && now.ns >= s.due { e.save(file) }
@@ -199,8 +200,7 @@ pub fn Engine.due(e: Engine) -> Option<u64> {
     for c in e.calls { first = std.num.min(first, c.until) }
     for t in e.tasks { if t.unsent { first = std.num.min(first, t.sent_ns + STEP_NS) } }
     for i in 0..e.rows.len() { if e.silent_at(i) is .Some(at) { first = std.num.min(first, at) } }
-    if e.tools.unsent { first = std.num.min(first, e.tools.sent_ns + STEP_NS) }
-    if e.update.unsent { first = std.num.min(first, e.update.sent_ns + STEP_NS) }
+    if e.held != (Dirty {}) { first = std.num.min(first, e.bars_ns + STEP_NS) }
     for s in e.saves {
         if s.due != 0 && !s.busy { first = std.num.min(first, s.due) }
     }
@@ -260,6 +260,11 @@ fn Engine.new_id(mut e: Engine) -> str {
 
 fn Engine.flush(mut e: Engine) -> Vec<Effect> {
     let d = std.mem.replace(mut e.dirty, Dirty {})
+    if d.tools || d.update || e.now.ns >= e.bars_ns + STEP_NS {
+        d = Dirty { tools: d.tools || e.held.tools, update: d.update || e.held.update, ..d }
+        e.held = Dirty {}
+    }
+    if d.tools || d.update { e.bars_ns = e.now.ns }
     if d.draft { e.say(.Draft(e.draft.view())) }
     if d.queue {
         e.trim_finished()
@@ -272,11 +277,7 @@ fn Engine.flush(mut e: Engine) -> Vec<Effect> {
         let view = e.tools_view()
         e.say(.Tools(move view))
     }
-    if d.update {
-        e.update.sent_ns = e.now.ns
-        e.update.unsent = false
-        e.say(.Update(e.update.view.clone()))
-    }
+    if d.update { e.say(.Update(e.update.view.clone())) }
     std.mem.take(mut e.out)
 }
 
