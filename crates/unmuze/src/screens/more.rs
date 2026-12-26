@@ -72,15 +72,14 @@ fn menu(look: &Look, key: &str, actions: Vec<Action>) -> El {
         } else {
             (scheme.on_surface, scheme.on_surface_variant)
         };
-        let row = menu_line(look, look.control(), look.raised(), ink)
+        menu_line(look, look.control(), look.raised(), ink)
             .key(format!("{key}/{index}"))
             .role("menuitem")
             .label(action.label)
             .on_press(|state: &mut State, _: &mut Tx| state.menu = None)
             .chain_on_press(action.press)
             .child(rune::icon(action.icon, 18.0).color(sign))
-            .child(line(action.label, type_scale::TEXT, ink).grow(1.0));
-        if index == 0 { row.autofocus() } else { row }
+            .child(line(action.label, type_scale::TEXT, ink).grow(1.0))
     });
     popup(look, key, Align::End, WIDTH, rune::col().children(lines))
         .role("menu")

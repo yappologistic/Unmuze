@@ -275,7 +275,7 @@ impl<'a> Select<'a> {
                 rune::el().size(18.0, 18.0)
             };
             let height = if detail.is_empty() { 32.0 } else { 48.0 };
-            let mut row = menu_line(look, height, fill, ink)
+            let row = menu_line(look, height, fill, ink)
                 .key(format!("{}/{index}", self.key))
                 .role("option")
                 .label(format!("{label} {detail}").trim_end())
@@ -286,9 +286,6 @@ impl<'a> Select<'a> {
                 })
                 .child(both)
                 .child(sign);
-            if on || (index == 0 && self.selected.is_none()) {
-                row = row.autofocus();
-            }
             list = list.child(row);
         }
         popup(look, &self.key, Align::Start, self.list_width(), list)

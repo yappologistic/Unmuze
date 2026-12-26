@@ -258,9 +258,8 @@ fn panel(look: &Look, library: &Library) -> El {
             })
             .map(|(platform, _)| (Some(*platform), platform_label(library, *platform)));
         let all = std::iter::once((None, "Any")).chain(some).collect();
-        let first = parts.is_empty();
         parts.push(choices(
-            (look, first),
+            look,
             ["platform", "Source"],
             all,
             now.platform,
@@ -268,25 +267,23 @@ fn panel(look: &Look, library: &Library) -> El {
         ));
     }
     if library.from_playlists > 0 || now.playlist.is_some() {
-        let first = parts.is_empty();
         parts.push(choices(
-            (look, first),
+            look,
             ["saves", "Kind"],
             SAVES.to_vec(),
             now.playlist,
             |filter, playlist| filter.playlist = playlist,
         ));
     }
-    let first = parts.is_empty();
     parts.push(choices(
-        (look, first),
+        look,
         ["dates", "When"],
         DATES.to_vec(),
         now.dates,
         |filter, dates| filter.dates = dates,
     ));
     parts.push(choices(
-        (look, false),
+        look,
         ["grouping", "Group by"],
         GROUPS.to_vec(),
         now.grouping,
@@ -300,9 +297,9 @@ fn panel(look: &Look, library: &Library) -> El {
 }
 
 /// One of a few, all of them in sight. The panel stays open, because what is asked for can be more
-/// than one thing. The keyboard begins in the `first`.
+/// than one thing.
 fn choices<T: Copy + PartialEq + 'static>(
-    (look, first): (&Look, bool),
+    look: &Look,
     [key, title]: [&'static str; 2],
     all: Vec<(T, &str)>,
     now: T,
@@ -318,7 +315,7 @@ fn choices<T: Copy + PartialEq + 'static>(
             surface
         };
         let outline = if on { fill } else { scheme.outline_variant };
-        let chip = radio(states(rune::row(), look, fill, ink), label, on)
+        radio(states(rune::row(), look, fill, ink), label, on)
             .key(format!("{key}/{index}"))
             .h(28.0)
             .px(12.0)
@@ -326,8 +323,7 @@ fn choices<T: Copy + PartialEq + 'static>(
             .radius(corner::CONTROL)
             .border(1.0, outline)
             .on_press(move |state: &mut State| filter(state, |filter| set(filter, value)))
-            .child(line(label, type_scale::SECOND, ink));
-        if on && first { chip.autofocus() } else { chip }
+            .child(line(label, type_scale::SECOND, ink))
     });
     rune::col()
         .w_full()

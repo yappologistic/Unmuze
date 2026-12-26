@@ -250,11 +250,16 @@ fn a_menu_opens_with_the_keyboard_at_its_first_line() {
     runtime.click("more/r2");
     settle(&mut runtime);
     assert_eq!(focused(&runtime), "more/r2/0");
-    // The filter opens at the first of what holds.
-    let mut runtime = open("library", (1120.0, 760.0));
-    runtime.click("filter");
-    settle(&mut runtime);
-    assert_eq!(focused(&runtime), "platform/0");
+    // The filter opens at what holds.
+    for (platform, at) in [(None, 0), (Some(Platform::SoundCloud), 2)] {
+        let mut runtime = open("library", (1120.0, 760.0));
+        let mut library = Library::clone(&runtime.state.core.library);
+        library.filter.platform = platform;
+        hear(&mut runtime, Event::Library(library));
+        runtime.click("filter");
+        settle(&mut runtime);
+        assert_eq!(focused(&runtime), format!("platform/{at}"));
+    }
 }
 
 /// The arrows go on from what holds.
