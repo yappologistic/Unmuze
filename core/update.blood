@@ -60,7 +60,6 @@ fn Engine.release_reply(mut e: Engine, reply: HostReply) {
     let release = read_release(body) catch { Damaged { .. } => return e.no_release() }
     if !is_newer(release.version, e.hello.app_version) {
         // One that was found before is not offered any more.
-        e.update.release = .None
         e.update.view.version = ""
         e.update.view.notes = ""
         e.update.view.can_install = false
@@ -75,7 +74,7 @@ fn Engine.release_reply(mut e: Engine, reply: HostReply) {
 
 fn Engine.install_update(mut e: Engine) {
     if e.update.view.stage is .Checking | .Downloading | .Installed { return }
-    if !e.update.view.can_install || e.update.release is .None {
+    if !e.update.view.can_install {
         let _ = e.ask(.Open, 30 * SECOND, .Open { target: RELEASE_PAGE })
         return
     }

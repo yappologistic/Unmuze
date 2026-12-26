@@ -447,7 +447,9 @@ fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
         e.dirty.draft = true
         match move end {
             .Found { what, info } => {
-                e.info = if info.is_empty() { .None } else { .Some(Info { url: source.clone(), text: info, until: e.now.ns + INFO_AGE }) }
+                // Of several items only the first is wanted, and yt-dlp would load them all.
+                let alone = if what is .Single(item) { item.alone } else { false }
+                e.info = if alone && !info.is_empty() { .Some(Info { url: source.clone(), text: info, until: e.now.ns + INFO_AGE }) } else { .None }
                 let _ = e.draft.finish(url, source, move what, e.settings)
             }
             .Failed(why) => {

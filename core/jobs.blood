@@ -66,7 +66,7 @@ pub fn Job.lane(j: Job) -> Lane {
 }
 
 pub enum InspectEnd {
-    /// `info` is the whole answer, if a download can start from it, or empty.
+    /// `info` is the whole answer, or empty when that is too long to keep.
     Found { what: Inspection, info: str }
     Failed(Problem)
     Stopped
@@ -144,9 +144,7 @@ fn inspect(program: str, args: Vec<str>, link: Link, on: Launcher) -> InspectEnd
         .Done { code } if code != 0 => .Failed(failure_from(ran.err, false))
         .Done { .. } => {
             let text = std.text.from_utf8_lossy(ran.out.view_of())
-            let what = read_inspection(text, link)
-            let alone = if what is .Single(item) { item.alone } else { false }
-            .Found { what, info: if alone && text.len() <= INFO_LIMIT { text } else { "" } }
+            .Found { what: read_inspection(text, link), info: if text.len() <= INFO_LIMIT { text } else { "" } }
         }
     }
 }
