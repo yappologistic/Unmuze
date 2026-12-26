@@ -302,7 +302,11 @@ fn Engine.message(mut e: Engine, move m: Msg) {
         .Cancel { id } => if e.row_of(id) is .Some(at) { e.cancel_row(at) }
         .CancelAll => for i in 0..e.rows.len() { e.cancel_row(i) }
         .Retry { id } => e.retry(id)
-        .Remove { id } => if e.row_of(id) is .Some(at) && !is_running(e.rows[at].status) { e.drop_row(at) }
+        .Remove { id } => if e.row_of(id) is .Some(at) && !is_running(e.rows[at].status) {
+            // It may be the last one that waited, and then the list is over.
+            e.cancel_row(at)
+            e.drop_row(at)
+        }
         .ClearFinished => e.clear_finished()
         .OpenFile { id } => e.aim(id, false)
         .OpenFolder { id } => e.aim(id, true)
