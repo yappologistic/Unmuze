@@ -196,6 +196,22 @@ fn a_link_is_looked_up_wherever_it_is_pasted() {
     );
 }
 
+/// After a link that did not work the keyboard is still in the field.
+#[test]
+fn a_second_link_takes_the_place_of_the_first() {
+    let mut window = window(SIZES[0], false, settings);
+    press(&mut window, Key::Command('l'), true);
+    rest(&mut window);
+    let links = ["https://youtu.be/one", "https://youtu.be/two"];
+    for link in links {
+        window.paste(link);
+        window.frame(FRAME);
+        assert_eq!(window.state.pages.link.text(), link);
+    }
+    let asked = links.map(|url| [Msg::SetUrl { url: url.into() }, Msg::Inspect]);
+    assert_eq!(sent(&window), asked.concat());
+}
+
 #[test]
 fn a_pasted_link_waits_when_the_settings_say_so() {
     let mut window = window(SIZES[0], false, |state| {

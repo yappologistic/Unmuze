@@ -9,6 +9,7 @@ use super::table::{figures, picture};
 use super::{Sent, playlist};
 use crate::app::{Page, State};
 use crate::icons;
+use crate::keys::link_in;
 use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
@@ -57,11 +58,17 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
 }
 
 fn typed(state: &mut State, tx: &mut Tx) {
+    let pasted = tx.input_cause() == Some(InputCause::Paste);
+    let added = state.pages.link.added().filter(|_| pasted);
+    // It takes the place of the link that is still there, as it does with the keyboard elsewhere.
+    if let Some(link) = added.and_then(link_in) {
+        state.pages.link.show(&link);
+    }
     if let Some(url) = state.pages.link.typed() {
         state.pages.starting = None;
         state.send(Msg::SetUrl { url });
         let at_once = state.auto_check();
-        if at_once && tx.input_cause() == Some(InputCause::Paste) {
+        if at_once && pasted {
             state.send(Msg::Inspect);
         }
     }
