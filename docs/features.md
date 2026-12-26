@@ -69,7 +69,8 @@ them, show them in their folder or get them again. Removing a record leaves the 
 | Ctrl+1 to Ctrl+5 | open a page |
 | Ctrl+, | open Settings |
 | Ctrl+B | fold or unfold the side |
-| Ctrl+A, Shift | in a playlist: choose all items, or with a press all between two of them |
+| Ctrl+A | in a playlist: choose all items |
+| Shift+Click | in a playlist: choose all between two items |
 | Arrows, Return, Delete | in the library: choose a record, open it, remove it |
 | Tab | go to the next control |
 | Esc | close what is open |

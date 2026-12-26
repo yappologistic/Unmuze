@@ -18,7 +18,7 @@ const KEYS: [(&str, &str); 12] = [
     ("Ctrl ,", "Open Settings"),
     ("Ctrl B", "Fold the side"),
     ("Ctrl A", "Choose all of a playlist"),
-    ("Shift", "Press a second item to choose all between"),
+    ("Shift Click", "Choose all between two items"),
     ("Delete", "Remove what is picked in the library"),
     ("Tab", "Next control"),
     ("Esc", "Close what is open"),
