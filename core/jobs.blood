@@ -203,8 +203,9 @@ fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.S
 
 fn folder_problem(e: DirError) -> Problem {
     match e {
-        .Missing => problem("The selected output folder is not available.", "Choose an existing folder you can write to.")
-        .Refused => problem("The output folder cannot be written to.", "Choose a different folder and try again.")
-        .Outside => problem("The playlist folder would save outside the selected folder.", "Rename the folder of that name, or choose a different one.")
+        // Another try saves to the same folder, so it is of no use to choose one in between.
+        .Missing => problem("The selected output folder is not available.", "Bring it back and try again, or look the link up again to choose another folder.")
+        .Refused => problem("The output folder cannot be written to.", "Check your rights there and try again, or look the link up again to choose another folder.")
+        .Outside => problem("The playlist folder would save outside the selected folder.", "Rename the folder of that name in there, then try again.")
     }
 }
