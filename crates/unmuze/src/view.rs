@@ -18,7 +18,7 @@ use crate::type_scale;
 use crate::widgets::{self, Button, EDGE, Kind, floating, line, words};
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let zoom = theme::zoom(state.scale());
+    let zoom = theme::share(state.scale(), 80, 150);
     cx.zoom(zoom);
     let look = &*state.look_around(&Around::of(cx));
     let scheme = &look.scheme;
