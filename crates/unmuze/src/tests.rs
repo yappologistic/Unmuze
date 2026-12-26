@@ -12,6 +12,7 @@ use unmuze_link::protocol::{
 };
 
 use crate::app::{Ask, Dead, Page, State};
+use crate::bridge::IN_USE;
 use crate::scenes;
 use crate::screens::fixtures;
 use crate::screens::settings::Section;
@@ -533,9 +534,25 @@ fn a_question_and_a_core_that_stopped_cover_the_window() {
         window.frame(FRAME);
         window.drop_text("https://youtu.be/x", Some((600.0, 300.0)));
         window.frame(FRAME);
+        press(&mut window, Key::Command('k'), true);
+        assert!(window.state.palette.is_none());
         assert_eq!(window.state.page, Page::Settings);
         assert_eq!(sent(&window), []);
     }
+}
+
+#[test]
+fn the_way_on_is_in_sight_in_the_smallest_window_with_the_largest_text() {
+    let mut window = window(SIZES[2], false, |state| {
+        settings(state);
+        state.died(Dead {
+            message: IN_USE.to_owned(),
+            detail: "The core said a long line before it ended.\n".repeat(9),
+        });
+    });
+    rest(&mut window);
+    let [_, y, _, high] = rect(&window, "stopped");
+    assert!(y >= 0.0 && y + high <= SIZES[2].1, "{y} {high}");
 }
 
 /// The field to search in comes with the first file, and does not take the keyboard then.

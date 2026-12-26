@@ -31,7 +31,7 @@ const MAX_WAITING: usize = 256;
 const MAX_NOTICES: usize = 32;
 /// How long the start waits for an Unmuze that is about to end. Its core gets three seconds.
 const PATIENCE: Duration = Duration::from_secs(5);
-const IN_USE: &str = "Another Unmuze is open and works with the same library. Close it first. If you \
+pub(crate) const IN_USE: &str = "Another Unmuze is open and works with the same library. Close it first. If you \
     cannot see it, sign out of the computer and in again.";
 
 /// The data folder, from the moment the program knows that it is the first one until its core starts.
