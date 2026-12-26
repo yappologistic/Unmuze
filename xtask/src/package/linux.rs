@@ -29,37 +29,24 @@ pub(super) fn package(root: &Path) -> Result {
 fn tree(root: &Path, dir: &Path, programs: &Programs, kind: &str) -> Result {
     fresh_dir(dir)?;
     let share = dir.join("usr/share");
-    let linux = root.join("packaging/linux");
     install_programs(programs, &dir.join("usr/lib/unmuze"), kind)?;
     make_dir(&dir.join("usr/bin"))?;
     link("../lib/unmuze/unmuze", &dir.join("usr/bin/unmuze"))?;
-    install(
-        &linux.join("Unmuze.desktop"),
-        &share.join("applications/Unmuze.desktop"),
-        0o644,
+    let put = |from: &str, to: &str| install(&root.join(from), &share.join(to), 0o644);
+    let about = "metainfo/io.github.yappologistic.Unmuze.metainfo.xml";
+    put(
+        "packaging/linux/Unmuze.desktop",
+        "applications/Unmuze.desktop",
     )?;
-    install(
-        &linux.join("metainfo.xml"),
-        &share.join("metainfo/io.github.yappologistic.Unmuze.metainfo.xml"),
-        0o644,
-    )?;
-    install(
-        &root.join("LICENSE"),
-        &share.join("doc/unmuze/copyright"),
-        0o644,
-    )?;
-    install(
-        &root.join("THIRD_PARTY_NOTICES.md"),
-        &share.join("doc/unmuze/THIRD_PARTY_NOTICES.md"),
-        0o644,
+    put("packaging/linux/metainfo.xml", about)?;
+    put("LICENSE", "doc/unmuze/copyright")?;
+    put(
+        "THIRD_PARTY_NOTICES.md",
+        "doc/unmuze/THIRD_PARTY_NOTICES.md",
     )?;
     for size in [32, 128, 256, 512] {
-        let icon = root.join(format!("assets/icon/{size}.png"));
-        install(
-            &icon,
-            &share.join(format!("icons/hicolor/{size}x{size}/apps/unmuze.png")),
-            0o644,
-        )?;
+        let icon = format!("icons/hicolor/{size}x{size}/apps/unmuze.png");
+        put(&format!("assets/icon/{size}.png"), &icon)?;
     }
     Ok(())
 }
