@@ -349,7 +349,8 @@ fn a_server_that_drips_holds_nobody() {
     assert!(error.contains("stopped answering"), "{error}");
     let error = server.file("/head", &dest("drips"), 1000).unwrap_err();
     assert!(error.contains("stopped answering"), "{error}");
-    assert!(begin.elapsed() < STALL * 8);
+    // Each would last ten seconds.
+    assert!(begin.elapsed() < Duration::from_secs(8));
 }
 
 /// Accepts and never answers: neither the handshake nor anything else gets anywhere.
