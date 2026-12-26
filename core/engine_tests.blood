@@ -812,6 +812,12 @@ test "a step is no answer to a question that has none" {
     assert w.notices.len() == 1 && w.notices[0].tone == .Success
 }
 
+test "a folder that was emptied in the settings becomes the usual one" {
+    let w = new_world()
+    w.send(.SetSettings(Settings { theme: "dark", default_output_folder: "", ..default_settings("/x") }))
+    assert w.settings.settings.default_output_folder == "/music" && w.settings.settings.theme == "dark"
+}
+
 test "changes in quick succession are written once" {
     let w = new_world()
     for theme in ["dark", "light", "dark"] { w.send(.SetSettings(Settings { theme: theme.clone(), ..default_settings("/music") })) }
