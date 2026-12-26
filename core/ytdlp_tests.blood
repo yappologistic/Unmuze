@@ -249,7 +249,7 @@ test "no line can break the meter or move it out of range" (seed: u64, mut t: st
 test "errors of yt-dlp become words a person can use" {
     let access = "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits."
     let missing = "No downloadable video was found at this URL."
-    let unknown = "yt-dlp could not read this URL. Update managed tools and try again."
+    let unknown = "yt-dlp could not read this URL. Update the media tools and try again."
     let gone = "This media is not available. It may have been removed."
     let rows: [(str, str); 33] = [
         ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),

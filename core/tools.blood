@@ -78,7 +78,7 @@ fn set_up_tool(asset: Asset, tools_dir: str, temp: str, on: Launcher) -> Option<
     }
     if ready.is_err() || (try std.sys.Fs.rename(temp, path)).is_err() {
         let _ = try std.sys.Fs.remove(temp)
-        return .Some(problem("The managed tool could not be saved.", "Check app data folder permissions and try again."))
+        return .Some(problem("The downloaded tool could not be saved.", "Check app data folder permissions and try again."))
     }
     keep_only(path_in(tools_dir, tool_name(asset.tool)), asset.version)
     keep_only(tool_dir(tools_dir, asset), asset.executable)
@@ -220,8 +220,8 @@ fn Engine.install_tools(mut e: Engine) {
             // The one on the system does its work. The other can still be fetched.
             if now.ready { continue }
             e.tools.view.problem = .Some(problem(
-                "Managed media tools are not available for this platform.",
-                "Install yt-dlp and FFmpeg manually, then make sure they are on your PATH.",
+                "Unmuze has no media tools for this system.",
+                "Install yt-dlp and FFmpeg yourself, then make sure they are on your PATH.",
             ))
             return
         }
@@ -244,7 +244,7 @@ fn Engine.tool_folder_made(mut e: Engine, ok: bool) {
     if i.stopped { return e.end_install(.None) }
     if !ok {
         return e.end_install(.Some(problem(
-            "Managed tools could not be installed.",
+            "The media tools could not be installed.",
             "Check app data folder permissions and try again.",
         )))
     }
@@ -273,14 +273,14 @@ fn Engine.tool_reply(mut e: Engine, reply: HostReply) {
             }
             e.run(.Forget { path: temp })
             e.end_install(.Some(problem(
-                "The managed tool failed verification.",
+                "The downloaded tool failed its check.",
                 "The downloaded file did not match the pinned checksum, so it was not installed.",
             )))
         }
         _ => {
             e.run(.Forget { path: temp })
             e.end_install(if i.stopped { .None } else {
-                .Some(problem("The managed tool could not be downloaded.", "Check your internet connection and your free disk space, then try again."))
+                .Some(problem("The media tool could not be downloaded.", "Check your internet connection and your free disk space, then try again."))
             })
         }
     }
