@@ -53,11 +53,7 @@ priv fn line_of(n: std.json.DocNode, key: str) -> str {
 
 /// The first of `keys` that says something.
 priv fn first_line(n: std.json.DocNode, keys: [str]) -> str {
-    for k in keys {
-        let text = line_of(n, k)
-        if !text.is_empty() { return text }
-    }
-    ""
+    first_of([line_of(n, k) for k in keys])
 }
 
 /// Seconds, whole or not. Longer than a year is a mistake.

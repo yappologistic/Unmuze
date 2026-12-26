@@ -303,17 +303,6 @@ priv fn list_title(list: MediaList) -> str {
     if list.title.is_empty() { "Playlist" } else { list.title.clone() }
 }
 
-priv fn entry_view(e: ListEntry, selected: bool) -> Entry {
-    Entry {
-        index: e.index,
-        title: e.title.clone(),
-        creator: e.creator.clone(),
-        duration: duration_label(e.duration),
-        thumbnail: e.thumbnail.clone(),
-        selected,
-    }
-}
-
 /// The page as the window shows it.
 pub fn DraftState.view(d: DraftState) -> Draft {
     let single = d.stage is .Single { .. }
@@ -329,19 +318,18 @@ pub fn DraftState.view(d: DraftState) -> Draft {
         .Checking => stage = .Checking
         .Single { item, .. } => {
             stage = .Single
-            media = .Some(Media {
-                title: item.title.clone(),
-                creator: item.creator.clone(),
-                duration: duration_label(item.duration),
-                thumbnail: item.thumbnail.clone(),
-            })
+            let MediaItem { title, creator, duration, thumbnail, .. } = item.clone()
+            media = .Some(Media { title, creator, duration: duration_label(duration), thumbnail })
         }
         .Playlist(list) => {
             stage = .Playlist
             let entries: Vec<Entry> = []
             let seconds: u64 = 0
-            for e in list.entries { seconds = seconds.saturating_add(e.duration ?? 0) }
-            for i in 0..list.entries.len() { entries.push(entry_view(list.entries[i], d.chosen[i])) }
+            for i in 0..list.entries.len() {
+                let ListEntry { index, title, creator, duration, thumbnail, .. } = list.entries[i].clone()
+                seconds = seconds.saturating_add(duration ?? 0)
+                entries.push(Entry { index, title, creator, duration: duration_label(duration), thumbnail, selected: d.chosen[i] })
+            }
             playlist = .Some(Playlist {
                 title: list.title.clone(),
                 creator: list.creator.clone(),

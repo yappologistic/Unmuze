@@ -302,20 +302,13 @@ fn Engine.sum_up(mut e: Engine, last: u64) {
 
 /// Runs at the end of a turn, so no row moves while the queue is walked.
 fn Engine.trim_finished(mut e: Engine) {
-    let ends: Vec<u64> = []
-    for i in 0..e.rows.len() { if is_finished(e.rows[i].status) { ends.push(e.tasks[i].order) } }
+    let ends = [e.tasks[i].order for i in 0..e.rows.len() if is_finished(e.rows[i].status)]
     if ends.len() <= MAX_FINISHED { return }
     ends.sort()
     let oldest_kept = ends[ends.len() - MAX_FINISHED]
-    let rows: Vec<Download> = []
-    let tasks: Vec<Task> = []
-    for i in 0..e.rows.len() {
-        if is_finished(e.rows[i].status) && e.tasks[i].order < oldest_kept && e.tasks[i].run == 0 { continue }
-        rows.push(e.rows[i].clone())
-        tasks.push(e.tasks[i].clone())
-    }
-    e.rows = move rows
-    e.tasks = move tasks
+    let stay = [i for i in 0..e.rows.len() if !is_finished(e.rows[i].status) || e.tasks[i].order >= oldest_kept || e.tasks[i].run != 0]
+    e.rows = [e.rows[i].clone() for i in stay]
+    e.tasks = [e.tasks[i].clone() for i in stay]
 }
 
 /// A program that is not gone yet may have saved its file, which belongs in the library.

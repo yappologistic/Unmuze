@@ -156,11 +156,9 @@ priv fn in_range(at: Option<Local>, dates: DateRange, today: i64) -> bool {
 /// Every word of the search is somewhere in the record.
 priv fn matches_query(record: Saved, words: Vec<str>) -> bool {
     if words.is_empty() { return true }
-    let creator = or_empty(record.creator)
-    let url = or_empty(record.url)
-    let playlist = or_empty(record.playlist_title)
-    let all = std.text.lower("${record.title}\n$creator\n$url\n${record.path}\n$playlist")
-    words.all { w => all.contains(w) }
+    let all: Vec<str> = [record.title.clone(), or_empty(record.creator), or_empty(record.url), record.path.clone(), or_empty(record.playlist_title)]
+    let text = std.text.lower(std.text.join(all, "\n"))
+    words.all { w => text.contains(w) }
 }
 
 /// "Road trip · 3 of 12", or empty.

@@ -236,11 +236,8 @@ pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
 
 /// The last part of a path of any system.
 priv fn file_name(path: str) -> str {
-    let start: u64 = 0
-    for i in 0..path.len() {
-        if path.byte(i) == '/' || path.byte(i) == '\\' { start = i + 1 }
-    }
-    path[start..].clone()
+    let parts = path.replace("\\", "/").split("/")
+    parts[parts.len() - 1].clone()
 }
 
 priv fn read_streams(list: std.json.DocNode) -> Vec<Stream> {
@@ -278,24 +275,16 @@ priv fn load_step(mut m: Meter, line: std.json.DocNode) -> Option<Step> {
     }
     let before: f64 = 0.0
     let own: f64 = 1.0
-    let sum: f64 = 0.0
+    let sum: f64 = 1.0
     let later: f64 = 0.0
-    let seen = false
-    for s in m.streams {
-        if s.id == id {
-            own = s.weight
-            seen = true
-        } else if seen {
-            later += s.bytes
-        } else {
-            before += s.weight
+    if m.streams.find_index({ s => s.id == id }) is .Some(now) {
+        own = m.streams[now].weight
+        sum = 0.0
+        for i in 0..m.streams.len() {
+            sum += m.streams[i].weight
+            if i < now { before += m.streams[i].weight }
+            if i > now { later += m.streams[i].bytes }
         }
-        sum += s.weight
-    }
-    if !seen {
-        before = 0.0
-        sum = 1.0
-        later = 0.0
     }
     let whole = (before + own * part) / sum * LOADING_SHARE
     if whole > m.fraction { m.fraction = whole }

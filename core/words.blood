@@ -11,6 +11,11 @@ pub fn text_of(n: std.json.DocNode, key: str) -> str {
     v.as_str() ?? ""
 }
 
+/// The first text that says something.
+pub fn first_of(texts: Vec<str>) -> str {
+    texts.find({ t => !t.is_empty() }) ?? ""
+}
+
 /// The text, or empty for none.
 pub fn or_empty(text: Option<str>) -> str {
     if text is .Some(t) { t.clone() } else { "" }

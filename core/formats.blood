@@ -61,13 +61,7 @@ pub fn format_label(mode: Mode, preset: str, format: Option<str>) -> str {
 }
 
 priv fn joined(parts: [str], between: str) -> str {
-    let out = ""
-    for p in parts {
-        if p.trim().is_empty() { continue }
-        if !out.is_empty() { out.push(between) }
-        out.push(p.trim())
-    }
-    out
+    std.text.join([p.trim().clone() for p in parts if !p.trim().is_empty()], between)
 }
 
 /// A text that says something: yt-dlp writes "none" and "unknown" for what is not there.
@@ -119,19 +113,11 @@ priv fn format_choice(f: std.json.DocNode, id: str, kind: Mode) -> Choice {
     }
     let bytes = if positive(f, "filesize") > 0.0 { positive(f, "filesize") } else { positive(f, "filesize_approx") }
     let label = if kind == .Audio {
-        let name = if !note.is_empty() { note.clone() } else if !audio.is_empty() { audio.clone() } else { "Audio" }
+        let name = first_of([note, audio.clone(), "Audio"])
         let codec = if audio == name { "" } else { audio.clone() }
         joined([name, codec, ext, rate_label(rate, "")], " · ")
     } else {
-        let name = if !note.is_empty() {
-            note.clone()
-        } else if !resolution.is_empty() {
-            resolution.clone()
-        } else if height > 0 {
-            "${height}p"
-        } else {
-            id.clone()
-        }
+        let name = first_of([note, resolution.clone(), if height > 0 { "${height}p" } else { "" }, id.clone()])
         let size = if resolution == name { "" } else { resolution.clone() }
         joined([name, size, ext, fps.clone(), rate_label(rate, "")], " · ")
     }
