@@ -56,7 +56,7 @@ If you have them already, Unmuze finds them on your `PATH`.
 4. Press **Download**. The file goes into the folder shown there.
 
 The Queue page shows what runs and what waits. The Library page keeps the last 100 downloads, to
-open them, show them in their folder or save them again.
+open them, show them in their folder or get them again.
 
 ## Update
 

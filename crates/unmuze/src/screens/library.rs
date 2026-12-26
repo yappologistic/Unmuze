@@ -469,7 +469,7 @@ fn menu(state: &State, look: &Look, deeds: &Deeds<'_>, record: &Record) -> El {
     };
     lines.push(deeds.copy_path());
     if record.has_source {
-        let again = Action::new(&icons::ROTATE_CCW, "Use the link again", use_again(record));
+        let again = Action::new(&icons::ROTATE_CCW, "Get it again", use_again(record));
         lines.extend([deeds.copy_link(), again]);
     }
     lines.push(deeds.remove(|id| Msg::RemoveRecord { id }));

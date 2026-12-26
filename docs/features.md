@@ -47,14 +47,14 @@ resolution, codecs and size. A playlist has no such list, since each item offers
 
 One to three downloads run at once, single items and playlist items alike. The page shows what runs
 now, how far it is and how long it will take, then what waits and what is finished. Each download can
-be stopped, and tried again when it failed. The line at the foot of the window says on every page how
+be stopped and tried again. The line at the foot of the window says on every page how
 far everything is; press it to get to the queue. The queue is not kept when Unmuze is closed; the
 library is.
 
 ## The library
 
 The last 100 downloads, on this computer only, as a list or as tiles. Search them, filter them, open
-them, show them in their folder or save them again. Removing a record leaves the file alone.
+them, show them in their folder or get them again. Removing a record leaves the file alone.
 
 ## Keys
 
