@@ -1,5 +1,7 @@
 //! The side, the line at the foot, and what is the same on every page.
 
+use unmuze_link::protocol::Queue;
+
 use super::*;
 
 /// The places stand below each other where there is room at the side, and else in a line at the foot.
@@ -395,4 +397,23 @@ fn the_window_starts_with_the_look_of_a_new_installation() {
         assert!(from.contains(&line), "{line}");
     }
     assert!(core.contains(&format!("\"{}\"", own.accent)));
+}
+
+/// The menu of a row goes with the row. Were it still open for the window, Escape would not reach
+/// a message, and it would be there again with the row.
+#[test]
+fn a_menu_goes_with_its_row_and_the_keyboard_stays() {
+    let mut window = window(SIZES[0], false, scene_named("queue"));
+    rest(&mut window);
+    window.click("more/d5");
+    rest(&mut window);
+    assert!(window.state.menu.is_some());
+    window.update(|state, tx| {
+        state.apply(Event::Queue(Queue::default()), tx);
+    });
+    rest(&mut window);
+    assert_eq!(window.state.menu, None);
+    let elements = window.elements();
+    let focused = elements.iter().find(|el| el.focused);
+    assert_eq!(focused.and_then(|el| el.key.as_deref()), Some("places/1"));
 }

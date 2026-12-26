@@ -1,5 +1,6 @@
 //! The whole window without a display: every scene is drawn, and what a person does is done to it.
 
+mod any;
 mod frame;
 mod palette;
 mod settings;

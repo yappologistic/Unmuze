@@ -8,6 +8,7 @@ use crate::activity;
 use crate::app::{Page, State};
 use crate::icons;
 use crate::keys::{self, Command};
+use crate::navigation::place_key;
 use crate::screens::settings::Section;
 use crate::theme::Look;
 use crate::type_scale;
@@ -34,6 +35,8 @@ pub(crate) struct Palette {
     edit: TextEdit,
     found: Vec<Entry>,
     at: usize,
+    /// Something had the keyboard before.
+    held: bool,
 }
 
 type Change = fn(&mut Settings);
@@ -303,6 +306,9 @@ impl State {
         }
         self.menu = None;
         self.search("");
+        if let Some(palette) = &mut self.palette {
+            palette.held = tx.focused().is_some();
+        }
         tx.focus_when_shown(FIELD, true);
     }
 
@@ -312,6 +318,7 @@ impl State {
             edit: TextEdit::new(words),
             found: found(self, words),
             at: 0,
+            held: false,
         });
     }
 
@@ -323,6 +330,7 @@ impl State {
             return;
         }
         let entry = palette.found.swap_remove(index);
+        let (held, before) = (palette.held, self.page);
         self.palette = None;
         match entry.does {
             Does::Go(page) => self.go(page),
@@ -350,6 +358,10 @@ impl State {
                 self.go(Page::Library);
                 self.send(Msg::SetFilter(filter));
             }
+        }
+        // What it would go back to went with the old page.
+        if held && self.page != before {
+            tx.focus(place_key(self.page), true);
         }
     }
 

@@ -308,6 +308,7 @@ fn panel(look: &Look, library: &Library) -> El {
         .role("dialog")
         .label("Filter")
         .modal(true, |state: &mut State| state.menu = None)
+        .on_unmount(State::menu_left(MENU))
         .child(
             rune::col()
                 .w_full()

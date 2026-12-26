@@ -36,6 +36,11 @@ fn icon(page: Page) -> &'static Icon {
     }
 }
 
+/// The key of a place, at the side and at the foot.
+pub(crate) fn place_key(page: Page) -> String {
+    format!("places/{}", page as usize)
+}
+
 pub(crate) fn navigation(state: &State, look: &Look) -> El {
     if look.has_rail() {
         side(state, look)
@@ -87,7 +92,7 @@ fn place(state: &State, look: &Look, at: usize, page: Page) -> El {
     let desk = look.desk();
     let ink = if on { ink } else { scheme.on_surface_variant };
     let place = rune::row()
-        .key(format!("places/{at}"))
+        .key(place_key(page))
         .pin(Some(x), Some(y), None, None)
         .size(width, height)
         .pl(PAD)

@@ -15,6 +15,7 @@ use unmuze_link::protocol::{
 use crate::activity::Activity;
 use crate::backdrop::Cover;
 use crate::bridge::{Bridge, Incoming};
+use crate::navigation::place_key;
 use crate::palette::Palette;
 use crate::screens::Pages;
 use crate::screens::settings::{self, Section};
@@ -237,6 +238,18 @@ impl State {
         };
     }
 
+    /// For [`El::on_unmount`](rune::El::on_unmount) of a menu. When nobody closed it, the row it
+    /// belongs to is gone, and what had the keyboard with it.
+    pub(crate) fn menu_left(key: &str) -> impl Fn(&mut Self, &mut Tx) + 'static {
+        let key = key.to_owned();
+        move |state, tx| {
+            if state.menu.as_deref() == Some(&*key) {
+                state.menu = None;
+                tx.focus(place_key(state.page), tx.focus_visible());
+            }
+        }
+    }
+
     /// Changes the settings. What is seen changes at once, and the core puts it in order and
     /// saves it.
     pub(crate) fn change(&mut self, change: impl FnOnce(&mut Settings)) {
@@ -374,8 +387,10 @@ impl State {
 
     /// Starts the core again after it stopped. The settings stay until it has read them again, so
     /// that the window does not change its colours for a moment.
-    pub(crate) fn restart(&mut self) {
+    pub(crate) fn restart(&mut self, tx: &mut Tx) {
         self.dead = None;
+        // What had the keyboard may have gone with the downloads.
+        tx.focus(place_key(self.page), tx.focus_visible());
         self.core = Core {
             settings: self.core.settings.take(),
             ..Core::default()

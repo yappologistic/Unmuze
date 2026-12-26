@@ -319,6 +319,7 @@ impl<'a> Select<'a> {
             .radius(corner::MENU)
             .raise()
             .modal(true, |state: &mut State| state.menu = None)
+            .on_unmount(State::menu_left(&self.key))
             .child(
                 rune::col()
                     .w_full()

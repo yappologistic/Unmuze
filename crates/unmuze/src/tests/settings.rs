@@ -61,7 +61,7 @@ fn a_new_core_does_not_turn_the_page() {
         state.page = Page::Library;
         state.apply(Event::Queue(scenes::running(3)), tx);
         let before = state.appearance();
-        state.restart();
+        state.restart(tx);
         assert_eq!(state.appearance(), before, "it looks the same meanwhile");
         assert_eq!(state.activity.count(), 0, "its downloads ended with it");
         state.apply(Event::Settings(scenes::settings()), tx);
