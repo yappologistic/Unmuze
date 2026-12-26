@@ -80,7 +80,8 @@ fn a_damaged_archive_changes_nothing() {
     let folder = Folder::new("damaged");
     let app = bundle(&folder, "Applications/Unmuze.app", "old");
     bundle(&folder, "made/Unmuze.app", "new");
-    folder.file("made/Other.app/x", b"");
+    // By name it comes after the whole one.
+    folder.file("made/Zero.app/x", b"");
     folder.file("made/plain/x", b"");
     let asker = asker(&folder, "");
     let check = |archive: &Path| {
@@ -95,8 +96,8 @@ fn a_damaged_archive_changes_nothing() {
     let bytes = fs::read(&cut).unwrap();
     fs::write(&cut, bytes.get(..bytes.len() / 2).unwrap()).unwrap();
     check(&cut);
-    check(&pack(&folder, &["Unmuze.app", "Other.app"]));
-    check(&pack(&folder, &["Other.app"]));
+    check(&pack(&folder, &["Unmuze.app", "Zero.app"]));
+    check(&pack(&folder, &["Zero.app"]));
     check(&pack(&folder, &["plain"]));
 }
 
@@ -114,6 +115,23 @@ fn an_administrator_does_it_where_this_person_or_the_disk_cannot() {
 
     replace(&update, &app, cannot, &asker(&folder, "")).unwrap();
     assert_eq!((version(&app).as_str(), count(&app)), ("new", 1));
+}
+
+/// A folder where not even root makes another one.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_administrator_is_asked_where_nothing_can_be_unpacked() {
+    let folder = Folder::new("sys");
+    let update = checked(&folder.file("update", b"x"));
+    let mark = folder.0.join("asked");
+    let asker = folder.program("asker", &format!("touch '{}'", mark.display()));
+    let app = Path::new("/sys/Unmuze.app");
+    // In a container the whole of it may be read-only, which is another answer.
+    if fs::create_dir(app).unwrap_err().kind() != ErrorKind::PermissionDenied {
+        return;
+    }
+    replace(&update, app, exchange, asker.to_str().unwrap()).unwrap();
+    assert!(mark.exists());
 }
 
 #[test]

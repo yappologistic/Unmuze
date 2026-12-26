@@ -63,7 +63,7 @@ fn an_appimage_is_replaced_in_place_with_its_mode() {
     let folder = Folder::new("appimage");
     let new = folder.file("cache/new", APPIMAGE);
     let app = folder.file("My Unmuze_0.5.3.AppImage", b"old");
-    fs::set_permissions(&app, Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&app, fs::Permissions::from_mode(0o755)).unwrap();
     let link = folder.0.join("link");
     std::os::unix::fs::symlink(&app, &link).unwrap();
 
@@ -91,6 +91,19 @@ fn a_file_that_changed_or_does_not_fit_leaves_the_old_app() {
     fs::write(&new, b"\x7fELF\x02\x01\x01\x00AI\x02 the neW version").unwrap();
     let error = install(&verified, &Install::AppImage(app.clone())).unwrap_err();
     assert!(error.contains("changed"), "{error}");
+
+    // The same for what starts an installer or unpacks.
+    for (start, kind) in [
+        (&b"MZ"[..], Install::Nsis),
+        (b"\xd0\xcf\x11\xe0", Install::Msi),
+        #[cfg(unix)]
+        (b"\x1f\x8b", Install::App(app.clone())),
+    ] {
+        let verified = checked(&folder.file("new", &[start, b"good"].concat()));
+        folder.file("new", &[start, b"evil"].concat());
+        let error = install(&verified, &kind).unwrap_err();
+        assert!(error.contains("changed"), "{error}");
+    }
 
     let new = folder.file("new", b"!<arch>\ndebian-binary");
     for kind in [

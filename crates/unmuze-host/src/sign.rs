@@ -67,7 +67,8 @@ fn verify_with(key: &str, running: &str, path: &Path, signature: &str) -> Result
     check.finalize().map_err(|_| wrong())?;
     let mut fields = signature.trusted_comment().split('\t');
     let signed = fields.find_map(|field| numbers(field.strip_prefix("version:")?));
-    if signed.is_none() || signed < numbers(running) {
+    // No version at all is less than any.
+    if signed < numbers(running) {
         return Err("The update is older than this Unmuze, so it was not installed.".to_owned());
     }
     Ok(Verified {
@@ -168,13 +169,13 @@ pub(crate) mod tests {
     fn an_older_version_is_refused_whatever_the_index_says() {
         let path = file("older", SIGNED);
         for running in ["0.6.0", "1.2.2", "1.2.3-beta.1", "1.2.3"] {
-            verify_with(KEY, running, &path, GOOD).unwrap();
+            verify_with(KEY, running, &path, &format!(" {GOOD}\n")).unwrap();
         }
         for running in ["1.2.4", "1.10.0", "2.0.0"] {
             let error = verify_with(KEY, running, &path, GOOD).unwrap_err();
             assert!(error.contains("older"), "{error}");
         }
-        verify_with(KEY, "0.0.1", &path, NO_VERSION).unwrap_err();
+        verify_with(KEY, "0.0.0", &path, NO_VERSION).unwrap_err();
         assert_eq!(numbers(env!("CARGO_PKG_VERSION")).map(|n| n.len()), Some(3));
         for odd in ["", "1", "1.2", "1.2.3.4", "1.2.x", "1..3", "1.2.-3"] {
             assert_eq!(numbers(odd), None, "{odd}");

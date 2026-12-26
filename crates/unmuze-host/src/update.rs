@@ -5,7 +5,7 @@
 #[cfg(unix)]
 mod bundle;
 
-use std::fs::{self, File, Permissions};
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -108,7 +108,7 @@ fn replace_file(update: &Verified, target: &Path) -> Result<()> {
     let done = (|| {
         fs::copy(update.path(), &new).map_err(failed)?;
         update.check_again(&new)?;
-        fs::set_permissions(&new, runnable(&mode)).map_err(failed)?;
+        fs::set_permissions(&new, mode).map_err(failed)?;
         File::open(&new)
             .and_then(|file| file.sync_all())
             .map_err(failed)?;
@@ -118,17 +118,6 @@ fn replace_file(update: &Verified, target: &Path) -> Result<()> {
         let _ = fs::remove_file(&new);
     }
     done
-}
-
-#[cfg(unix)]
-fn runnable(mode: &Permissions) -> Permissions {
-    use std::os::unix::fs::PermissionsExt;
-    Permissions::from_mode(mode.mode() | 0o100)
-}
-
-#[cfg(not(unix))]
-fn runnable(mode: &Permissions) -> Permissions {
-    mode.clone()
 }
 
 /// `/x/.Unmuze.app.new-123` for `/x/Unmuze.app`: the same disk, so a rename is one step.
