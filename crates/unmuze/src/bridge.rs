@@ -466,7 +466,6 @@ impl Shared {
                 .redirect(url, cancel)
                 .map(|location| HostReply::Redirect { location }),
             HostCall::Verify { path, signature } => {
-                *lock(&self.verified) = None;
                 sign::verify(Path::new(path), signature).map(|verified| {
                     *lock(&self.verified) = Some(verified);
                     HostReply::Done

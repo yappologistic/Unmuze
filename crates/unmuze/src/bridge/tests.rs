@@ -440,6 +440,30 @@ mod live {
         assert!(begin.elapsed() < Duration::from_secs(5));
     }
 
+    /// Its requests end with it, whether it was asked to go or not.
+    #[test]
+    fn a_core_that_is_gone_leaves_no_work() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}/", server.local_addr().unwrap());
+        let fetch = call(5, &HostCall::Redirect { url });
+        for (end, asked) in [
+            ("cat > in", true),
+            ("while [ ! -e go ]; do sleep 0.05; done", false),
+        ] {
+            let rig = Rig::new("gone", &format!("echo '{fetch}'\n{end}"));
+            let _held = server.accept().unwrap();
+            assert_eq!(lock(&rig.shared().work).hands, 1);
+            let begin = Instant::now();
+            if asked {
+                rig.shared().leave();
+            } else {
+                fs::write(rig.dir.join("go"), "").unwrap();
+            }
+            wait("idle hands", || lock(&rig.shared().work).hands == 0);
+            assert!(begin.elapsed() < Duration::from_secs(5));
+        }
+    }
+
     #[test]
     fn an_update_that_was_not_checked_is_never_installed() {
         let rig = Rig::new("install", "cat > in");
@@ -475,8 +499,12 @@ mod live {
             round: rig.shared().round.load(Ordering::SeqCst),
             id: 1,
         };
+        rig.shared().deliver(Item::Incoming(Incoming::Quit));
         rig.bridge.restart();
         rig.shared().answer(old, HostReply::Done);
+        // What it said last, and its death heard late, are of no use either.
+        rig.shared().died(old.round, String::new(), String::new());
+        assert!(lock(&rig.shared().inbox).items.is_empty());
         // Nor does its last request start any work.
         let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("https://{}/", silent.local_addr().unwrap());
