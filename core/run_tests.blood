@@ -183,6 +183,8 @@ test "chapters and subtitles arrive, bad output does no harm" {
             assert r.download(video(kind))
             assert r.expect({ e => has_status(e, .Failed) })
             assert !r.last_queue().items[0].suggestion.is_empty()
+            // The first says itself what went wrong. The second ends well, without a file.
+            assert r.last_queue().items[0].message.contains("without a file") == (kind == "void")
         }
         assert names_in(path_in(home, "out")).len() == 5
         let _ = close_core(move r)
