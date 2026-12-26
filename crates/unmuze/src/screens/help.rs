@@ -13,7 +13,7 @@ const RELEASES: &str = "https://github.com/yappologistic/Unmuze/releases";
 const ISSUES: &str = "https://github.com/yappologistic/Unmuze/issues";
 
 /// The keys of a shortcut, and what it does.
-const KEYS: [(&str, &str); 9] = [
+const KEYS: [(&str, &str); 12] = [
     ("Ctrl V", "Look up the link you copied"),
     ("Ctrl K", "Paste a link or search everything"),
     ("Ctrl L", "Go to the link field"),
@@ -21,6 +21,9 @@ const KEYS: [(&str, &str); 9] = [
     ("Ctrl 1 to 5", "Open a page"),
     ("Ctrl ,", "Open Settings"),
     ("Ctrl B", "Fold the side"),
+    ("Ctrl A", "Choose all of a playlist"),
+    ("Shift", "Press a second item to choose all between"),
+    ("Delete", "Remove what is picked in the library"),
     ("Tab", "Next control"),
     ("Esc", "Close what is open"),
 ];
@@ -140,29 +143,35 @@ fn entry(look: &Look, beside: bool, name: El, text: El) -> El {
     entry.w_full().py(if look.compact { 6.0 } else { 8.0 })
 }
 
+fn not_opened(state: &mut State, tx: &mut Tx) {
+    state.say("The system did not open the page.", tx);
+}
+
 fn links(look: &Look) -> El {
-    let ground = look.scheme.on_surface.alpha(0.0);
     let button = |key, icon, label| {
         Button::new(look, key, label)
             .kind(Kind::Outlined)
-            .ground(ground)
             .icon(icon)
     };
     let link = |key, icon, label, address: &'static str| {
-        button(key, icon, label)
-            .on_press(move |state: &mut State, tx: &mut Tx| {
-                if tx.open_url(address).is_err() {
-                    state.say("The system did not open the page.", tx);
+        button(key, icon, label).on_press(move |state: &mut State, tx: &mut Tx| {
+            // Most systems only find out after this press.
+            let later = |state: &mut State, opened: Result<_, _>, tx: &mut Tx| {
+                if opened.is_err() {
+                    not_opened(state, tx);
                 }
-            })
-            .el()
+            };
+            if tx.open_url_then(address, later).is_err() {
+                not_opened(state, tx);
+            }
+        })
     };
-    let settings = button("help/settings", &icons::SETTINGS, "Tools and updates")
-        .on_press(|state: &mut State, tx: &mut Tx| {
+    let settings = button("help/settings", &icons::SETTINGS, "Tools and updates").on_press(
+        |state: &mut State, tx: &mut Tx| {
             state.go(Page::Settings);
             state.settings.open(super::settings::Section::Tools, tx);
-        })
-        .el();
+        },
+    );
     rune::row()
         .w_full()
         .py(12.0)
@@ -182,4 +191,20 @@ fn links(look: &Look) -> El {
             RELEASES,
         ))
         .child(link("help/source", &icons::GLOBE, "Source code", SOURCE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guide_has_the_same_keys() {
+        let guide = include_str!("../../../../docs/features.md");
+        let rows = guide.lines().filter(|line| line.starts_with("| "));
+        let listed: Vec<&str> = rows.filter_map(|row| row.split('|').nth(1)).collect();
+        for (keys, _) in KEYS {
+            let first = keys.split(" to ").next().unwrap().replace(' ', "+");
+            assert!(listed.iter().any(|row| row.contains(&first)), "{first}");
+        }
+    }
 }

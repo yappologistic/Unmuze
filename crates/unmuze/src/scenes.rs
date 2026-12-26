@@ -1,7 +1,7 @@
 //! Every state of the window with made-up content, for pictures and tests.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use rune::Pixels;
 use unmuze_link::protocol::{
@@ -11,7 +11,6 @@ use unmuze_link::protocol::{
 };
 
 use crate::app::{Dead, Page, State};
-use crate::palette::Palette;
 use crate::screens::fixtures;
 use crate::screens::settings::{self, Section};
 use crate::theme;
@@ -19,14 +18,14 @@ use crate::theme;
 type Scene = (&'static str, fn(&mut State));
 
 /// The scenes of the window itself, and of Settings and Help.
-const OWN: [Scene; 34] = [
+const OWN: &[Scene] = &[
     ("palette", |state| {
         fixtures::get("library").unwrap_or(|_| ())(state);
-        state.palette = Some(Palette::default());
+        state.search("");
     }),
     ("palette-found", |state| {
         fixtures::get("library").unwrap_or(|_| ())(state);
-        state.palette = Some(Palette::typed("li"));
+        state.search("li");
     }),
     ("accent", |state| {
         look(state, |look| "accent".clone_into(&mut look.backdrop));
@@ -152,6 +151,11 @@ const OWN: [Scene; 34] = [
         put(state, Event::Draft(fixtures::draft_empty()));
         put(state, Event::Tools(tools_missing()));
     }),
+    ("setup-failed", |state| {
+        page(state, Page::Download);
+        put(state, Event::Draft(fixtures::draft_empty()));
+        put(state, Event::Tools(tools_failed()));
+    }),
     ("setup-installing", |state| {
         page(state, Page::Download);
         put(state, Event::Draft(fixtures::draft_empty()));
@@ -167,23 +171,7 @@ const OWN: [Scene; 34] = [
 ];
 
 /// All scenes: those of this file, then those of the other pages.
-#[expect(
-    clippy::indexing_slicing,
-    reason = "a wrong index does not compile here"
-)]
-pub(crate) static ALL: [Scene; OWN.len() + fixtures::SCENES.len()] = {
-    let mut all = [OWN[0]; OWN.len() + fixtures::SCENES.len()];
-    let mut at = 0;
-    while at < all.len() {
-        all[at] = if at < OWN.len() {
-            OWN[at]
-        } else {
-            fixtures::SCENES[at - OWN.len()]
-        };
-        at += 1;
-    }
-    all
-};
+pub(crate) static ALL: LazyLock<Vec<Scene>> = LazyLock::new(|| [OWN, fixtures::SCENES].concat());
 
 /// Takes in an event as if the core had said it.
 pub(crate) fn put(state: &mut State, event: Event) {
@@ -217,7 +205,8 @@ pub(crate) fn section(state: &mut State, section: Section) {
     *state.settings.section() = section;
 }
 
-fn look(state: &mut State, change: fn(&mut Appearance)) {
+/// The settings with another appearance.
+pub(crate) fn look(state: &mut State, change: fn(&mut Appearance)) {
     let mut view = settings();
     change(&mut view.settings.appearance);
     put(state, Event::Settings(view));
@@ -311,7 +300,7 @@ fn tool(name: &str, purpose: &str, version: &str) -> Tool {
         ready,
         message: if ready { "" } else { "Not found" }.to_owned(),
         bytes: if name == "yt-dlp" {
-            39_875_976
+            41_443_808
         } else {
             47_907_608
         },
@@ -349,15 +338,23 @@ pub(crate) fn tools_old() -> Tools {
 pub(crate) fn tools_missing() -> Tools {
     Tools {
         checked: true,
-        problem: Some(Problem {
-            message: "yt-dlp and FFmpeg are missing.".to_owned(),
-            suggestion: "Install both here. It takes about a minute.".to_owned(),
-        }),
+        message: "yt-dlp and FFmpeg are missing".to_owned(),
         items: vec![
             tool("yt-dlp", "Reads links and gets media", ""),
             tool("FFmpeg", "Joins and converts audio and video", ""),
         ],
         ..Tools::default()
+    }
+}
+
+pub(crate) fn tools_failed() -> Tools {
+    Tools {
+        problem: Some(Problem {
+            message: "The managed tool could not be downloaded.".to_owned(),
+            suggestion: "Check your internet connection and your free disk space, then try again."
+                .to_owned(),
+        }),
+        ..tools_missing()
     }
 }
 
@@ -375,8 +372,7 @@ pub(crate) fn tools_installing() -> Tools {
             },
         ],
         fraction: 0.71,
-        message: "Getting FFmpeg, 20 of 48 MB".to_owned(),
-        problem: None,
+        message: "Getting FFmpeg, 20 of 45 MB".to_owned(),
         ..tools_missing()
     }
 }

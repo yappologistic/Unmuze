@@ -242,7 +242,8 @@ pub(crate) fn notes(root: &Path) -> Result<String> {
         .ok_or_else(|| format!("CHANGELOG.md: nothing about {version}"))
 }
 
-/// The text under `## <version>`, up to the next version.
+/// The text under `## <version>`, up to the next version. An entry is one line of it, however the
+/// file wraps it: the app and the release page both keep line ends.
 pub(crate) fn section(changelog: &str, version: &str) -> Option<String> {
     let is_heading = |line: &&str| {
         line.strip_prefix("## ")
@@ -256,7 +257,7 @@ pub(crate) fn section(changelog: &str, version: &str) -> Option<String> {
         .by_ref()
         .take_while(|line| !line.starts_with("## "))
         .collect();
-    let text = text.join("\n");
+    let text = text.join("\n").replace("\n  ", " ");
     let text = text.trim();
     (!text.is_empty()).then(|| format!("{text}\n"))
 }
@@ -275,6 +276,15 @@ mod tests {
         assert_eq!(section(log, "1.1.0").as_deref(), Some("Old.\n"));
         assert_eq!(section(log, "1.0.0"), None, "an empty section is no notes");
         assert_eq!(section(log, "1.1"), None);
+    }
+
+    #[test]
+    fn an_entry_is_one_line_of_the_notes() {
+        let log = "## 1.0.0\n\n- One that is\n  wrapped twice\n  here.\n- Two.\n";
+        assert_eq!(
+            section(log, "1.0.0").as_deref(),
+            Some("- One that is wrapped twice here.\n- Two.\n")
+        );
     }
 
     #[test]

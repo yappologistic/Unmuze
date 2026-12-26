@@ -12,7 +12,7 @@ pub(crate) use crate::activity::is_active;
 use crate::activity::{percent, share};
 
 /// The moving parts of one row.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Run {
     status: Status,
     message: String,
@@ -23,18 +23,25 @@ pub(crate) struct Run {
     pub(crate) left: LiveText,
 }
 
-impl Run {
-    fn of(item: &Download) -> Self {
-        let run = Self {
-            status: item.status,
-            message: item.message.clone(),
+impl Default for Run {
+    fn default() -> Self {
+        Self {
+            status: Status::default(),
+            message: String::new(),
             fraction: Live::new(0.0),
             percent: LiveText::new(""),
             speed: LiveText::new(""),
             left: LiveText::new(""),
-        };
-        run.moves(&item.speed, &item.eta, item.fraction);
-        run
+        }
+    }
+}
+
+impl Run {
+    fn with(mut self, item: &Download) -> Self {
+        self.moves(&item.speed, &item.eta, item.fraction);
+        self.status = item.status;
+        self.message.clone_from(&item.message);
+        self
     }
 
     fn moves(&self, speed: &str, eta: &str, fraction: f64) {
@@ -71,17 +78,16 @@ impl Runs {
         self.rows.get(id)
     }
 
-    /// The whole queue came anew.
+    /// The whole queue came anew. A row that goes on keeps its values, which the page is bound to.
     pub(crate) fn queue(&mut self, queue: &Queue) {
-        self.rows.retain(|id, _| {
-            queue
-                .items
-                .iter()
-                .any(|item| item.id == *id && is_active(item.status))
-        });
-        for item in queue.items.iter().filter(|item| is_active(item.status)) {
-            self.set(item);
-        }
+        let mut before = std::mem::take(&mut self.rows);
+        let active = queue.items.iter().filter(|item| is_active(item.status));
+        self.rows = active
+            .map(|item| {
+                let run = before.remove(&item.id).unwrap_or_default();
+                (item.id.clone(), run.with(item))
+            })
+            .collect();
     }
 
     /// One row moved. True when it looks different now, so that the page has to be built again.
@@ -94,16 +100,6 @@ impl Runs {
         run.status = step.status;
         run.message.clone_from(&step.message);
         turned
-    }
-
-    fn set(&mut self, item: &Download) {
-        if let Some(run) = self.rows.get_mut(&item.id) {
-            run.status = item.status;
-            run.message.clone_from(&item.message);
-            run.moves(&item.speed, &item.eta, item.fraction);
-        } else {
-            self.rows.insert(item.id.clone(), Run::of(item));
-        }
     }
 }
 
@@ -154,6 +150,11 @@ mod tests {
         runs.queue(&queue(&[Status::Downloading]));
         assert!(runs.step(&step("0", Status::Converting, 1.0)));
         assert!(!runs.step(&step("0", Status::Converting, 1.0)));
+        // The phase is the same and what is said of it is not, as while MP4 is made of two files.
+        let mut said = step("0", Status::Converting, 1.0);
+        said.message = "Writing the MP4".into();
+        assert!(runs.step(&said));
+        assert!(!runs.step(&said));
     }
 
     #[test]
@@ -169,5 +170,69 @@ mod tests {
         assert_eq!(runs.rows.len(), 1);
         assert!(!runs.step(&step("gone", Status::Downloading, 0.1)));
         assert_eq!(runs.rows.len(), 1);
+    }
+
+    /// Any order of queues and steps leaves the rows that wait or run, each as it was said last,
+    /// and a row that goes on is still bound to the same values.
+    #[test]
+    fn a_row_goes_on_through_every_queue() {
+        const ALL: [Status; 7] = [
+            Status::Waiting,
+            Status::Checking,
+            Status::Downloading,
+            Status::Converting,
+            Status::Completed,
+            Status::Failed,
+            Status::Cancelled,
+        ];
+        for seed in 1..200_u32 {
+            let mut random = seed;
+            let mut next = |below: usize| {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                random as usize % below
+            };
+            let mut runs = Runs::default();
+            for _ in 0..12 {
+                let bound: HashMap<String, Live<f32>> = runs
+                    .rows
+                    .iter()
+                    .map(|(id, run)| (id.clone(), run.fraction.clone()))
+                    .collect();
+                let statuses: Vec<Status> = (0..next(9)).map(|_| ALL[next(ALL.len())]).collect();
+                let mut now = queue(&statuses);
+                for item in &mut now.items {
+                    item.fraction = [0.0, 0.25, 0.5][next(3)];
+                }
+                now.items.rotate_left(next(statuses.len().max(1)));
+                runs.queue(&now);
+                let active = now.items.iter().filter(|item| is_active(item.status));
+                assert_eq!(runs.rows.len(), active.clone().count(), "seed {seed}");
+                for item in active {
+                    let run = runs.get(&item.id).unwrap();
+                    assert_eq!(run.status, item.status, "seed {seed}");
+                    assert_eq!(run.fraction.get(), share(item.fraction), "seed {seed}");
+                    if let Some(bound) = bound.get(&item.id) {
+                        bound.set(0.75);
+                        assert_eq!(run.fraction.get(), 0.75, "seed {seed}: a new value");
+                        run.fraction.set(share(item.fraction));
+                    }
+                    assert!(!runs.step(&step(&item.id, item.status, item.fraction)));
+                }
+            }
+        }
+    }
+
+    /// A long playlist waits as thousands of rows, and every item that ends sends all of them.
+    #[test]
+    fn a_long_queue_is_taken_in_at_once() {
+        let long = queue(&vec![Status::Waiting; 40_000]);
+        let mut runs = Runs::default();
+        let start = std::time::Instant::now();
+        runs.queue(&long);
+        runs.queue(&long);
+        let took = start.elapsed();
+        assert!(took.as_secs() < 3, "{took:?}");
     }
 }

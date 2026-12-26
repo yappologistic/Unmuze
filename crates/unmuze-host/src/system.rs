@@ -58,14 +58,13 @@ impl System {
     /// Looks once, at the start: an update can move the program from under us later.
     pub fn detect() -> Result<Self, String> {
         let exe = env::current_exe()
-            .and_then(|exe| exe.canonicalize())
+            // Some virtual disks on Windows cannot follow links.
+            .map(|exe| exe.canonicalize().unwrap_or(exe))
             .map_err(|error| format!("Unmuze cannot find its own program file: {error}."))?;
         let home = env::home_dir().filter(|home| home.is_absolute());
         let data_dir = data_dir(home.as_deref())
             .ok_or("Unmuze cannot find your home folder, so it has no place for its settings.")?;
-        let download_dir = download_dir(home.as_deref())
-            .or(home)
-            .unwrap_or_else(|| data_dir.clone());
+        let download_dir = download_dir(home.as_deref()).unwrap_or_else(|| data_dir.clone());
         let install = install(
             &exe,
             marker(&exe).as_deref(),
@@ -301,7 +300,7 @@ mod tests {
             "# comment\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_DOWNLOAD_DIR=\"$HOME/Hämtat\"\n";
         assert_eq!(read(usual), some("/home/a/Hämtat"));
         assert_eq!(
-            read("XDG_DOWNLOAD_DIR=\"/media/disk/a \\\"b\\\"\""),
+            read("XDG_DOWNLOAD_DIR=\"/first\"\nXDG_DOWNLOAD_DIR=\"/media/disk/a \\\"b\\\"\""),
             some("/media/disk/a \"b\"")
         );
         for odd in [

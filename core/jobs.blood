@@ -159,7 +159,7 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     let short = ran.end is .Done { code } && code != 0 && code != REJECTED && meter.file.is_empty() && !meter.broken
     let why = failure_from(ran.err, false)
     let gaps = why == missing_part_problem()
-    if short && (gaps || (!f.info.is_empty() && why != unreachable_problem())) {
+    if short && (gaps || (!f.info.is_empty() && why != unreachable_problem() && why != short_problem())) {
         // What the look-up found has expired, or this yt-dlp cannot use it. The link still works,
         // but it may lead to another file by now, so nothing of the first try is kept. What a site
         // has lost for good is left out, and the queue says so.

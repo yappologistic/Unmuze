@@ -1,5 +1,7 @@
 //! The settings and the tools.
 
+use rune::ColorScheme;
+
 use super::*;
 
 #[test]
@@ -61,7 +63,7 @@ fn a_new_core_does_not_turn_the_page() {
         state.page = Page::Library;
         state.apply(Event::Queue(scenes::running(3)), tx);
         let before = state.appearance();
-        state.restart();
+        state.restart(tx);
         assert_eq!(state.appearance(), before, "it looks the same meanwhile");
         assert_eq!(state.activity.count(), 0, "its downloads ended with it");
         state.apply(Event::Settings(scenes::settings()), tx);
@@ -362,4 +364,52 @@ fn the_control_for_the_size_stays_in_the_window() {
     let height = SIZES[0].1 / 1.4;
     let (_, middle) = window.find("scale/more").unwrap();
     assert!((64.0..height - 20.0).contains(&middle), "{middle}");
+}
+
+/// What the window compares with is what the core knows, also when that did not come from here.
+#[test]
+fn a_change_back_to_what_was_sent_before_is_sent_again() {
+    let mut window = window(SIZES[0], false, settings);
+    window.click("theme/dark");
+    rest(&mut window);
+    window.update(|state, tx| {
+        state.apply(Event::Settings(scenes::settings()), tx);
+        // The first settings turn to their first page.
+        state.page = Page::Settings;
+    });
+    rest(&mut window);
+    window.click("theme/dark");
+    let dark = |msg: &Msg| matches!(msg, Msg::SetSettings(settings) if settings.theme == "dark");
+    assert_eq!(sent(&window).iter().filter(|msg| dark(msg)).count(), 2);
+}
+
+/// Another size waits for the person to stop, and nobody presses on a page that is left.
+#[test]
+fn another_page_has_the_new_size_at_once() {
+    let mut window = window((1120.0, 3000.0), false, settings);
+    window.click("scale/more");
+    window.frame(FRAME);
+    assert_eq!(window.state.scale(), 100);
+    window.update(|state, _| state.go(Page::Help));
+    assert_eq!(window.state.scale(), window.state.appearance().scale);
+    assert_ne!(window.state.scale(), 100);
+}
+
+/// The frame that the system draws, and what a page behind glass takes from it, follow the theme.
+#[test]
+fn the_system_is_told_of_the_theme() {
+    let mut window = window(SIZES[0], false, settings);
+    for (theme, scheme) in [
+        ("light", ColorScheme::Light),
+        ("dark", ColorScheme::Dark),
+        ("system", ColorScheme::System),
+    ] {
+        window.update(|state, tx| {
+            let mut view = scenes::settings();
+            theme.clone_into(&mut view.settings.theme);
+            state.apply(Event::Settings(view), tx);
+        });
+        window.frame(FRAME);
+        assert_eq!(window.host.window_color_scheme, Some(scheme), "{theme}");
+    }
 }

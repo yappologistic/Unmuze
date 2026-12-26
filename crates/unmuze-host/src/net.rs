@@ -12,7 +12,7 @@ mod tests;
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -21,8 +21,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ring::digest::{Context, SHA256};
+use ureq::config::Config;
 use ureq::http::{StatusCode, Uri, header};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::tls::{RootCerts, TlsConfig};
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector};
 use ureq::{Agent, Proxy, Timeout};
@@ -30,10 +31,7 @@ use ureq::{Agent, Proxy, Timeout};
 const CONNECT: Duration = Duration::from_secs(15);
 /// The longest wait for a server that says nothing.
 const STALL: Duration = Duration::from_secs(30);
-/// For a small answer as a whole, so a server that drips cannot hold a worker.
-const SMALL: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: u32 = 10;
-const MAX_HEADER: usize = 64 * 1024;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 const CHUNK: usize = 64 * 1024;
 /// Parts that wait for the disk.
@@ -150,8 +148,12 @@ impl Parts<'_> {
 /// Makes requests. A clone shares the connections that wait to be used again.
 #[derive(Clone, Debug)]
 pub struct Client {
-    /// For [`Client::fetch_bytes`]. The others take only its settings.
-    agent: Agent,
+    files: Config,
+    texts: Config,
+    redirects: Config,
+    connector: Shared,
+    /// The one agent that lasts. Every other request has its own, so it can be shut down alone.
+    pictures: Agent,
 }
 
 impl Default for Client {
@@ -165,49 +167,50 @@ impl Client {
     pub fn new() -> Self {
         Self::build(
             RootCerts::PlatformVerifier,
-            Proxy::try_from_env(),
+            Proxy::try_from_env().as_ref(),
             CONNECT,
             STALL,
         )
     }
 
-    fn build(roots: RootCerts, proxy: Option<Proxy>, connect: Duration, stall: Duration) -> Self {
+    fn build(roots: RootCerts, proxy: Option<&Proxy>, connect: Duration, stall: Duration) -> Self {
         let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
             .root_certs(roots)
             .unversioned_rustls_crypto_provider(Arc::new(crypto()))
             .build();
-        let agent = Agent::config_builder()
-            .tls_config(tls)
-            .proxy(proxy)
-            .https_only(true)
-            .http_status_as_error(false)
-            .max_redirects(MAX_REDIRECTS)
-            .max_redirects_will_error(true)
-            .max_response_header_size(MAX_HEADER)
-            .user_agent("Unmuze")
-            .timeout_resolve(Some(connect))
-            .timeout_connect(Some(connect))
-            .timeout_per_read(Some(stall))
-            .timeout_per_write(Some(stall))
-            .timeout_recv_response(Some(stall * 2))
-            .build();
         let outside = Outside {
-            proxy: agent.proxy().map(|proxy| proxy.uri().clone()),
+            proxy: proxy.map(|proxy| proxy.uri().clone()),
         };
-        let connector = outside.chain(DefaultConnector::new());
-        let agent = Agent::with_parts(agent, connector, DefaultResolver::default());
-        Self { agent }
-    }
-
-    /// An agent with connections of its own, so it can be shut down alone.
-    fn alone(&self) -> Agent {
-        self.agent.config().new_agent()
+        let config = || {
+            Agent::config_builder()
+                .tls_config(tls.clone())
+                .proxy(proxy.cloned())
+                .https_only(true)
+                .http_status_as_error(false)
+                .max_redirects(MAX_REDIRECTS)
+                .user_agent("Unmuze")
+                .timeout_resolve(Some(connect))
+                .timeout_connect(Some(connect))
+                .timeout_per_read(Some(stall))
+                // Also when the server drips.
+                .timeout_recv_response(Some(stall * 2))
+        };
+        let texts = config().timeout_global(Some(stall * 2)).build();
+        let connector = Shared(Arc::new(DefaultConnector::new()));
+        let pictures = agent(&texts, outside.chain(connector.clone()));
+        Self {
+            files: config().build(),
+            texts,
+            redirects: config().max_redirects(0).build(),
+            connector,
+            pictures,
+        }
     }
 
     /// A small text, with whatever status the server gave it.
     pub fn fetch_text(&self, url: &str, max_bytes: u64, cancel: &Cancel) -> Result<Text> {
-        let (status, body) = small(self.alone(), url, max_bytes, cancel)?;
+        let agent = agent(&self.texts, self.connector.clone());
+        let (status, body) = small(agent, url, max_bytes, cancel)?;
         let body = String::from_utf8(body)
             .map_err(|_| format!("{} sent something that is not text.", host(url)))?;
         Ok(Text {
@@ -220,7 +223,7 @@ impl Client {
     /// answer counts, and only the public internet is asked: a playlist must not reach a router
     /// or another program on this computer.
     pub fn fetch_bytes(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>> {
-        let (status, body) = small(self.agent.clone(), url, max_bytes, &Cancel::default())?;
+        let (status, body) = small(self.pictures.clone(), url, max_bytes, &Cancel::default())?;
         if status == StatusCode::OK {
             Ok(body)
         } else {
@@ -239,7 +242,8 @@ impl Client {
         cancel: &Cancel,
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<Saved> {
-        let (head, parts) = ask(self.alone(), url, Follow::Yes, cancel)?;
+        let agent = agent(&self.files, self.connector.clone());
+        let (head, parts) = ask(agent, url, cancel)?;
         if head.status != StatusCode::OK {
             return Err(answered(url, head.status));
         }
@@ -263,13 +267,35 @@ impl Client {
     /// Where one request leads, without going there. The address is absolute, and not always
     /// HTTPS. `None` when the answer was no redirect.
     pub fn redirect(&self, url: &str, cancel: &Cancel) -> Result<Option<String>> {
-        let (head, _) = ask(self.alone(), url, Follow::No, cancel)?;
+        let agent = agent(&self.redirects, self.connector.clone());
+        let (head, _) = ask(agent, url, cancel)?;
         let Some(to) = head.location.filter(|_| head.status.is_redirection()) else {
             return Ok(None);
         };
         let to = String::from_utf8(to)
             .map_err(|_| format!("{} redirects to an address that cannot be read.", host(url)))?;
         Ok(Some(resolve(url, &to)))
+    }
+}
+
+fn agent(config: &Config, connector: impl Connector) -> Agent {
+    Agent::with_parts(config.clone(), connector, DefaultResolver::default())
+}
+
+/// The connector of all agents. It keeps the certificates of the system, which take longer to
+/// read than the rest of a short request, and what a server gave to come back sooner.
+#[derive(Clone, Debug)]
+struct Shared(Arc<DefaultConnector>);
+
+impl Connector for Shared {
+    type Out = <DefaultConnector as Connector>::Out;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails<'_>,
+        chained: Option<()>,
+    ) -> std::result::Result<Option<Self::Out>, ureq::Error> {
+        self.0.connect(details, chained)
     }
 }
 
@@ -290,15 +316,16 @@ impl Connector for Outside {
         chained: Option<()>,
     ) -> std::result::Result<Option<()>, ureq::Error> {
         // Behind a proxy there are no addresses, and only the name can be judged.
-        let outside = self.proxy.as_ref() == Some(details.uri)
-            || details.uri.host().is_some_and(is_public_name)
-                && details.addrs.iter().all(|addr| is_public(addr.ip()));
-        if outside {
+        if self.proxy.as_ref() == Some(details.uri) || is_outside(details.uri, &details.addrs) {
             Ok(chained)
         } else {
             Err(ureq::Error::HostNotFound)
         }
     }
+}
+
+fn is_outside(uri: &Uri, leads_to: &[SocketAddr]) -> bool {
+    uri.host().is_some_and(is_public_name) && leads_to.iter().all(|addr| is_public(addr.ip()))
 }
 
 /// An address in the public internet, or a name that can stand for one. `2130706433` and
@@ -336,21 +363,8 @@ fn is_public(address: IpAddr) -> bool {
         || address.is_link_local())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Follow {
-    Yes,
-    No,
-    /// And be done within [`SMALL`].
-    Quickly,
-}
-
 /// Starts a request and waits for the head of its answer.
-fn ask<'a>(
-    agent: Agent,
-    url: &str,
-    follow: Follow,
-    cancel: &'a Cancel,
-) -> Result<(Head, Parts<'a>)> {
+fn ask<'a>(agent: Agent, url: &str, cancel: &'a Cancel) -> Result<(Head, Parts<'a>)> {
     let address = checked(url)?.to_owned();
     let (tell, steps) = sync_channel(AHEAD);
     if !cancel.watch(Fetch {
@@ -363,7 +377,7 @@ fn ask<'a>(
     let reading = thread::Builder::new()
         .name("fetch".to_owned())
         .spawn(move || {
-            let end = read(&agent, &address, follow, &tell);
+            let end = read(&agent, &address, &tell);
             // Nobody listens any more after a cancel or an error on the other side.
             let _ = tell.send(Step::End(end.map_err(|error| explain(&address, &error))));
         });
@@ -376,19 +390,8 @@ fn ask<'a>(
 }
 
 /// On the reading thread. A part that nobody takes ends it.
-fn read(
-    agent: &Agent,
-    url: &str,
-    follow: Follow,
-    tell: &SyncSender<Step>,
-) -> std::result::Result<(), ureq::Error> {
-    let request = agent.get(url).config();
-    let request = match follow {
-        Follow::Yes => request,
-        Follow::No => request.max_redirects(0).max_redirects_will_error(false),
-        Follow::Quickly => request.timeout_global(Some(SMALL)),
-    };
-    let response = request.build().call()?;
+fn read(agent: &Agent, url: &str, tell: &SyncSender<Step>) -> std::result::Result<(), ureq::Error> {
+    let response = agent.get(url).call()?;
     let location = response.headers().get(header::LOCATION);
     let head = Head {
         status: response.status(),
@@ -398,20 +401,14 @@ fn read(
     if tell.send(Step::Head(head)).is_err() {
         return Ok(());
     }
-    // Without a limit of its own: every reader here counts for itself.
-    let mut body = response
-        .into_body()
-        .into_with_config()
-        .limit(u64::MAX)
-        .reader();
+    // Without a limit: whoever takes the parts counts them.
+    let mut body = response.into_body().into_reader();
     loop {
         let mut part = vec![0; CHUNK];
-        let got = match body.read(&mut part) {
-            Ok(0) => return Ok(()),
-            Ok(got) => got,
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error.into()),
-        };
+        let got = body.read(&mut part)?;
+        if got == 0 {
+            return Ok(());
+        }
         part.truncate(got);
         if tell.send(Step::Part(part)).is_err() {
             return Ok(());
@@ -438,7 +435,7 @@ fn checked(url: &str) -> Result<&str> {
 }
 
 fn small(agent: Agent, url: &str, max: u64, cancel: &Cancel) -> Result<(StatusCode, Vec<u8>)> {
-    let (head, parts) = ask(agent, url, Follow::Quickly, cancel)?;
+    let (head, parts) = ask(agent, url, cancel)?;
     let mut body = Vec::new();
     while let Some(part) = parts.next()? {
         body.extend_from_slice(&part);
@@ -479,7 +476,7 @@ fn copy(
 }
 
 /// `to` as a browser at `base` understands it. Only what a `Location` header holds in practice:
-/// a whole address, one without its scheme, a path from the root, or a path from here.
+/// a whole address, one without its scheme, a path from the root, a path from here, or a query.
 fn resolve(base: &str, to: &str) -> String {
     let whole = to.split_once(':').is_some_and(|(scheme, _)| {
         scheme.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -499,6 +496,9 @@ fn resolve(base: &str, to: &str) -> String {
     if to.starts_with('/') {
         return format!("{scheme}://{name}{to}");
     }
+    if to.starts_with('?') {
+        return format!("{scheme}://{name}/{path}{to}");
+    }
     let folder = path
         .rsplit_once('/')
         .map_or(String::new(), |(folder, _)| format!("{folder}/"));
@@ -506,14 +506,10 @@ fn resolve(base: &str, to: &str) -> String {
 }
 
 /// The name to put in a sentence: `github.com`.
-fn host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    let name = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, name)| name);
-    let name = name.split_once(':').map_or(name, |(name, _)| name);
-    if name.is_empty() { "The server" } else { name }
+fn host(url: &str) -> String {
+    let url = url.parse::<Uri>().ok();
+    let name = url.as_ref().and_then(Uri::host).unwrap_or("The server");
+    name.to_owned()
 }
 
 fn stopped() -> String {
@@ -562,8 +558,8 @@ fn explain(url: &str, error: &ureq::Error) -> String {
         Error::HostNotFound | Error::Timeout(Timeout::Resolve) => {
             format!("{host} could not be found. Check the internet connection.")
         }
-        Error::ConnectionFailed | Error::Timeout(Timeout::Connect) => unreachable_host(host),
-        Error::Timeout(_) => silent(host),
+        Error::ConnectionFailed | Error::Timeout(Timeout::Connect) => unreachable_host(&host),
+        Error::Timeout(_) => silent(&host),
         Error::RequireHttpsOnly(_) => {
             format!("{host} redirects to an address that is not secure.")
         }
@@ -577,13 +573,15 @@ fn explain(url: &str, error: &ureq::Error) -> String {
         Error::ConnectProxyFailed(_) | Error::InvalidProxyUrl => {
             "The proxy refused the connection. Check the proxy settings of the system.".to_owned()
         }
-        Error::Tls(_) | Error::Rustls(_) => insecure(host),
+        Error::Tls(_) | Error::Rustls(_) => insecure(&host),
         Error::Io(error) => match error.kind() {
-            _ if is_verdict(error) => insecure(host),
-            ErrorKind::TimedOut | ErrorKind::WouldBlock => silent(host),
+            _ if is_verdict(error) => insecure(&host),
+            ErrorKind::TimedOut | ErrorKind::WouldBlock => silent(&host),
             ErrorKind::ConnectionRefused
             | ErrorKind::NetworkUnreachable
-            | ErrorKind::HostUnreachable => unreachable_host(host),
+            | ErrorKind::NetworkDown
+            | ErrorKind::HostUnreachable
+            | ErrorKind::AddrNotAvailable => unreachable_host(&host),
             _ => broke_off(url),
         },
         _ => broke_off(url),

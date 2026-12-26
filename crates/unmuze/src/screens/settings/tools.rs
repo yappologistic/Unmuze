@@ -70,8 +70,7 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
         buttons = buttons.child(
             Button::new(look, "tools/cancel", "Cancel")
                 .kind(Kind::Outlined)
-                .on_press(|state: &mut State| state.send(Msg::CancelInstall))
-                .el(),
+                .on_press(|state: &mut State| state.send(Msg::CancelInstall)),
         );
     } else {
         let any = |has: fn(&Tool) -> bool| now.items.iter().any(has);
@@ -89,16 +88,14 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
                 Button::new(look, "tools/check", "Check again")
                     .kind(Kind::Text)
                     .busy(now.checking)
-                    .on_press(|state: &mut State| state.send(Msg::CheckTools))
-                    .el(),
+                    .on_press(|state: &mut State| state.send(Msg::CheckTools)),
             )
             .child(
                 Button::new(look, "tools/install", label)
                     .kind(kind)
                     .icon(&icons::DOWNLOAD)
                     .disabled(now.checking || (now.ready && using))
-                    .on_press(|state: &mut State| state.send(Msg::InstallTools))
-                    .el(),
+                    .on_press(|state: &mut State| state.send(Msg::InstallTools)),
             );
     }
     let bar = now
@@ -116,7 +113,8 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
 pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
     let scheme = &look.scheme;
     let now = &*state.core.update;
-    let mut rows = vec![update_row(look, now)];
+    let running = state.core.queue.active > 0;
+    let mut rows = vec![update_row(look, now, running)];
     if !now.notes.is_empty() && now.stage == UpdateStage::Available {
         let title = line(
             format!("New in {}", now.version),
@@ -146,13 +144,13 @@ pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> Vec<El
     vec![part(look, "Versions of Unmuze", rows)]
 }
 
-/// The version, and the one thing to do about it.
-fn update_row(look: &Look, now: &Update) -> El {
+/// The version, and the one thing to do about it. The queue is not kept over a restart, which is
+/// said while something in it is `running`.
+fn update_row(look: &Look, now: &Update, running: bool) -> El {
     let check = |label| {
         Button::new(look, "update/check", label)
             .busy(now.stage == UpdateStage::Checking)
             .on_press(|state: &mut State| state.send(Msg::CheckUpdate))
-            .el()
     };
     let button = match now.stage {
         UpdateStage::Idle | UpdateStage::Checking | UpdateStage::Current => {
@@ -169,8 +167,7 @@ fn update_row(look: &Look, now: &Update) -> El {
                 Button::new(look, "update/install", label)
                     .kind(Kind::Filled)
                     .icon(icon)
-                    .on_press(|state: &mut State| state.send(Msg::InstallUpdate))
-                    .el(),
+                    .on_press(|state: &mut State| state.send(Msg::InstallUpdate)),
             )
         }
         UpdateStage::Downloading => None,
@@ -182,8 +179,7 @@ fn update_row(look: &Look, now: &Update) -> El {
                     if let Some(bridge) = &state.bridge {
                         bridge.relaunch(tx);
                     }
-                })
-                .el(),
+                }),
         ),
     };
     let current = if now.current.is_empty() {
@@ -191,7 +187,9 @@ fn update_row(look: &Look, now: &Update) -> El {
     } else {
         &*now.current
     };
-    let detail = if now.message.is_empty() {
+    let detail = if running && now.stage == UpdateStage::Installed {
+        "The new version is in place. Restarting stops the downloads that still run."
+    } else if now.message.is_empty() {
         "Updates are signed, and checked before they are installed."
     } else {
         &*now.message

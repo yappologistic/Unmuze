@@ -109,6 +109,21 @@ enum Item {
 }
 
 impl Bridge {
+    /// False when another window uses this data folder. That one comes to the front, and this
+    /// program has nothing left to do: two cores would write over each other's library.
+    #[cfg_attr(
+        any(test, feature = "snap"),
+        expect(dead_code, reason = "scenes and tests have no data folder")
+    )]
+    pub(crate) fn is_first() -> bool {
+        System::detect().map_or(true, |system| {
+            let folder = system.data_dir.as_os_str().as_encoded_bytes();
+            let [a, b, c, d, ..] = unmuze_host::sha256(folder);
+            let name = u32::from_be_bytes([a, b, c, d]);
+            rune::single_instance(&format!("unmuze-{name:08x}"))
+        })
+    }
+
     /// Starts the core that lies beside this program. When that fails the first thing to come is
     /// [`Incoming::Died`].
     #[cfg_attr(
@@ -369,11 +384,31 @@ impl Shared {
             let shared = Arc::clone(self);
             let hand = thread::Builder::new().name("host".to_owned());
             if hand.spawn(move || shared.work()).is_err() {
-                lock(&self.work).hands -= 1;
-                lock(&self.work).stops.remove(&ticket);
-                lock(&self.work).waiting.retain(|job| job.ticket != ticket);
-                self.answer(ticket, failed("The system has no room for another task."));
+                self.lose_hand();
             }
+        }
+    }
+
+    /// A hand that was counted did not start. The others do its work; without any, what waits
+    /// would wait for good.
+    fn lose_hand(&self) {
+        let left = {
+            let mut work = lock(&self.work);
+            work.hands -= 1;
+            if work.hands > 0 {
+                return;
+            }
+            let left = std::mem::take(&mut work.waiting);
+            for job in &left {
+                work.stops.remove(&job.ticket);
+            }
+            left
+        };
+        for job in left {
+            self.answer(
+                job.ticket,
+                failed("The system has no room for another task."),
+            );
         }
     }
 
@@ -431,7 +466,6 @@ impl Shared {
                 .redirect(url, cancel)
                 .map(|location| HostReply::Redirect { location }),
             HostCall::Verify { path, signature } => {
-                *lock(&self.verified) = None;
                 sign::verify(Path::new(path), signature).map(|verified| {
                     *lock(&self.verified) = Some(verified);
                     HostReply::Done

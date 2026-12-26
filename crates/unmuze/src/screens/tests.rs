@@ -1,6 +1,8 @@
 //! The pages as they are drawn, pressed and typed into.
 
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
+use rune::{
+    Color, Cx, El, ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, TextStyle,
+};
 use unmuze_link::protocol::{
     DateRange, Draft, Event, Filter, Grouping, Mode, Msg, Progress, Status,
 };
@@ -8,11 +10,13 @@ use unmuze_link::protocol::{
 mod library;
 mod places;
 mod says;
+mod settings;
 
 use super::fixtures;
 use crate::app::{Page, State};
 use crate::bridge::Bridge;
 use crate::scenes;
+use crate::widgets::line;
 
 const SIZES: [(f32, f32); 3] = [(760.0, 560.0), (1120.0, 760.0), (1600.0, 1000.0)];
 
@@ -21,7 +25,7 @@ fn open(scene: &str, size: (f32, f32)) -> Runtime<State> {
 }
 
 fn open_in(scene: &str, size: (f32, f32), dark: bool) -> Runtime<State> {
-    let fill = fixtures::get(scene).unwrap();
+    let (_, fill) = scenes::ALL.iter().find(|(name, _)| *name == scene).unwrap();
     let mut runtime = crate::app().headless_runtime(size, Env::new(dark, 1.0));
     runtime.state.bridge = Some(Bridge::off());
     fill(&mut runtime.state);
@@ -40,6 +44,12 @@ fn settle(runtime: &mut Runtime<State>) {
 fn hear(runtime: &mut Runtime<State>, event: Event) {
     runtime.update(|state, _| scenes::put(state, event));
     runtime.frame(1.0 / 60.0);
+}
+
+fn focused(runtime: &Runtime<State>) -> String {
+    let mut elements = runtime.elements().into_iter();
+    let focused = elements.find(|element| element.focused);
+    focused.and_then(|element| element.key).unwrap_or_default()
 }
 
 fn press(runtime: &mut Runtime<State>, key: Key) {
@@ -78,6 +88,23 @@ fn by_key(runtime: &Runtime<State>, key: &str) -> Option<ElementInfo> {
     elements.find(|element| element.key.as_deref() == Some(key))
 }
 
+/// How wide each of `words` is where it has all the room it wants.
+pub(super) fn widths(font: TextStyle, words: Vec<String>) -> Vec<f32> {
+    type Lines = (TextStyle, Vec<String>);
+    fn view((font, words): &Lines, _: &mut Cx<Lines>) -> El {
+        let lines = words.iter().map(|word| line(&**word, *font, Color::BLACK));
+        rune::col().items_start().children(lines)
+    }
+    let many = words.len();
+    let mut runtime = Runtime::new((font, words), view, (400.0, 800.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    let elements = runtime.elements().into_iter();
+    let texts = elements.filter(|element| element.text.is_some());
+    let widths: Vec<f32> = texts.map(|text| text.rect[2]).collect();
+    assert_eq!(widths.len(), many);
+    widths
+}
+
 #[test]
 fn everything_that_answers_has_a_name_and_a_place_in_the_window() {
     for (scene, _) in fixtures::SCENES {
@@ -100,7 +127,7 @@ fn everything_that_answers_has_a_name_and_a_place_in_the_window() {
                     element.rect
                 );
                 assert!(
-                    height >= 19.0 && width >= 24.0,
+                    height >= 24.0 && width >= 24.0,
                     "{scene} at {size:?}: {key} is squeezed, {:?}",
                     element.rect
                 );
@@ -342,6 +369,124 @@ fn what_cannot_start_does_not_start() {
             "{scene}"
         );
     }
+    // Return in the field for the name does what the button does.
+    for ready in [false, true] {
+        let mut runtime = open("download-audio", (1120.0, 760.0));
+        let mut draft = fixtures::draft_single(0, Mode::Audio);
+        draft.can_start = ready;
+        hear(&mut runtime, Event::Draft(draft));
+        runtime.click("file-name");
+        press(&mut runtime, Key::Enter);
+        let start = ready.then_some(Msg::Start);
+        assert_eq!(sent(&runtime), start.into_iter().collect::<Vec<_>>());
+    }
+}
+
+/// A second press would ask for the same work again.
+#[test]
+fn a_button_does_not_answer_while_its_work_is_done() {
+    let mut runtime = open("download-empty", (1120.0, 760.0));
+    for checking in [false, true] {
+        let mut tools = scenes::tools_missing();
+        tools.checking = checking;
+        hear(&mut runtime, Event::Tools(tools));
+        let button = by_key(&runtime, "setup/install").unwrap();
+        assert_eq!(button.disabled, checking);
+    }
+}
+
+/// Return and Escape are pressed before a question is read.
+#[test]
+fn a_question_begins_at_the_answer_that_changes_nothing() {
+    for key in [Key::Enter, Key::Escape] {
+        let mut runtime = open("library-clear", (1120.0, 760.0));
+        let no = by_key(&runtime, "ask/no").unwrap();
+        assert!(no.focused);
+        press(&mut runtime, key);
+        assert!(runtime.state.ask.is_none());
+        assert_eq!(sent(&runtime), []);
+    }
+}
+
+/// The core cleans a name, and must not do so under the hands of who types it.
+#[test]
+fn a_name_that_was_cleaned_is_shown_when_the_field_is_left() {
+    let mut runtime = open("download-audio", (1120.0, 760.0));
+    runtime.click("file-name");
+    write(&mut runtime, "?");
+    let mut draft = fixtures::draft_single(0, Mode::Audio);
+    draft.options.file_name = "cleaned".into();
+    hear(&mut runtime, Event::Draft(draft));
+    let text = |runtime: &Runtime<State>| runtime.state.pages.file_name.text().to_owned();
+    assert!(text(&runtime).ends_with('?'), "{}", text(&runtime));
+    press(&mut runtime, Key::Tab);
+    settle(&mut runtime);
+    assert_eq!(text(&runtime), "cleaned");
+}
+
+/// It is what tells that something is above.
+#[test]
+fn the_line_below_the_head_is_there_as_soon_as_something_is_above_it() {
+    let mut runtime = open("library", (1120.0, 760.0));
+    assert!(runtime.state.edge.get() < 0.5);
+    runtime.wheel(600.0, 500.0, -12.0);
+    settle(&mut runtime);
+    assert!(runtime.state.edge.get() > 0.5);
+}
+
+#[test]
+fn a_link_that_is_cleared_leaves_the_keyboard_in_its_field() {
+    for (scene, button) in [("download-video", "clear"), ("download-failed", "another")] {
+        let mut runtime = open(scene, (1120.0, 760.0));
+        runtime.update(|_, tx| tx.focus(button, true));
+        settle(&mut runtime);
+        assert_eq!(focused(&runtime), button);
+        press(&mut runtime, Key::Enter);
+        settle(&mut runtime);
+        assert_eq!(sent(&runtime), [Msg::ClearDraft]);
+        assert_eq!(runtime.state.pages.link.text(), "");
+        assert_eq!(focused(&runtime), "link", "{scene}");
+    }
+}
+
+#[test]
+fn one_download_is_not_stopped_like_many() {
+    for (active, said) in [(1, "Stop the download?"), (2, "Stop all 2 downloads?")] {
+        let mut runtime = open("queue", (1120.0, 760.0));
+        hear(&mut runtime, Event::Queue(scenes::running(active)));
+        runtime.update(|state, _| super::queue::ask_to_stop(state));
+        settle(&mut runtime);
+        assert!(texts(&runtime).contains(&said.into()), "{said}");
+    }
+}
+
+/// Its own cross does the same.
+#[test]
+fn one_download_alone_has_no_button_for_all() {
+    let runtime = open("queue-one", (1120.0, 760.0));
+    assert!(by_key(&runtime, "cancel-all").is_none());
+    assert!(by_key(&open("queue", (1120.0, 760.0)), "cancel-all").is_some());
+}
+
+/// One press must not stop what took an hour to choose.
+#[test]
+fn all_downloads_are_only_stopped_after_a_yes() {
+    for (answer, then) in [("ask/no", vec![]), ("ask/yes", vec![Msg::CancelAll])] {
+        let mut runtime = open("queue", (1120.0, 760.0));
+        if then.is_empty() {
+            runtime.click("cancel-all");
+        } else {
+            press(&mut runtime, Key::Command('k'));
+            settle(&mut runtime);
+            write(&mut runtime, "cancel all");
+            press(&mut runtime, Key::Enter);
+        }
+        settle(&mut runtime);
+        assert_eq!(sent(&runtime), [], "before the answer");
+        assert!(texts(&runtime).contains(&"Stop all 5 downloads?".into()));
+        runtime.click(answer);
+        assert_eq!(sent(&runtime), then);
+    }
 }
 
 #[test]
@@ -352,7 +497,6 @@ fn a_button_names_the_download_it_belongs_to() {
         ("queue", "open/d5", Msg::OpenFile { id: "d5".into() }),
         ("queue", "folder/d7", Msg::OpenFolder { id: "d7".into() }),
         ("queue", "retry/d6", Msg::Retry { id: "d6".into() }),
-        ("queue", "cancel-all", Msg::CancelAll),
         ("queue", "clear-finished", Msg::ClearFinished),
         ("queue-menu", "more/d0/0", Msg::OpenFile { id: "d0".into() }),
         ("queue-menu", "more/d0/2", Msg::CopyPath { id: "d0".into() }),
@@ -375,6 +519,13 @@ fn a_button_names_the_download_it_belongs_to() {
         runtime.click(button);
         assert_eq!(sent(&runtime), [msg], "{scene}, {button}");
         assert_eq!(runtime.state.menu, None, "{scene}, {button}");
+        // The link goes there, and there it is asked what to save.
+        let there = button.starts_with("again/");
+        assert_eq!(
+            runtime.state.page == Page::Download,
+            there,
+            "{scene}, {button}"
+        );
     }
 }
 
@@ -442,6 +593,52 @@ fn tab_brings_what_is_under_the_bar_at_the_foot_into_view() {
             );
         }
         assert!(seen > 3, "{scene}: {seen}");
+    }
+}
+
+/// Below the glass at the foot of a narrow window nobody sees where the keyboard is.
+#[test]
+fn tab_goes_round_a_narrow_page_and_is_always_seen() {
+    for (scene, least) in [
+        ("queue", 10),
+        ("queue-finished", 6),
+        ("library", 6),
+        ("library-tiles", 6),
+        ("library-filtered", 10),
+        ("download-returning", 6),
+        ("download-more", 8),
+        ("playlist-more", 8),
+    ] {
+        let mut runtime = open(scene, (507.0, 560.0));
+        let foot = by_key(&runtime, "act").or(by_key(&runtime, "places/0"));
+        let foot = foot.unwrap().rect[1];
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..80 {
+            press(&mut runtime, Key::Tab);
+            settle(&mut runtime);
+            let elements = runtime.elements();
+            let now = elements
+                .into_iter()
+                .find(|element| element.focused)
+                .expect(scene);
+            let key = now.key.unwrap_or_default();
+            if seen.first() == Some(&key) {
+                break;
+            }
+            assert!(
+                !seen.contains(&key),
+                "{scene}: {key} comes twice in {seen:?}"
+            );
+            let [_, y, _, height] = now.rect;
+            let docked = key == "start" || key == "activity" || key.starts_with("places");
+            assert!(
+                docked || y >= 0.0 && y + height <= foot,
+                "{scene}: {key} is from {y} to {}, the foot at {foot}",
+                y + height
+            );
+            seen.push(key);
+        }
+        assert!(seen.len() > least && seen.len() < 80, "{scene}: {seen:?}");
     }
 }
 
@@ -519,5 +716,14 @@ fn nothing_moves_while_nothing_happens() {
         let busy = items.any(|item| unknown(item.status)) || *scene == "download-checking";
         let moves = runtime.frame(1.0 / 60.0) || runtime.next_wake().is_some();
         assert_eq!(moves, busy, "{scene}");
+        if busy {
+            scenes::look(&mut runtime.state, |look| {
+                "reduced".clone_into(&mut look.motion);
+            });
+            runtime.invalidate();
+            settle(&mut runtime);
+            let moves = runtime.frame(1.0 / 60.0) || runtime.next_wake().is_some();
+            assert!(!moves, "{scene} with less motion");
+        }
     }
 }

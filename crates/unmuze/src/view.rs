@@ -9,7 +9,7 @@ use crate::app::{Dead, Page, State};
 use crate::backdrop::backdrop;
 use crate::icons;
 use crate::keys::{self, Command};
-use crate::navigation::{hint, navigation};
+use crate::navigation::{hint, navigation, place_key};
 use crate::palette::palette;
 use crate::screens;
 use crate::theme::{self, Around, LINE, Look, RIM, corner};
@@ -24,6 +24,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let scheme = &look.scheme;
     state.glass.set_env(look.env);
     cx.reduced_motion(look.env.reduced_motion);
+    cx.press_on_return();
     cx.focus_ring(widgets::RING[0], widgets::RING[1], scheme.primary);
     let ink = scheme.inverse_on_surface;
     cx.help_look(
@@ -151,7 +152,6 @@ fn snackbar(state: &State, look: &Look) -> El {
             .role("button")
             .label(label)
             .focusable(true)
-            .press_on_return()
     };
     let action = |label: &str| {
         let ink = scheme.inverse_primary;
@@ -188,6 +188,8 @@ fn snackbar(state: &State, look: &Look) -> El {
         .raise()
         .transition(Transition::opacity().combined(Transition::offset(0.0, 16.0)))
         .motion(look.motion.fast_spatial)
+        .on_hover_change(State::hold_notice)
+        .on_focus_within_change(State::hold_notice)
         .child(
             words(text, type_scale::BODY_MEDIUM, ink)
                 .max_lines(2)
@@ -252,7 +254,6 @@ fn stopped(look: &Look, dead: &Dead) -> El {
         .kind(Kind::Filled)
         .icon(&icons::ROTATE_CCW)
         .on_press(State::restart)
-        .el()
         .autofocus();
     let detail = (!dead.detail.is_empty()).then(|| {
         words(&*dead.detail, type_scale::BODY_SMALL, quiet)
@@ -292,16 +293,16 @@ pub(crate) fn key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match keys::command(event) {
         Some(Command::Palette) => state.open_palette(tx),
-        Some(Command::Go(page)) => state.go(page),
+        Some(Command::Go(page)) => state.go_by_key(page, tx),
         Some(Command::Search) => {
-            state.go(Page::Library);
+            state.go_by_key(Page::Library, tx);
             // An empty library has nothing to search, and no field.
             if state.core.library.total > 0 {
                 tx.focus_when_shown(screens::library::SEARCH, true);
             }
         }
         Some(Command::Link) => {
-            state.go(Page::Download);
+            state.go_by_key(Page::Download, tx);
             tx.focus_when_shown(screens::download::LINK, true);
         }
         Some(Command::Names) => {
@@ -318,16 +319,21 @@ pub(crate) fn key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 impl State {
+    /// Goes to a page, and takes the keyboard along: what had it goes with the old one. Where
+    /// nothing had it, the arrows are left to scroll.
+    fn go_by_key(&mut self, page: Page, tx: &mut Tx) {
+        if page != self.page && tx.focused().is_some() {
+            tx.focus(place_key(page), true);
+        }
+        self.go(page);
+    }
+
     /// Text that was pasted or dropped on the window, and not into a field.
     pub(crate) fn take_link(&mut self, text: &str, tx: &mut Tx) {
-        if self.dead.is_some() || self.ask.is_some() {
-            return;
-        }
         let Some(link) = keys::link_in(text) else {
             self.say("There is no link in that.", tx);
             return;
         };
-        self.dropping = false;
         self.palette = None;
         self.go(Page::Download);
         self.pages.put_link(&link);

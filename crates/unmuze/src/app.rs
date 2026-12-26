@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{ColorScheme, FileDialogOptions, Live, Tx, WakeKey};
+use rune::{ColorScheme, El, FileDialogOptions, Live, Tx, WakeKey};
 use rusty_glass::Stage;
 use unmuze_link::State as Core;
 use unmuze_link::protocol::{
@@ -15,6 +15,7 @@ use unmuze_link::protocol::{
 use crate::activity::Activity;
 use crate::backdrop::Cover;
 use crate::bridge::{Bridge, Incoming};
+use crate::navigation::place_key;
 use crate::palette::Palette;
 use crate::screens::Pages;
 use crate::screens::settings::{self, Section};
@@ -222,8 +223,6 @@ impl State {
         }
         if page != self.page {
             self.settle_scale();
-            // It begins at its top.
-            self.edge.set(0.0);
         }
         self.page = page;
     }
@@ -235,6 +234,26 @@ impl State {
         } else {
             Some(key.to_owned())
         };
+    }
+
+    /// Ties a menu to `key`: it is open as long as it is drawn. When nobody closed it, the row it
+    /// belongs to is gone, and what had the keyboard with it. One that is only drawn at another
+    /// place goes and comes in one frame.
+    pub(crate) fn tie_menu(menu: El, key: &str) -> El {
+        let (came, gone) = (key.to_owned(), key.to_owned());
+        menu.on_mount(move |state: &mut Self, tx: &mut Tx| {
+            if state.menu.as_deref() == Some(&*came) {
+                tx.live_only();
+            } else {
+                state.menu = Some(came.clone());
+            }
+        })
+        .on_unmount(move |state: &mut Self, tx: &mut Tx| {
+            if state.menu.as_deref() == Some(&*gone) {
+                state.menu = None;
+                tx.focus(place_key(state.page), tx.focus_visible());
+            }
+        })
     }
 
     /// Changes the settings. What is seen changes at once, and the core puts it in order and
@@ -271,7 +290,9 @@ impl State {
         let view = Arc::make_mut(view);
         change(&mut view.settings);
         // It would take back this change too.
-        self.undo = None;
+        if self.undo.take().is_some() {
+            self.notice_shown = false;
+        }
         if done && self.saved.as_ref() != Some(&view.settings) {
             let settings = view.settings.clone();
             self.saved = Some(settings.clone());
@@ -281,19 +302,30 @@ impl State {
 
     pub(crate) fn notify(&mut self, notice: Notice, tx: &mut Tx) {
         self.undo = None;
-        self.show(notice, false, tx);
-    }
-
-    fn show(&mut self, notice: Notice, offers: bool, tx: &mut Tx) {
-        let stay = if offers || notice.action.is_some() || notice.tone == Tone::Error {
+        let stay = if notice.action.is_some() || notice.tone == Tone::Error {
             LONG
         } else {
             SHORT
         };
         self.notice = notice;
         self.notice_shown = true;
+        self.leave_after(stay, tx);
+    }
+
+    fn leave_after(&mut self, stay: Duration, tx: &mut Tx) {
         self.notice_until = tx.clock() + stay.as_secs_f64();
         tx.wake_at_key(NOTICE, self.notice_until);
+    }
+
+    /// The pointer or the keyboard comes to the message, or goes from it. It does not leave from
+    /// under them, and one that offers the only way back stays until that is taken or gone.
+    pub(crate) fn hold_notice(&mut self, held: bool, tx: &mut Tx) {
+        if held {
+            self.notice_until = f64::INFINITY;
+        } else if !self.can_undo() && !tx.focus_within("message") {
+            self.leave_after(SHORT, tx);
+        }
+        tx.live_only();
     }
 
     /// Says that something the window itself tried did not work.
@@ -311,7 +343,7 @@ impl State {
         let Some(view) = &self.core.settings else {
             return;
         };
-        self.undo = Some(view.settings.clone());
+        let before = view.settings.clone();
         self.send(Msg::ResetPart { part });
         let message = match part {
             SettingsPart::Appearance => "The appearance is as it was at first.",
@@ -321,7 +353,9 @@ impl State {
             message: message.to_owned(),
             ..Notice::default()
         };
-        self.show(notice, true, tx);
+        self.notify(notice, tx);
+        self.undo = Some(before);
+        self.notice_until = f64::INFINITY;
     }
 
     pub(crate) fn can_undo(&self) -> bool {
@@ -374,8 +408,10 @@ impl State {
 
     /// Starts the core again after it stopped. The settings stay until it has read them again, so
     /// that the window does not change its colours for a moment.
-    pub(crate) fn restart(&mut self) {
+    pub(crate) fn restart(&mut self, tx: &mut Tx) {
         self.dead = None;
+        // What had the keyboard may have gone with the downloads.
+        tx.focus(place_key(self.page), tx.focus_visible());
         self.core = Core {
             settings: self.core.settings.take(),
             ..Core::default()

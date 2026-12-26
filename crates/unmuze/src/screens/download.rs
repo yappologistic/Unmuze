@@ -1,20 +1,19 @@
 //! The page a link is put in, and what is asked about it before it goes into the queue.
 
-use rune::{Color, Cx, El, InputCause, LiveRegion, TextStyle, Transition, Tx};
+use rune::{Color, Cx, El, InputCause, LiveRegion, Transition, Tx};
 use unmuze_link::protocol::{Draft, DraftStage, Media, Msg, Problem, Record};
 
 use super::names::{name, title};
-use super::options::{
-    LABEL, NUMBERS, folder, foot, format, further, name as file_name, pressed, waiting,
-};
+use super::options::{LABEL, folder, foot, format, further, name as file_name, pressed, waiting};
+use super::table::{figures, picture};
 use super::{Sent, playlist};
 use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
-    Button, Frame, IconButton, Kind, TextField, badge, hairline, line, mark, renewal, section,
-    setup, skeleton, thumbnail, words,
+    Button, Frame, Kind, TextField, badge, hairline, is_low, line, mark, renewal, section, setup,
+    skeleton, thumbnail, words,
 };
 
 /// The key of the link field.
@@ -82,7 +81,6 @@ fn clear(state: &mut State, tx: &mut Tx) {
 fn link(state: &State, look: &Look) -> El {
     let draft = &*state.core.draft;
     let alone = matches!(draft.stage, DraftStage::Empty | DraftStage::Blocked);
-    let fill = look.scheme.surface_container_highest;
     // One filled button at a time: without the tools nothing else helps.
     let main = if setup(state, look).is_some() {
         Kind::Tonal
@@ -95,31 +93,21 @@ fn link(state: &State, look: &Look) -> El {
             Button::new(look, "paste", "Paste")
                 .kind(main)
                 .icon(&icons::CLIPBOARD_PASTE)
-                .on_press(paste)
-                .el(),
+                .on_press(paste),
         );
     } else {
-        end = end.child(
-            IconButton::new(look, "clear", &icons::X, "Clear the link")
-                .ground(fill)
-                .on_press(clear)
-                .el(),
-        );
+        end = end.child(Button::sign(look, "clear", &icons::X, "Clear the link").on_press(clear));
         end = end.children(match draft.stage {
             DraftStage::Empty => Some(
                 Button::new(look, "check", "Check")
                     .kind(main)
-                    .ground(fill)
                     .disabled(!draft.can_inspect)
-                    .on_press(|state: &mut State| state.send(Msg::Inspect))
-                    .el(),
+                    .on_press(|state: &mut State| state.send(Msg::Inspect)),
             ),
             DraftStage::Checking => Some(
                 Button::new(look, "cancel", "Cancel")
                     .kind(Kind::Text)
-                    .ground(fill)
-                    .on_press(|state: &mut State| state.send(Msg::CancelInspect))
-                    .el(),
+                    .on_press(|state: &mut State| state.send(Msg::CancelInspect)),
             ),
             _ => None,
         });
@@ -128,7 +116,6 @@ fn link(state: &State, look: &Look) -> El {
         .placeholder("https://")
         .icon(&icons::LINK)
         .height(if alone { 48.0 } else { look.field() })
-        .fill(fill)
         .trailing(end);
     field
         .el(
@@ -175,7 +162,9 @@ fn start(state: &State, look: &Look, draft: &Draft) -> El {
         .children((!missing && !state.pages.recent.is_empty()).then(|| lately(state, look)))
         .children(renewal(state, look).map(|renewal| renewal.mt(24.0)));
     // The field keeps its place whatever is said below it.
-    let above = if missing {
+    let above = if is_low(look) {
+        0.0
+    } else if missing {
         16.0
     } else {
         (look.height * 0.16).max(16.0)
@@ -230,9 +219,7 @@ fn went(look: &Look, row: El, sent: &Sent) -> El {
     };
     let show = Button::new(look, "show-queue", "Show queue")
         .kind(Kind::Text)
-        .ground(super::more::see_through(scheme.on_surface))
         .on_press(|state: &mut State| state.go(Page::Queue))
-        .el()
         .mr(-TEXT_PAD);
     row.child(rune::icon(&icons::CIRCLE_CHECK, 18.0).color(scheme.on_surface_variant))
         .child(
@@ -259,16 +246,13 @@ fn trouble(look: &Look, draft: &Draft, problem: &Problem) -> El {
             .kind(Kind::Filled)
             .icon(&icons::REFRESH_CW)
             .on_press(|state: &mut State| state.send(Msg::Inspect))
-            .el()
     });
     let another = Button::new(look, "another", "Try another link")
         .kind(Kind::Outlined)
-        .on_press(clear)
-        .el();
-    let text = |text: &str, font, ink| words(text, font, ink);
-    let message = text(&problem.message, type_scale::LABEL, scheme.on_surface);
+        .on_press(clear);
+    let message = words(&*problem.message, type_scale::LABEL, scheme.on_surface);
     let suggestion = (!problem.suggestion.is_empty())
-        .then(|| text(&problem.suggestion, type_scale::TEXT, quiet));
+        .then(|| words(&*problem.suggestion, type_scale::TEXT, quiet));
     rune::row()
         .key("problem")
         .w_full()
@@ -301,9 +285,7 @@ fn lately(state: &State, look: &Look) -> El {
     let quiet = scheme.on_surface_variant;
     let all = Button::new(look, "to-library", "See all")
         .kind(Kind::Text)
-        .ground(super::more::see_through(scheme.on_surface))
         .on_press(|state: &mut State| state.go(Page::Library))
-        .el()
         .mr(-TEXT_PAD);
     // Where there is little room the name matters more than the day.
     let day = look.room(ALONE) >= 480.0;
@@ -333,11 +315,13 @@ fn lately(state: &State, look: &Look) -> El {
                 state,
                 look,
                 &record.thumbnail,
-                small(look),
+                picture(look),
                 record.mode,
             ))
             .child(said)
-            .children(day.then(|| line(&*record.saved_label, SMALL, quiet).nowrap()))
+            .children(
+                day.then(|| line(&*record.saved_label, figures(type_scale::META), quiet).nowrap()),
+            )
     };
     rune::col()
         .key("lately")
@@ -346,21 +330,6 @@ fn lately(state: &State, look: &Look) -> El {
         .gap(4.0)
         .child(section(look, "Lately saved", all))
         .children(state.pages.recent.iter().map(one))
-}
-
-/// Small numbers that stand below each other.
-pub(super) const SMALL: TextStyle = TextStyle {
-    features: NUMBERS.features,
-    ..type_scale::META
-};
-
-/// The size of the picture in such a row.
-pub(super) fn small(look: &Look) -> [f32; 2] {
-    if look.compact {
-        [50.0, 28.0]
-    } else {
-        [64.0, 36.0]
-    }
 }
 
 /// The page with a link in it: the link at its head, and the main button at its foot.

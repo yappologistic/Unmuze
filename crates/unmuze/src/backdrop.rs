@@ -192,6 +192,26 @@ mod tests {
     }
 
     #[test]
+    fn the_queue_has_the_light_of_what_runs() {
+        let item = |status| Download {
+            thumbnail: format!("{status:?}"),
+            status,
+            ..Download::default()
+        };
+        let mut state = State::new();
+        state.page = Page::Queue;
+        let mut queue = Queue {
+            items: vec![item(Status::Completed), item(Status::Waiting)],
+            ..Queue::default()
+        };
+        state.core.queue = queue.clone().into();
+        assert_eq!(cover(&state), None);
+        queue.items.push(item(Status::Downloading));
+        state.core.queue = queue.into();
+        assert_eq!(cover(&state), Some("Downloading"));
+    }
+
+    #[test]
     fn a_picture_without_pixels_gives_nothing() {
         assert!(colours(0, &[]).is_none());
         assert!(colours(60, &[0; 12]).is_none());

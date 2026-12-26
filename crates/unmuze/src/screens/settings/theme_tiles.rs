@@ -7,7 +7,7 @@ use unmuze_link::protocol::Appearance;
 use crate::app::State;
 use crate::theme::{self, Around, Look, corner};
 use crate::type_scale;
-use crate::widgets::{RING, line};
+use crate::widgets::{line, radio, radios};
 
 const THEMES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
 const HEIGHT: f32 = 96.0;
@@ -43,7 +43,7 @@ pub(super) fn theme_tiles(look: &Look, appearance: &Appearance, now: &str) -> El
             .clip_rounded(corner::CONTROL)
             .a11y_hidden()
             .child(window);
-        rune::col()
+        radio(rune::col(), name, on)
             .key(format!("theme/{value}"))
             .grow(1.0)
             .flex_basis(0.0)
@@ -51,13 +51,6 @@ pub(super) fn theme_tiles(look: &Look, appearance: &Appearance, now: &str) -> El
             .gap(6.0)
             .items_center()
             .radius(corner::MENU)
-            .role("radio")
-            .label(name)
-            .checked(on)
-            .focus_selected(on)
-            .focusable(true)
-            .press_on_return()
-            .focus_ring(RING[0], RING[1], look.scheme.primary)
             .on_press(move |state: &mut State| {
                 state.change(|settings| value.clone_into(&mut settings.theme));
             })
@@ -72,13 +65,10 @@ pub(super) fn theme_tiles(look: &Look, appearance: &Appearance, now: &str) -> El
             )
             .child(line(name, type_scale::LABEL, ink))
     });
-    rune::row()
+    radios(rune::row(), "Theme")
         .key("theme")
         .w_full()
         .gap(8.0)
-        .role("radiogroup")
-        .label("Theme")
-        .focus_group()
         .children(tiles)
 }
 

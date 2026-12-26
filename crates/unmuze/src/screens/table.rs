@@ -1,7 +1,10 @@
 //! Columns that stand below each other in the rows of the queue and of the library.
 
-use rune::{Align, Color, El, TextStyle};
+use std::rc::Rc;
 
+use rune::{Align, Color, El, GrowthSpec, TextStyle};
+
+use crate::app::State;
 use crate::theme::Look;
 use crate::type_scale;
 use crate::widgets::line;
@@ -26,6 +29,38 @@ pub(super) fn picture(look: &Look) -> [f32; 2] {
     }
 }
 
+/// A list of which only the lines in sight are built. `key` and `line` make one of a slot, and
+/// nothing where the core has taken away what stood there.
+pub(super) fn rows<T: 'static>(
+    list: El,
+    slots: Vec<T>,
+    height: f32,
+    key: impl Fn(&State, &T) -> Option<String> + 'static,
+    line: impl Fn(&State, &Look, usize, &T) -> Option<El> + 'static,
+) -> El {
+    let slots: Rc<[T]> = slots.into();
+    let keys = Rc::clone(&slots);
+    list.w_full().growth(GrowthSpec::default()).virtual_rows(
+        slots.len(),
+        height,
+        move |state: &State, at| {
+            let key = keys.get(at).and_then(|slot| key(state, slot));
+            key.unwrap_or_default().into()
+        },
+        move |state: &State, at| {
+            let line = slots
+                .get(at)
+                .and_then(|slot| line(state, &state.look(), at, slot));
+            line.unwrap_or_else(rune::el)
+        },
+    )
+}
+
+/// Points above a heading that is the line `at` of its list.
+pub(super) fn above(look: &Look, at: usize) -> f32 {
+    if at == 0 { 0.0 } else { look.gap() }
+}
+
 /// The heading over some rows, how many they are, and something at its end.
 pub(super) fn heading(look: &Look, title: &str, count: usize, end: impl Into<Option<El>>) -> El {
     let scheme = &look.scheme;
@@ -43,7 +78,7 @@ pub(super) fn heading(look: &Look, title: &str, count: usize, end: impl Into<Opt
 /// The font of figures: each is as wide as any other, so that they stand below each other and
 /// stay in their place while they change.
 pub(super) fn figures(font: TextStyle) -> TextStyle {
-    font.features("tnum")
+    font.features("'tnum' 1")
 }
 
 pub(super) fn number(text: impl Into<String>, ink: Color) -> El {
@@ -62,7 +97,41 @@ pub(super) fn plain(label: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::widths;
+    use super::super::{library, options, queue};
     use super::*;
+
+    /// They would dance under each other while a download runs.
+    #[test]
+    fn every_figure_is_as_wide_as_any_other() {
+        for font in [type_scale::SECOND, type_scale::META] {
+            let widths = widths(
+                figures(font),
+                (0..10).map(|figure| figure.to_string().repeat(8)).collect(),
+            );
+            assert!(
+                widths.iter().all(|width| (width - widths[0]).abs() < 0.01),
+                "{widths:?}"
+            );
+        }
+    }
+
+    /// The core writes no more than four figures and one word before a unit.
+    #[test]
+    fn a_column_holds_the_longest_that_can_stand_in_it() {
+        for (column, longest) in [
+            (options::SIZE, "about 1023 MB"),
+            (library::LENGTH, "88:08:08"),
+            (library::SAVED, "Yesterday, 20:08"),
+            (library::SAVED, "28 Sep 2026"),
+            (queue::PERCENT, "100%"),
+            (queue::RATE, "1023 KB/s"),
+            (queue::RATE, "88:08:08 left"),
+        ] {
+            let width = widths(figures(type_scale::SECOND), vec![longest.into()])[0];
+            assert!(width <= column, "{longest} is {width} wide in {column}");
+        }
+    }
 
     #[test]
     fn a_column_has_no_dots() {

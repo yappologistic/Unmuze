@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rune::{Color, El, Live, LiveText};
 use rusty_glass::material3::state as states;
-use unmuze_link::protocol::{Event, Queue, Status};
+use unmuze_link::protocol::{Download, Event, Queue, Status};
 
 use crate::app::{Page, State};
 use crate::icons;
@@ -34,7 +34,7 @@ enum Phase {
 #[derive(Debug)]
 pub(crate) struct Activity {
     phase: Phase,
-    /// The ids that ran since it came. The core keeps a bounded queue, and so is this.
+    /// The ids in the queue that ran since it came.
     batch: HashSet<String>,
     share: Live<f32>,
     percent: LiveText,
@@ -70,8 +70,14 @@ impl Activity {
     }
 
     fn queue(&mut self, queue: &Queue) -> Option<Duration> {
-        let active = queue.items.iter().filter(|item| is_active(item.status));
-        self.batch.extend(active.map(|item| item.id.clone()));
+        let before = std::mem::take(&mut self.batch);
+        let of_it = |item: &&Download| is_active(item.status) || before.contains(&item.id);
+        self.batch = queue
+            .items
+            .iter()
+            .filter(of_it)
+            .map(|item| item.id.clone())
+            .collect();
         if queue.active > 0 {
             self.phase = Phase::Running(queue.active);
             let runs = queue.items.iter().find(|item| is_active(item.status));
@@ -288,7 +294,9 @@ fn track(now: &Activity, look: &Look, fill: Color) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use unmuze_link::protocol::{Download, Progress};
+    use unmuze_link::protocol::Progress;
+
+    use crate::keys::{Command, written};
 
     fn queue(items: &[(&str, Status)]) -> Event {
         let items: Vec<Download> = items
@@ -335,17 +343,30 @@ mod tests {
             total: 0.5,
             ..Progress::default()
         });
+        let speed = |activity: &Activity| {
+            [&activity.speed, &activity.left].map(|fact| fact.get().to_string())
+        };
+        let one = Queue {
+            active: 1,
+            items: vec![Download {
+                status: Status::Downloading,
+                speed: "1.2 MB/s".to_owned(),
+                eta: "0:30 left".to_owned(),
+                ..Download::default()
+            }],
+            ..Queue::default()
+        };
         let mut activity = Activity::default();
-        activity.on_event(&queue(&[("a", Status::Downloading)]));
+        activity.on_event(&Event::Queue(one));
+        assert_eq!(speed(&activity), ["1.2 MB/s", "0:30 left"]);
         activity.on_event(&step);
-        assert_eq!(activity.speed.get().to_string(), "2.4 MB/s");
-        assert_eq!(activity.left.get().to_string(), "0:12 left");
+        assert_eq!(speed(&activity), ["2.4 MB/s", "0:12 left"]);
         activity.on_event(&queue(&[
             ("a", Status::Downloading),
             ("b", Status::Downloading),
         ]));
         activity.on_event(&step);
-        assert_eq!(activity.speed.get().to_string(), "");
+        assert_eq!(speed(&activity), ["", ""]);
         assert_eq!(activity.percent.get().to_string(), "50%");
     }
 
@@ -366,6 +387,25 @@ mod tests {
         assert_eq!(activity.phase, Phase::Over { failed: 0 });
     }
 
+    /// A person can add to the queue for days without it ever being empty.
+    #[test]
+    fn it_holds_no_more_than_the_queue_does() {
+        let mut activity = Activity::default();
+        for at in 1..500 {
+            let (old, new) = (format!("d{}", at - 1), format!("d{at}"));
+            activity.on_event(&queue(&[
+                (&old, Status::Failed),
+                (&new, Status::Downloading),
+            ]));
+            assert!(activity.batch.len() <= 2, "{at}: {}", activity.batch.len());
+        }
+        activity.on_event(&queue(&[
+            ("d498", Status::Failed),
+            ("d499", Status::Failed),
+        ]));
+        assert_eq!(activity.phase, Phase::Over { failed: 2 });
+    }
+
     #[test]
     fn it_leaves_at_once_when_all_is_cancelled_and_does_not_come_for_what_is_old() {
         let mut activity = Activity::default();
@@ -374,6 +414,28 @@ mod tests {
         activity.on_event(&queue(&[("b", Status::Waiting)]));
         assert_eq!(activity.on_event(&queue(&[("b", Status::Cancelled)])), None);
         assert_eq!(activity.phase, Phase::Away);
+    }
+
+    #[test]
+    fn the_keys_at_the_foot_do_what_stands_beside_them() {
+        for page in Page::ALL {
+            for side in [false, true] {
+                for (keys, does) in keys(page, side) {
+                    let then = match does {
+                        "Paste a link" => None,
+                        "Edit the link" => Some(Command::Link),
+                        "Search" => Some(Command::Search),
+                        "Fold the side" => Some(Command::Names),
+                        name => Page::ALL
+                            .into_iter()
+                            .find(|page| page.name() == name)
+                            .map(Command::Go),
+                    };
+                    assert_eq!(written(keys), then, "{does}");
+                    assert_eq!(then.is_none(), keys == "Ctrl V", "{does}");
+                }
+            }
+        }
     }
 
     #[test]

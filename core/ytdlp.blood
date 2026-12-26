@@ -387,6 +387,13 @@ pub fn failure_from(stderr: str, broken: bool) -> Problem {
     if has_any(text, ["no space left", "not enough space", "disk full"]) {
         return problem("The disk is full.", "Free some space or choose another folder, then try again.")
     }
+    // The link was read, so what follows is not about the link. Only the pieces of a stream are asked
+    // for again after such an answer.
+    if has_any(text, ["got error: http error 404", "got error: http error 410"]) { return missing_part_problem() }
+    let network = has_any(text, NO_WAY) || has_any(text, CUT_OFF) || text.contains("http error 5")
+    if has_any(text, ["unable to continue", "bytes, expected "]) && !network && !text.contains("http error ") {
+        return short_problem()
+    }
     if has_any(text, ["drm protected", "drm-protected"]) {
         return problem("This media is protected against copying.", "Unmuze cannot save it. Another upload of it may work.")
     }
@@ -419,13 +426,10 @@ pub fn failure_from(stderr: str, broken: bool) -> Problem {
         return missing_ffmpeg_problem()
     }
     if broken {
-        return problem("The file was downloaded but could not be converted.", "Try another preset, or reinstall the media tools in Settings.")
+        // yt-dlp keeps to itself that FFmpeg found the disk full.
+        return problem("The file was downloaded but could not be converted.", "Check the free space in the folder. Then try another preset, or reinstall the media tools in Settings.")
     }
-    if has_any(text, NO_WAY) || has_any(text, CUT_OFF) || text.contains("http error 5") { return unreachable_problem() }
-    // Only the pieces of a stream are asked for again after such an answer, so it is one of them.
-    if has_any(text, ["not found, unable to continue", "got error: http error 404", "got error: http error 410"]) {
-        return missing_part_problem()
-    }
+    if network { return unreachable_problem() }
     if has_any(text, [
         "video unavailable", "http error 404", "http error 410", "has been removed", "no longer available", "does not exist",
         " is unavailable", "video not available",
@@ -436,6 +440,11 @@ pub fn failure_from(stderr: str, broken: bool) -> Problem {
         "yt-dlp could not read this URL. Update the media tools and try again.",
         "Open Settings to update the media tools, then retry the URL if it is public and permitted.",
     )
+}
+
+/// The source stopped sending each time before the end.
+pub fn short_problem() -> Problem {
+    problem("A part of the media could not be downloaded.", "Check your internet connection and try again.")
 }
 
 pub fn missing_part_problem() -> Problem {

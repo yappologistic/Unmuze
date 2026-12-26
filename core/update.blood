@@ -70,6 +70,7 @@ fn Engine.release_reply(mut e: Engine, reply: HostReply) {
     e.update.release = .Some(move release)
     e.update.view.can_install = e.wanted_file() is .Some(_)
     e.update_stage(.Available, "Version ${e.update.view.version} is ready.")
+    if e.update.quiet { e.notice(.Success, "Unmuze ${e.update.view.version} is ready", "Install it in Settings, Updates.", .None) }
 }
 
 fn Engine.install_update(mut e: Engine) {

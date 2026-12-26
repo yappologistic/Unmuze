@@ -2,11 +2,11 @@
 
 use std::rc::Rc;
 
-use rune::{Align, Color, El, Side, Tx};
-use rusty_glass::material3::{Elevation, shape, state};
+use rune::{Align, Color, El, Tx};
+use rusty_glass::material3::{shape, state};
 use unmuze_link::protocol::Choice;
 
-use super::{RING, floating, layer, line, states};
+use super::{layer, line, menu_line, popup, radio, radios, states};
 use crate::app::State;
 use crate::icons;
 use crate::theme::{Look, corner};
@@ -95,10 +95,8 @@ impl<'a> Segments<'a> {
             .gap(TRACK)
             .min_w(0.0)
             .radius(corner::CONTROL)
-            .fill(track)
-            .role("radiogroup")
-            .label(self.label)
-            .focus_group();
+            .fill(track);
+        group = radios(group, &self.label);
         let raised = raised(look);
         for (index, label) in self.items.into_iter().enumerate() {
             let on = index == self.selected;
@@ -108,19 +106,13 @@ impl<'a> Segments<'a> {
                 (track, scheme.on_surface_variant)
             };
             let choose = Rc::clone(&choose);
-            let mut item = states(rune::row(), look, fill, ink)
+            let mut item = radio(states(rune::row(), look, fill, ink), &label, on)
                 .key(format!("{}/{index}", self.key))
                 .h(height)
                 .px(12.0)
                 .min_w(0.0)
                 .center()
                 .radius(shape::inside(corner::CONTROL, TRACK))
-                .role("radio")
-                .label(label.clone())
-                .checked(on)
-                .focus_selected(on)
-                .focusable(true)
-                .press_on_return()
                 .on_press(move |state: &mut S, tx: &mut Tx| choose(state, index, tx))
                 .child(line(label, type_scale::LABEL, ink));
             if on && look.env.increased_contrast {
@@ -134,8 +126,7 @@ impl<'a> Segments<'a> {
 
 /// Where menus are drawn: over the whole window, or the foot of a page would cover them.
 pub(crate) const MENUS: &str = "menus";
-/// Points between the edge of a menu and its lines, and the height it may have before it scrolls.
-const AROUND: f32 = 4.0;
+/// The height a menu may have before it scrolls.
 const TALLEST: f32 = 320.0;
 /// Points a letter of a line takes, on the wide side.
 const LETTER: f32 = 7.5;
@@ -216,7 +207,6 @@ impl<'a> Select<'a> {
             .label(format!("{}: {now}", self.label))
             .expanded(open)
             .focusable(true)
-            .press_on_return()
             .on_press(move |state: &mut State| state.toggle_menu(&key))
             .child(line(now, type_scale::TEXT, ink).grow(1.0))
             .child(rune::icon(&icons::CHEVRON_DOWN, 20.0).color(quiet));
@@ -259,14 +249,14 @@ impl<'a> Select<'a> {
         let scheme = &look.scheme;
         // One step above the cards, or its edge would be lost on them in the dark.
         let surface = look.raised();
-        let mut list = rune::col().w_full().role("listbox").focus_group();
+        let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
+        let mut list = rune::col();
         for (index, choice) in self.choices.iter().enumerate() {
             let on = self.selected == Some(index);
-            let (fill, ink, quiet) = if on {
-                let fill = layer(surface, scheme.on_surface, state::HOVER);
-                (fill, scheme.on_surface, scheme.on_surface_variant)
+            let fill = if on {
+                layer(surface, ink, state::HOVER)
             } else {
-                (surface, scheme.on_surface, scheme.on_surface_variant)
+                surface
             };
             let choose = Rc::clone(choose);
             let value = choice.value.clone();
@@ -284,50 +274,25 @@ impl<'a> Select<'a> {
             } else {
                 rune::el().size(18.0, 18.0)
             };
-            let mut row = states(rune::row(), look, fill, ink)
+            let height = if detail.is_empty() { 32.0 } else { 48.0 };
+            let row = menu_line(look, height, fill, ink)
                 .key(format!("{}/{index}", self.key))
-                .w_full()
-                .min_h(if detail.is_empty() { 32.0 } else { 48.0 })
-                .px(8.0)
-                .gap(12.0)
-                .items_center()
-                .radius(shape::inside(corner::MENU, AROUND))
-                .focus_ring(RING[0], -RING[0], scheme.primary)
                 .role("option")
                 .label(format!("{label} {detail}").trim_end())
-                .checked(on)
                 .focus_selected(on)
-                .focusable(true)
-                .press_on_return()
                 .on_press(move |state: &mut State, tx: &mut Tx| {
                     state.menu = None;
                     choose(state, &value, tx);
                 })
                 .child(both)
                 .child(sign);
-            if on || (index == 0 && self.selected.is_none()) {
-                row = row.autofocus();
-            }
             list = list.child(row);
         }
-        let menu = rune::col()
-            .key(format!("{}/list", self.key))
-            .anchored(self.key.clone(), Side::Bottom, Align::Start, 4.0)
-            .w(self.list_width())
+        popup(look, &self.key, Align::Start, self.list_width(), list)
             .max_h(TALLEST)
-            .padding(AROUND)
-            .radius(corner::MENU)
-            .raise()
-            .modal(true, |state: &mut State| state.menu = None)
-            .child(
-                rune::col()
-                    .w_full()
-                    .shrink()
-                    .min_h(0.0)
-                    .scroll(rune::ScrollSpec::default())
-                    .child(list),
-            );
-        floating(menu, look, Elevation::Level2)
+            .role("listbox")
+            .label(&*self.label)
+            .focus_group()
     }
 }
 
