@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the three Linux packages in containers, on the oldest system the README names and on a
 # new one, and starts each. The deb goes over an installed 0.5.3 and the rpm over 0.6.0, as their
-# updaters do it.
+# updaters do it. The deb is then installed once more in the way of today's updater.
 set -eu
 
 dir=$(cd "$1" && pwd)
@@ -29,7 +29,12 @@ docker run --rm -v "$dir:/packages:ro" -v "$work:/old:ro" ubuntu:22.04 sh -euc '
   test "$(cat /usr/lib/unmuze/install-kind)" = deb
   unmuze --self-test
   dpkg --remove unmuze
-  test ! -e /usr/lib/unmuze && test ! -e /usr/bin/unmuze'
+  test ! -e /usr/lib/unmuze && test ! -e /usr/bin/unmuze
+  # The arguments of crates/unmuze-host/src/update.rs.
+  DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-remove --no-install-recommends \
+    --option=DPkg::Lock::Timeout=60 /packages/*.deb
+  unmuze --self-test
+  dpkg --remove unmuze'
 
 echo "== rpm, over 0.6.0, on Fedora"
 docker run --rm -v "$dir:/packages:ro" -v "$work:/old:ro" fedora:43 sh -euc '
