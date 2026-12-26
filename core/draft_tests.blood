@@ -82,7 +82,7 @@ test "a look-up in progress can be stopped, and an answer for another link is dr
     assert !d.finish("https://youtu.be/other", "https://youtu.be/other", .Single(media_item("x")), s) && d.view().stage == .Checking
     d.cancel()
     assert d.view().stage == .Empty && d.view().url == "https://youtu.be/abc" && d.view().can_inspect
-    assert !d.finish(link.url, link.url, .Single(media_item("x")), s) && !d.fail(link.url, problem("a", "b"))
+    assert !d.finish(link.url, link.url, .Single(media_item("x")), s) && !d.finish(link.url, "", .Refused(problem("a", "b")), s)
     let _ = d.begin()
     d.set_url("https://youtu.be/new")
     assert d.view().stage == .Empty && !d.finish(link.url, link.url, .Single(media_item("x")), s) && d.view().stage == .Empty
@@ -93,7 +93,7 @@ test "a refusal blocks the page until the link changes" {
     let d = looked_up("https://youtu.be/abc", .Refused(problem("No", "Try")), s)
     assert d.view().stage == .Blocked && d.view().problem == .Some(problem("No", "Try")) && !d.view().can_start && d.view().can_inspect
     let _ = d.begin()
-    assert d.fail("https://youtu.be/abc", problem("Gone", "")) && d.view().problem == .Some(problem("Gone", ""))
+    assert d.finish("https://youtu.be/abc", "", .Refused(problem("Gone", "")), s) && d.view().problem == .Some(problem("Gone", ""))
     d.set_url(" https://youtu.be/abc ")
     assert d.view().stage == .Blocked
     d.set_url("https://youtu.be/abcd")

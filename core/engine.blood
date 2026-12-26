@@ -372,11 +372,11 @@ fn Engine.stop_look(mut e: Engine) {
 /// The answer to a link nobody wants any more must not come back. The page decides: the same
 /// address typed another way is still wanted.
 fn Engine.stop_unwanted_look(mut e: Engine) {
-    if !(e.draft.stage is .Checking(_)) { e.stop_look() }
+    if !(e.draft.stage is .Checking) { e.stop_look() }
 }
 
 fn Engine.fail_look(mut e: Engine, move why: Problem) {
-    if e.look is .Some(l) { let _ = e.draft.fail(l.link.url, move why) }
+    if e.look is .Some(l) { let _ = e.draft.finish(l.link.url, "", .Refused(why), e.settings) }
     e.look = .None
     e.dirty.draft = true
 }
@@ -434,7 +434,7 @@ fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
             }
             .Failed(why) => {
                 e.doubt_tools(why)
-                let _ = e.draft.fail(url, move why)
+                let _ = e.draft.finish(url, "", .Refused(why), e.settings)
             }
             .Stopped => e.draft.cancel()
         }

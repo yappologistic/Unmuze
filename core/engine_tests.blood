@@ -171,7 +171,7 @@ fn World.check(w: World) {
     // A tool is put in place once, and while no program runs.
     let swaps = w.jobs.count { j => j is .SetUpTool { .. } }
     assert swaps == 0 || (swaps == 1 && !(w.jobs.any { j => j is .Inspect { .. } | .Download(_) }))
-    assert (w.e.draft.stage is .Checking(_)) == (w.e.look is .Some(_))
+    assert (w.e.draft.stage is .Checking) == (w.e.look is .Some(_))
     assert w.calls.len() <= MAX_CALLS + 4
 }
 
