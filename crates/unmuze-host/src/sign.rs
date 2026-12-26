@@ -28,9 +28,7 @@ impl Verified {
 
     /// The file still holds what was signed. Time passes between the check and the install.
     pub(crate) fn check_again(&self, at: &Path) -> Result<(), String> {
-        let mut hash = Context::new(&SHA256);
-        read_through(at, |part| hash.update(part))?;
-        if crate::hex(hash.finish().as_ref()) == self.sha256 {
+        if read_through(at, |_| ())? == self.sha256 {
             Ok(())
         } else {
             Err(changed())
@@ -59,11 +57,7 @@ fn verify_with(key: &str, running: &str, path: &Path, signature: &str) -> Result
     let signature = Signature::decode(&text).map_err(|_| wrong())?;
     // Refuses the old kind of signature, which would need the whole file in memory.
     let mut check = key.verify_stream(&signature).map_err(|_| wrong())?;
-    let mut hash = Context::new(&SHA256);
-    read_through(path, |part| {
-        check.update(part);
-        hash.update(part);
-    })?;
+    let sha256 = read_through(path, |part| check.update(part))?;
     check.finalize().map_err(|_| wrong())?;
     let mut fields = signature.trusted_comment().split('\t');
     let signed = fields.find_map(|field| numbers(field.strip_prefix("version:")?));
@@ -73,7 +67,7 @@ fn verify_with(key: &str, running: &str, path: &Path, signature: &str) -> Result
     }
     Ok(Verified {
         path: path.to_owned(),
-        sha256: crate::hex(hash.finish().as_ref()),
+        sha256,
     })
 }
 
@@ -85,15 +79,20 @@ fn numbers(version: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(numbers)
 }
 
-fn read_through(path: &Path, mut each: impl FnMut(&[u8])) -> Result<(), String> {
+/// Hands over the whole file in parts, and gives back its sha256.
+fn read_through(path: &Path, mut each: impl FnMut(&[u8])) -> Result<String, String> {
     let failed = |error| format!("The update could not be read: {error}.");
     let mut file = File::open(path).map_err(failed)?;
+    let mut hash = Context::new(&SHA256);
     let mut chunk = vec![0; 64 * 1024];
     loop {
         let got = file.read(&mut chunk).map_err(failed)?;
         match chunk.get(..got) {
-            Some(part) if !part.is_empty() => each(part),
-            _ => return Ok(()),
+            Some(part) if !part.is_empty() => {
+                hash.update(part);
+                each(part);
+            }
+            _ => return Ok(crate::hex(hash.finish().as_ref())),
         }
     }
 }

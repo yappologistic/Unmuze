@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{Result, beside};
+use super::{Result, beside, silent};
 use crate::net::cannot_write;
 use crate::sign::Verified;
 
@@ -36,16 +36,9 @@ pub(super) fn replace(
 /// Unpacks with the tar every Mac has, and gives back the one bundle inside.
 fn unpack(archive: &Path, into: &Path) -> Result<PathBuf> {
     let damaged = || "The update could not be unpacked.".to_owned();
-    let status = Command::new("/usr/bin/tar")
-        .arg("-xzf")
-        .arg(archive)
-        .arg("-C")
-        .arg(into)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    if !status.is_ok_and(|status| status.success()) {
+    let mut tar = Command::new("/usr/bin/tar");
+    tar.arg("-xzf").arg(archive).arg("-C").arg(into);
+    if !silent(&mut tar).status().is_ok_and(|end| end.success()) {
         return Err(damaged());
     }
     let mut found = fs::read_dir(into)
