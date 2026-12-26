@@ -152,11 +152,11 @@ fn what_return_takes_is_what_was_marked() {
 fn what_cannot_be_done_any_more_is_not_done() {
     let empty = || Event::Draft(fixtures::draft_empty());
     let idle = || Event::Queue(Queue::default());
-    let rows: [(&str, &str, fn() -> Event); 4] = [
-        ("download-video", "download", empty),
-        ("download-video", "clear the", empty),
-        ("queue", "cancel all", idle),
-        ("queue", "clear finished", idle),
+    let rows = [
+        ("download-video", "download", empty()),
+        ("download-video", "clear the", empty()),
+        ("queue", "cancel all", idle()),
+        ("queue", "clear finished", idle()),
     ];
     for (scene, words, event) in rows {
         let mut window = window(SIZES[0], false, frame::scene_named(scene));
@@ -173,7 +173,7 @@ fn what_cannot_be_done_any_more_is_not_done() {
         assert!(before.is_some(), "{words}");
         let (page, asked) = (window.state.page, sent(&window));
         window.update(|state, tx| {
-            state.apply(event(), tx);
+            state.apply(event, tx);
         });
         press(&mut window, Key::Enter, false);
         rest(&mut window);
