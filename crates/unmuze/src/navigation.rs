@@ -11,7 +11,7 @@ use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::{BAR, LINE, Look, RIM, corner};
 use crate::type_scale;
-use crate::widgets::{EDGE, HEAD, RING, layer, line};
+use crate::widgets::{EDGE, HEAD, layer, line, radio, radios, ring_inside};
 
 /// The places people come for. The ones they need now and then stand apart from them.
 const FIRST: usize = 3;
@@ -74,11 +74,8 @@ fn side(state: &State, look: &Look) -> El {
         .clip_x()
         .role("navigation")
         .child(
-            rune::el()
+            radios(rune::el(), "Pages")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .role("radiogroup")
-                .label("Pages")
-                .focus_group()
                 .children(places),
         )
 }
@@ -91,7 +88,7 @@ fn place(state: &State, look: &Look, at: usize, page: Page) -> El {
     let (fill, ink) = look.open_place();
     let desk = look.desk();
     let ink = if on { ink } else { scheme.on_surface_variant };
-    let place = rune::row()
+    let place = radio(ring_inside(rune::row(), look), &spoken(state, page), on)
         .key(place_key(page))
         .pin(Some(x), Some(y), None, None)
         .size(width, height)
@@ -101,13 +98,6 @@ fn place(state: &State, look: &Look, at: usize, page: Page) -> El {
         .items_center()
         .radius(corner::CONTROL)
         .fill(if on { fill } else { desk })
-        .focus_ring(RING[0], -RING[0], scheme.primary)
-        .role("radio")
-        .label(spoken(state, page))
-        .checked(on)
-        .focus_selected(on)
-        .focusable(true)
-        .press_on_return()
         .on_press(move |state: &mut State| state.go(page))
         .on_hover_change(move |state: &mut State, over, tx| {
             state.pointed = over.then_some(page);
