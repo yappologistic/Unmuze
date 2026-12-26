@@ -1,5 +1,7 @@
 //! Everything that was saved, to find it again.
 
+use std::ops::Range;
+
 use rune::{Cx, El, GridTrack, Key, KeyEvent, Tx};
 use rusty_glass::material3::state;
 use unmuze_link::protocol::{Library, Msg, Record};
@@ -7,15 +9,20 @@ use unmuze_link::protocol::{Library, Msg, Record};
 use super::deeds::{Deeds, opens};
 use super::download::over;
 use super::more::{Action, more};
-use super::names::{facts, name};
+use super::names::{alert, facts, name};
+use super::question;
 use super::table::{
-    COLUMNS, FORMAT, GAP, MORE, WIDEST, above, ending, heading, number, picture, plain, rows,
+    FORMAT, GAP, MORE, WIDEST, above, add_a_link, ending, has_columns, heading, number, picture,
+    plain, rows,
 };
-use crate::app::{Ask, Page, State};
+use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
-use crate::widgets::{Button, Frame, Kind, RING, layer, line, list_row, placeholder, thumbnail};
+use crate::widgets::{
+    Button, Frame, Kind, below, beside, layer, line, list_row, over_all, rest, ring_inside,
+    thumbnail,
+};
 
 mod bar;
 pub(super) mod pick;
@@ -29,41 +36,35 @@ const TILE: f32 = 208.0;
 const INSET: f32 = 8.0;
 
 /// A line of the page: the heading of a group, or records of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Slot {
     Head(usize),
-    Rows {
-        group: usize,
-        /// Records from here on, one in a list and a few in a row of tiles.
-        from: usize,
-        count: usize,
-    },
+    /// One record in a list, and a few in a row of tiles.
+    Rows(usize, Range<usize>),
 }
 
 /// Every group under its heading, `across` records in a line.
 fn slots(library: &Library, across: usize) -> Vec<Slot> {
-    let across = across.max(1);
     let mut slots = Vec::new();
     for (at, group) in library.groups.iter().enumerate() {
         if !group.title.is_empty() {
             slots.push(Slot::Head(at));
         }
         let all = group.records.len();
-        slots.extend((0..all).step_by(across).map(|from| Slot::Rows {
-            group: at,
-            from,
-            count: across.min(all - from),
-        }));
+        let starts = (0..all).step_by(across.max(1));
+        slots.extend(starts.map(|from| Slot::Rows(at, from..all.min(from + across.max(1)))));
     }
     slots
 }
 
-fn records(library: &Library, group: usize, from: usize, count: usize) -> &[Record] {
-    library
-        .groups
-        .get(group)
-        .and_then(|group| group.records.get(from..from + count))
-        .unwrap_or_default()
+/// The records in a line, and none in the line of a heading.
+fn records<'a>(library: &'a Library, slot: &Slot) -> &'a [Record] {
+    let Slot::Rows(group, places) = slot else {
+        return &[];
+    };
+    let group = library.groups.get(*group);
+    let records = group.and_then(|group| group.records.get(places.clone()));
+    records.unwrap_or_default()
 }
 
 /// How many tiles stand beside each other, and how wide their pictures are. The outer pictures begin
@@ -84,52 +85,37 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     let look = state.look();
     let look = &*look;
     let library = &*state.core.library;
-    let frame = Frame::new(state, look, "library", "Library").widest(WIDEST);
+    let count = bar::count(library);
+    let mut frame = Frame::new(state, look, "library", WIDEST);
+    frame.title = "Library";
     if library.total == 0 {
-        let action = Button::new(look, "to-download", "Add a link")
-            .kind(Kind::Filled)
-            .icon(&icons::PLUS)
-            .on_press(|state: &mut State| state.go(Page::Download));
-        return frame.centred().el(placeholder(
-            look,
-            "Nothing saved yet",
-            "Finished downloads are kept here.",
-            action,
-        ));
+        let says = ["Nothing saved yet", "Finished downloads are kept here."];
+        return frame.nothing(says, add_a_link(look));
     }
-    let frame = frame
-        .detail(bar::count(library))
-        .actions(bar::whole(state, look, library))
-        .bar(bar::find(state, look, library));
+    frame.detail = &count;
+    frame.actions = Some(bar::whole(state, look, library));
+    frame.bar = Some(bar::find(state, look, library));
     if library.shown == 0 {
-        let action = Button::new(look, "reset-all", "Reset filters")
-            .icon(&icons::LIST_X)
-            .on_press(bar::reset);
-        return frame.centred().el(placeholder(
-            look,
-            "No match",
-            "Try fewer words or another filter.",
-            action,
-        ));
+        let reset = Button::new(look, "reset-all", "Reset filters").icon(&icons::LIST_X);
+        let says = ["No match", "Try fewer words or another filter."];
+        return frame.nothing(says, reset.on_press(bar::reset));
     }
-    frame.el(rune::col()
-        .w_full()
+    let columns = !state.pages.tiles && has_columns(look);
+    frame.el(below(0.0)
         .children(bar::chips_below(look, library))
-        .children((!state.pages.tiles && look.room(WIDEST) >= COLUMNS).then(|| columns(look)))
+        .children(columns.then(|| heads(look)))
         .child(list(state, look, library)))
 }
 
 /// What stands in the columns.
-fn columns(look: &Look) -> El {
+fn heads(look: &Look) -> El {
     let quiet = look.scheme.on_surface_variant;
     let word = |text: &str| line(text, type_scale::SECOND, quiet);
     let [picture, _] = picture(look);
-    rune::row()
+    beside(GAP)
         .key("columns")
         .h(28.0)
         .w_full()
-        .items_center()
-        .gap(GAP)
         .a11y_hidden()
         .child(word("Title").pl(picture + 12.0).grow(1.0))
         .child(word("Format").w(FORMAT))
@@ -139,42 +125,34 @@ fn columns(look: &Look) -> El {
 
 fn list(state: &State, look: &Look, library: &Library) -> El {
     let tiles = state.pages.tiles;
-    let across = if tiles { across(look).0 } else { 1 };
     // Rows and tiles have other heights, and must not remember each other's.
-    let (key, height) = if tiles {
-        ("tiles", 200.0)
+    let (across, key, height) = if tiles {
+        (across(look).0, "tiles", 200.0)
     } else {
-        ("records", look.row())
+        (1, "records", look.row())
     };
-    let list = rune::col()
-        .key(key)
-        .role("list")
-        .label("Saved downloads")
-        .on_key(move |state: &mut State, event: &KeyEvent, tx: &mut Tx| {
-            walk(state, event, across, tx)
-        });
+    let list = rune::col().key(key).role("list").label("Saved downloads");
+    let list = list.on_key(move |state: &mut State, event: &KeyEvent, tx: &mut Tx| {
+        walk(state, event, across, tx)
+    });
     rows(
         list,
         slots(library, across),
         height,
-        move |state, slot| match *slot {
+        move |state, slot| match slot {
             Slot::Head(group) => Some(format!("group/{group}")),
-            Slot::Rows { group, from, count } => {
-                let first = records(&state.core.library, group, from, count).first();
+            Slot::Rows(..) => {
+                let first = records(&state.core.library, slot).first();
                 first.map(|record| line_key(tiles, &record.id))
             }
         },
-        move |state, look, nth, slot| match *slot {
-            Slot::Head(at) => state.core.library.groups.get(at).map(|group| {
+        move |state, look, nth, slot| match (slot, records(&state.core.library, slot)) {
+            (Slot::Head(at), _) => state.core.library.groups.get(*at).map(|group| {
                 let count = group.records.len();
                 heading(look, &group.title, count, None).mt(above(look, nth))
             }),
-            Slot::Rows { group, from, count } => {
-                match records(&state.core.library, group, from, count) {
-                    records if tiles => Some(line_of_tiles(state, look, records)),
-                    records => records.first().map(|record| saved(state, look, record)),
-                }
-            }
+            (_, records) if tiles => Some(line_of_tiles(state, look, records)),
+            (_, records) => records.first().map(|record| saved(state, look, record)),
         },
     )
 }
@@ -205,24 +183,16 @@ fn walk(state: &mut State, event: &KeyEvent, across: usize, tx: &mut Tx) -> bool
     let library = std::sync::Arc::clone(&state.core.library);
     if event.key == Key::Delete {
         if let Some(record) = pick::all(&library).find(|record| record.id == now) {
-            let question = Ask {
-                title: "Remove it from the library?".into(),
-                body: format!("{} leaves the list. The file stays.", record.title),
-                yes: "Remove".into(),
-                then: Msg::RemoveRecord { id: now.clone() },
-            };
+            let body = format!("{} leaves the list. The file stays.", record.title);
+            let then = Msg::RemoveRecord { id: now.clone() };
+            let question = question("Remove it from the library?", body, "Remove", then);
             state.ask(key_of(&now), question);
         }
         return true;
     }
     let slots = slots(&library, across);
-    let lines: Vec<&[Record]> = slots
-        .iter()
-        .filter_map(|slot| match slot {
-            Slot::Rows { group, from, count } => Some(records(&library, *group, *from, *count)),
-            Slot::Head(_) => None,
-        })
-        .collect();
+    let lines = slots.iter().map(|slot| records(&library, slot));
+    let lines: Vec<&[Record]> = lines.filter(|line| !line.is_empty()).collect();
     let Some((line, at)) = pick::go(&lines, &now, &event.key) else {
         return false;
     };
@@ -239,28 +209,15 @@ fn walk(state: &mut State, event: &KeyEvent, across: usize, tx: &mut Tx) -> bool
 
 /// Some of what is known of a record, in one quiet line. A file that is gone is said first.
 fn about<'a>(look: &Look, record: &'a Record, parts: impl IntoIterator<Item = &'a str>) -> El {
-    let scheme = &look.scheme;
-    let known = facts(parts, scheme.on_surface_variant);
+    let known = facts(parts, look.scheme.on_surface_variant);
     if !record.missing {
         return known;
     }
-    rune::row()
+    let gone = alert(look, "File is gone");
+    beside(12.0)
         .w_full()
         .min_w(0.0)
-        .gap(12.0)
-        .items_center()
-        .child(
-            rune::row()
-                .gap(6.0)
-                .items_center()
-                .child(rune::icon(&icons::CIRCLE_ALERT, 16.0).color(scheme.error))
-                .child(
-                    rune::text("File is gone")
-                        .font(type_scale::SECOND)
-                        .color(scheme.error)
-                        .nowrap(),
-                ),
-        )
+        .child(gone)
         .child(known.shrink())
 }
 
@@ -270,80 +227,80 @@ pub(super) const LENGTH: f32 = 60.0;
 pub(super) const SAVED: f32 = 128.0;
 
 fn saved(state: &State, look: &Look, record: &Record) -> El {
-    let scheme = &look.scheme;
-    let quiet = scheme.on_surface_variant;
+    let quiet = look.scheme.on_surface_variant;
     let deeds = deeds(state, look, record);
-    let columns = look.room(WIDEST) >= COLUMNS;
+    let columns = has_columns(look);
     let format = plain(&record.format_label);
     let mut parts = vec![&*record.creator];
     if !columns {
         parts.extend([&*format, &record.duration, &record.saved_label]);
     }
     parts.push(&record.playlist_label);
-    let said = rune::col()
-        .min_w(0.0)
-        .grow(1.0)
-        .child(name(&record.title, type_scale::TEXT, scheme.on_surface))
-        .child(about(look, record, parts));
-    let small = thumbnail(state, look, &record.thumbnail, picture(look), record.mode);
     let mut row = list_row(look, look.row(), state.pages.picked.is(&record.id))
         .h(look.row())
-        .child(if record.missing {
-            small.opacity(GONE)
-        } else {
-            small
-        })
-        .child(said);
+        .child(shown(state, look, record, picture(look)))
+        .child(called(look, record, parts));
+    let again = again(&deeds, record, Kind::Text);
     if columns {
-        let date = number(&*record.saved_label, quiet);
         let end = rune::row().w(SAVED).h_full().items_center().justify_end();
         let end = if record.missing {
-            end.children(again(&deeds, record, Kind::Text))
+            end.children(again)
         } else {
+            let date = number(&*record.saved_label, quiet);
+            let date = over_all(rune::row())
+                .items_center()
+                .justify_end()
+                .child(date);
             end.gap(4.0)
-                .child(
-                    rune::row()
-                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                        .items_center()
-                        .justify_end()
-                        .group_opacity(1.0, 0.0)
-                        .child(date),
-                )
+                .child(date.group_opacity(1.0, 0.0))
                 .children(deeds.buttons(Kind::Text))
         };
         row = row.child(
-            rune::row()
+            beside(GAP)
                 .ml(MORE)
                 .h_full()
-                .gap(GAP)
-                .items_center()
                 .child(line(format, type_scale::SECOND, quiet).w(FORMAT))
                 .child(ending(number(&*record.duration, quiet), LENGTH))
                 .child(end),
         );
-    } else if record.missing {
-        row = row.children(again(&deeds, record, Kind::Text));
+    } else {
+        row = row.children(again);
     }
-    whole(
-        row.child(menu(state, look, &deeds, record).ml(4.0 - MORE)),
-        &deeds,
-        record,
-    )
+    let menu = menu(state, look, &deeds, record).ml(4.0 - MORE);
+    whole(row.child(menu), &deeds, record)
 }
 
-/// How much is seen of the picture of a file that is gone.
-const GONE: f32 = 0.4;
+/// Its picture, faint where the file is gone.
+fn shown(state: &State, look: &Look, record: &Record, size: [f32; 2]) -> El {
+    let picture = thumbnail(state, look, &record.thumbnail, size, record.mode);
+    if record.missing {
+        picture.opacity(0.4)
+    } else {
+        picture
+    }
+}
+
+/// Its name, and what is known of it.
+fn called<'a>(look: &Look, record: &'a Record, parts: impl IntoIterator<Item = &'a str>) -> El {
+    rest(rune::col())
+        .child(name(
+            &record.title,
+            type_scale::TEXT,
+            look.scheme.on_surface,
+        ))
+        .child(about(look, record, parts))
+}
 
 fn line_of_tiles(state: &State, look: &Look, records: &[Record]) -> El {
     let (across, width) = across(look);
+    let tiles = records
+        .iter()
+        .map(|record| tile(state, look, record, width));
+    let columns = vec![GridTrack::new(0.0, 1.0); across];
     rune::row()
         .mx(-INSET)
-        .grid_columns(&vec![GridTrack::new(0.0, 1.0); across])
-        .children(
-            records
-                .iter()
-                .map(|record| tile(state, look, record, width)),
-        )
+        .grid_columns(&columns)
+        .children(tiles)
 }
 
 /// How much of the ink is in the ground of the tile that is picked, as in a row.
@@ -353,70 +310,42 @@ const PICKED: f32 = 0.10;
 fn tile(state: &State, look: &Look, record: &Record, width: f32) -> El {
     let deeds = deeds(state, look, record);
     let size = [width, (width * 9.0 / 16.0).round()];
-    let picture = thumbnail(state, look, &record.thumbnail, size, record.mode).radius(0.0);
     let mut cover = rune::el()
         .w_full()
         .h(size[1])
         .clip_rounded(corner::MENU)
-        .child(if record.missing {
-            picture.opacity(GONE)
-        } else {
-            picture
-        });
+        .child(shown(state, look, record, size).radius(0.0));
     if !record.duration.is_empty() {
         cover = cover.child(over(&record.duration).pin(None, None, Some(8.0), Some(8.0)));
     }
     // These lie on the picture, which can have any colour.
     let at_top = |row: El| row.pin(None, Some(8.0), Some(8.0), None);
-    if record.missing {
-        cover = cover.children(again(&deeds, record, Kind::Tonal).map(at_top));
-    } else {
-        cover = cover.child(at_top(
-            rune::row().gap(4.0).children(deeds.buttons(Kind::Tonal)),
-        ));
-    }
+    let again = again(&deeds, record, Kind::Tonal).map(at_top);
     let format = plain(&record.format_label);
-    let said = rune::col()
-        .min_w(0.0)
-        .grow(1.0)
-        .child(name(
-            &record.title,
-            type_scale::TEXT,
-            look.scheme.on_surface,
-        ))
-        .child(about(
-            look,
-            record,
-            // Beside "File is gone" there is no room for more.
-            [&*record.creator, &format]
-                .into_iter()
-                .filter(|_| !record.missing),
-        ));
+    let mut parts = Vec::new();
+    // Beside "File is gone" there is no room for more.
+    if !record.missing {
+        let buttons = rune::row().gap(4.0).children(deeds.buttons(Kind::Tonal));
+        cover = cover.child(at_top(buttons));
+        parts.extend([&*record.creator, &format]);
+    }
     let picked = state.pages.picked.is(&record.id);
     let (sheet, ink) = (look.sheet(), look.scheme.on_surface);
-    let fill = if picked {
-        layer(sheet, ink, PICKED)
-    } else {
-        sheet
-    };
-    let tile = rune::col()
+    let fill = layer(sheet, ink, if picked { PICKED } else { 0.0 });
+    let foot = beside(4.0)
+        .w_full()
+        .child(called(look, record, parts))
+        .child(menu(state, look, &deeds, record));
+    let tile = ring_inside(rune::col(), look)
         .min_w(0.0)
         .fill(fill)
         .hover_fill(layer(fill, ink, state::HOVER))
-        .focus_ring(RING[0], -RING[0], look.scheme.primary)
         .padding(INSET)
         .gap(INSET)
         // Around the corner of the picture, which is this much further in.
         .radius(corner::MENU + INSET)
-        .child(cover)
-        .child(
-            rune::row()
-                .w_full()
-                .gap(4.0)
-                .items_center()
-                .child(said)
-                .child(menu(state, look, &deeds, record)),
-        );
+        .child(cover.children(again))
+        .child(foot);
     whole(tile, &deeds, record)
 }
 
@@ -438,31 +367,23 @@ fn use_again(record: &Record) -> impl Fn(&mut State) + Clone + 'static {
 
 /// For a file that is gone, if one knows where it came from.
 fn again(deeds: &Deeds<'_>, record: &Record, kind: Kind) -> Option<El> {
-    record
-        .has_source
-        .then(|| deeds.button("again", "Get it again", kind, use_again(record)))
+    let there = record.missing && record.has_source;
+    there.then(|| deeds.button("again", "Get it again", kind, use_again(record)))
 }
 
 fn menu(state: &State, look: &Look, deeds: &Deeds<'_>, record: &Record) -> El {
-    let mut lines = if record.missing {
-        Vec::new()
-    } else {
-        deeds.lines()
-    };
+    let mut lines = Vec::new();
+    if !record.missing {
+        lines.extend(deeds.lines());
+    }
     lines.push(deeds.copy_path());
     if record.has_source {
         let again = Action::new(&icons::ROTATE_CCW, "Get it again", use_again(record));
         lines.extend([deeds.copy_link(), again]);
     }
     lines.push(deeds.remove(|id| Msg::RemoveRecord { id }));
-    more(
-        state,
-        look,
-        &deeds.key("more"),
-        &record.title,
-        deeds.tab,
-        lines,
-    )
+    let key = deeds.key("more");
+    more(state, look, &key, &record.title, deeds.tab, lines)
 }
 
 /// What a row and a tile have in common: a press picks it, and a second one or Return opens it.
@@ -502,21 +423,10 @@ mod tests {
                 let slots = slots(&library, across);
                 let ids: Vec<&str> = slots
                     .iter()
-                    .filter_map(|slot| match slot {
-                        Slot::Rows { group, from, count } => {
-                            Some(records(&library, *group, *from, *count))
-                        }
-                        Slot::Head(_) => None,
-                    })
-                    .flatten()
+                    .flat_map(|slot| records(&library, slot))
                     .map(|record| &*record.id)
                     .collect();
-                let all: Vec<&str> = library
-                    .groups
-                    .iter()
-                    .flat_map(|group| &group.records)
-                    .map(|record| &*record.id)
-                    .collect();
+                let all: Vec<&str> = pick::all(&library).map(|record| &*record.id).collect();
                 assert_eq!(ids, all, "{grouping:?}, {across} across");
             }
         }

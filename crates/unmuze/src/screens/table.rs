@@ -4,10 +4,11 @@ use std::rc::Rc;
 
 use rune::{Align, Color, El, GrowthSpec, TextStyle};
 
-use crate::app::State;
+use crate::app::{Page, State};
+use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::line;
+use crate::widgets::{Kind, beside, line};
 
 /// Points between two columns. A row leaves 12 between its parts by itself.
 pub(super) const GAP: f32 = 24.0;
@@ -16,6 +17,11 @@ pub(super) const MORE: f32 = 12.0;
 pub(super) const FORMAT: f32 = 104.0;
 /// Below this width of a page only the title has a column, and the rest stands under it.
 pub(super) const COLUMNS: f32 = 720.0;
+
+/// Whether the parts of a row stand in columns.
+pub(super) fn has_columns(look: &Look) -> bool {
+    look.room(WIDEST) >= COLUMNS
+}
 
 /// The widest a table gets: as wide as any window, as the head of its page is.
 pub(super) const WIDEST: f32 = 4000.0;
@@ -64,15 +70,20 @@ pub(super) fn above(look: &Look, at: usize) -> f32 {
 /// The heading over some rows, how many they are, and something at its end.
 pub(super) fn heading(look: &Look, title: &str, count: usize, end: impl Into<Option<El>>) -> El {
     let scheme = &look.scheme;
-    rune::row()
+    beside(8.0)
         .w_full()
         .h(look.control())
-        .gap(8.0)
-        .items_center()
         .child(line(title, type_scale::SECTION, scheme.on_surface).role("heading"))
         .child(number(count.to_string(), scheme.on_surface_variant))
         .child(rune::el().grow(1.0))
         .children(end.into())
+}
+
+/// What to do about a page with nothing in it.
+pub(super) fn add_a_link(look: &Look) -> El {
+    let add = Kind::Filled.button(look, "to-download", "Add a link");
+    let add = add.icon(&icons::PLUS);
+    add.on_press(|state: &mut State| state.go(Page::Download))
 }
 
 /// The font of figures: each is as wide as any other, so that they stand below each other and

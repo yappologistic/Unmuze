@@ -38,10 +38,8 @@ impl<'a> Deeds<'a> {
         kind: Kind,
         press: impl Fn(&mut State) + 'static,
     ) -> El {
-        Button::new(self.look, self.key(name), label)
-            .kind(kind)
-            .on_press(press)
-            .tab_index(self.tab)
+        let button = kind.button(self.look, self.key(name), label);
+        button.on_press(press).tab_index(self.tab)
     }
 
     /// The buttons that are seen while the pointer or the keyboard is on the row. The menu has them
@@ -49,12 +47,8 @@ impl<'a> Deeds<'a> {
     pub(super) fn buttons(&self, kind: Kind) -> [El; 2] {
         let open = self.send(|id| Msg::OpenFile { id });
         let folder = self.send(|id| Msg::OpenFolder { id });
-        let sign = Button::sign(
-            self.look,
-            self.key("folder"),
-            &icons::FOLDER_OPEN,
-            "Show in folder",
-        );
+        let label = "Show in folder";
+        let sign = Button::sign(self.look, self.key("folder"), &icons::FOLDER_OPEN, label);
         let folder = sign.kind(kind).on_press(folder).tab_index(self.tab);
         [self.button("open", "Open", kind, open), folder]
             .map(|button| button.group_opacity(0.0, 1.0))

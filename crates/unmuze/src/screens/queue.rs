@@ -1,19 +1,26 @@
 //! What runs, what waits, and what is finished.
 
+use std::iter;
+
 use rune::{Cx, El, LiveText};
 use unmuze_link::protocol::{Download, Msg, Queue, Status};
 
 use super::deeds::{Deeds, opens};
 use super::more::more;
 use super::names::{facts, name};
+use super::question;
 use super::running::{Run, is_active, is_measured, is_running};
-use super::table::{COLUMNS, FORMAT, MORE, WIDEST, above, figures, heading, picture, plain, rows};
-use crate::app::{Ask, Page, State};
+use super::table::{
+    COLUMNS, FORMAT, MORE, WIDEST, above, add_a_link, figures, has_columns, heading, picture,
+    plain, rows,
+};
+use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
 use crate::widgets::{
-    Button, Frame, Kind, line, list_row, live_progress, placeholder, thumbnail, words, working,
+    Button, Frame, Kind, beside, line, list_row, live_progress, rest, thumbnail, uncut, words,
+    working,
 };
 
 /// A line of the page: a heading, or the download at a place of the queue.
@@ -57,13 +64,9 @@ impl Part {
 fn slots(queue: &Queue) -> Vec<Slot> {
     let mut slots = Vec::new();
     for part in Part::ALL {
-        let mut places: Vec<usize> = queue
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| Part::of(item.status) == part)
-            .map(|(at, _)| at)
-            .collect();
+        let of = |(_, item): &(usize, &Download)| Part::of(item.status) == part;
+        let all = queue.items.iter().enumerate();
+        let mut places: Vec<usize> = all.filter(of).map(|(at, _)| at).collect();
         if part != Part::Finished {
             places.reverse();
         }
@@ -79,22 +82,17 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     let look = state.look();
     let look = &*look;
     let queue = &*state.core.queue;
-    let frame = Frame::new(state, look, "queue", "Queue").widest(WIDEST);
+    let mut frame = Frame::new(state, look, "queue", WIDEST);
+    frame.title = "Queue";
     if queue.items.is_empty() {
-        let action = Button::new(look, "to-download", "Add a link")
-            .kind(Kind::Filled)
-            .icon(&icons::PLUS)
-            .on_press(|state: &mut State| state.go(Page::Download));
-        return frame.centred().el(placeholder(
-            look,
+        let says = [
             "Nothing in the queue",
             "Downloads show up here while they run.",
-            action,
-        ));
+        ];
+        return frame.nothing(says, add_a_link(look));
     }
-    let list = rune::col().key("downloads").role("list").label("Downloads");
     let list = rows(
-        list,
+        rune::col().key("downloads").role("list").label("Downloads"),
         slots(queue),
         look.row(),
         |state, slot| match *slot {
@@ -106,14 +104,12 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
             Slot::Row(place) => item_at(state, place).map(|item| download(state, look, item)),
         },
     );
-    let frame = frame.detail(&*queue.summary);
-    if queue.active < 2 {
-        return frame.el(list);
-    }
-    let all = Button::new(look, "cancel-all", "Cancel all")
-        .kind(Kind::Outlined)
-        .on_press(ask_to_stop);
-    frame.actions(all).el(list)
+    frame.detail = &queue.summary;
+    frame.actions = (queue.active > 1).then(|| {
+        let all = Kind::Outlined.button(look, "cancel-all", "Cancel all");
+        all.on_press(ask_to_stop)
+    });
+    frame.el(list)
 }
 
 fn item_at(state: &State, place: usize) -> Option<&Download> {
@@ -134,13 +130,7 @@ pub(crate) fn ask_to_stop(state: &mut State) {
             "Stop all",
         ),
     };
-    let question = Ask {
-        title,
-        body: body.into(),
-        yes: yes.into(),
-        then: Msg::CancelAll,
-    };
-    state.ask("cancel-all", question);
+    state.ask("cancel-all", question(title, body, yes, Msg::CancelAll));
 }
 
 fn key_of(id: &str) -> String {
@@ -149,9 +139,8 @@ fn key_of(id: &str) -> String {
 
 fn head(look: &Look, part: Part, count: usize) -> El {
     let end = (part == Part::Finished).then(|| {
-        Button::new(look, "clear-finished", "Clear finished")
-            .kind(Kind::Text)
-            .on_press(|state: &mut State| state.send(Msg::ClearFinished))
+        let clear = Kind::Text.button(look, "clear-finished", "Clear finished");
+        clear.sends(Msg::ClearFinished)
     });
     heading(look, part.name(), count, end)
 }
@@ -160,62 +149,52 @@ fn head(look: &Look, part: Part, count: usize) -> El {
 /// to the last. Between them is how far it is, and later what became of it.
 fn download(state: &State, look: &Look, item: &Download) -> El {
     let scheme = &look.scheme;
-    let run = state
-        .pages
-        .runs
-        .get(&item.id)
-        .filter(|_| is_running(item.status));
+    let run = state.pages.runs.get(&item.id);
     let title = name(&item.title, type_scale::TEXT, scheme.on_surface);
     // What comes and goes has a key, so that nothing else takes on its state.
-    let said = rune::col()
+    let said = rest(rune::col())
         .key("said")
-        .min_w(0.0)
-        .grow(1.0)
         .child(title.key("title"))
         .children(second(look, item));
-    let columns = look.room(WIDEST) >= COLUMNS;
-    let middle = match run {
-        Some(run) => Some(moving(look, item, run).key("progress")),
-        None => columns.then(|| {
+    let middle = if let Some(run) = run.filter(|_| is_running(item.status)) {
+        Some(moving(look, item, run).key("progress"))
+    } else {
+        has_columns(look).then(|| {
             let format = plain(&item.format_label);
-            line(format, type_scale::SECOND, scheme.on_surface_variant)
-                .w(FORMAT)
-                .key("format")
-        }),
+            let format = line(format, type_scale::SECOND, scheme.on_surface_variant);
+            format.w(FORMAT).key("format")
+        })
     };
     let key = key_of(&item.id);
+    let picture = thumbnail(state, look, &item.thumbnail, picture(look), item.mode);
     let row = list_row(look, look.row(), false)
         .key(&*key)
         .role("listitem")
-        .label(item.title.clone())
-        .child(thumbnail(state, look, &item.thumbnail, picture(look), item.mode).key("picture"))
+        .label(&*item.title)
+        .child(picture.key("picture"))
         .child(said.py(6.0))
         .children(middle.map(|middle| middle.ml(MORE)))
         .child(buttons(state, look, item).key("buttons"));
-    if item.path.is_some() {
-        let id = item.id.clone();
-        let open = move |state: &mut State| state.send(Msg::OpenFile { id: id.clone() });
-        opens(row, &key, "Return opens the file", open)
-    } else {
-        row
+    if item.path.is_none() {
+        return row;
     }
+    let id = item.id.clone();
+    let open = move |state: &mut State| state.send(Msg::OpenFile { id: id.clone() });
+    opens(row, &key, "Return opens the file", open)
 }
 
 /// What is under the name: how it stands, then what it is, or why it failed and what to do.
 fn second(look: &Look, item: &Download) -> Vec<El> {
-    let scheme = &look.scheme;
-    let quiet = scheme.on_surface_variant;
+    let quiet = look.scheme.on_surface_variant;
     let font = type_scale::SECOND;
-    let columns = look.room(WIDEST) >= COLUMNS;
     let (sign, ink) = match item.status {
         Status::Completed => (Some(&icons::CIRCLE_CHECK), quiet),
-        Status::Failed => (Some(&icons::CIRCLE_ALERT), scheme.error),
+        Status::Failed => (Some(&icons::CIRCLE_ALERT), look.scheme.error),
         Status::Cancelled => (Some(&icons::CIRCLE_X), quiet),
         _ => (None, quiet),
     };
-    let over = !is_active(item.status);
     let sign = sign.map(|sign| rune::icon(sign, 16.0).color(ink));
-    if over && item.status != Status::Completed {
+    if matches!(item.status, Status::Failed | Status::Cancelled) {
         let why = rune::row()
             .key("why")
             .w_full()
@@ -224,43 +203,24 @@ fn second(look: &Look, item: &Download) -> Vec<El> {
             .items_start()
             .children(sign)
             .child(words(&*item.message, font, ink).max_lines(3));
-        let then = (!item.suggestion.is_empty())
-            .then(|| words(&*item.suggestion, font, quiet).key("then"));
-        return [Some(why), then].into_iter().flatten().collect();
+        let then = words(&*item.suggestion, font, quiet).key("then");
+        let then = (!item.suggestion.is_empty()).then_some(then);
+        return iter::once(why).chain(then).collect();
     }
+    let columns = has_columns(look);
+    let running = is_running(item.status);
     let format = plain(&item.format_label);
     // It has a column of its own once nothing moves there.
-    let format = if columns && !is_running(item.status) {
-        ""
-    } else {
-        &*format
-    };
+    let format = if columns && !running { "" } else { &*format };
     let about = facts([format, &item.creator, &item.playlist_label], quiet);
     // Where there is no room, the figures alone say that it downloads.
-    let says = over || is_running(item.status) && (columns || !is_measured(item.status));
+    let says = sign.is_some() || running && (columns || !is_measured(item.status));
     let said = says.then(|| {
-        rune::text(&*item.message)
-            .font(font)
-            .color(ink)
-            .nowrap()
-            .key("message")
+        let said = uncut(&*item.message, font, ink).key("message");
+        beside(6.0).children(sign).child(said)
     });
-    vec![
-        rune::row()
-            .key("about")
-            .w_full()
-            .min_w(0.0)
-            .gap(12.0)
-            .items_center()
-            .children((sign.is_some() || said.is_some()).then(|| {
-                rune::row()
-                    .gap(6.0)
-                    .items_center()
-                    .children(sign)
-                    .children(said)
-            }))
-            .child(about.shrink()),
-    ]
+    let row = beside(12.0).key("about").w_full().min_w(0.0);
+    vec![row.children(said).child(about.shrink())]
 }
 
 /// The columns of the figures.
@@ -291,23 +251,18 @@ fn moving(look: &Look, item: &Download, run: &Run) -> El {
     };
     // What has no number yet leaves its places free.
     let cell = |key: &'static str, text: &LiveText, width: f32, ink| {
-        let figures = figures(type_scale::SECOND);
-        let cell = rune::el().w(width).h(16.0).key(key);
-        if !measured {
-            return cell;
-        }
-        cell.child(
+        let figure = measured.then(|| {
             rune::text(text.get().to_string())
-                .font(figures)
+                .font(figures(type_scale::SECOND))
                 .color(ink)
                 .size(width, 16.0)
                 .align(rune::Align::End)
-                .live_text(text),
-        )
+                .live_text(text)
+        });
+        rune::el().w(width).h(16.0).key(key).children(figure)
     };
     let quiet = scheme.on_surface_variant;
-    rune::row()
-        .items_center()
+    beside(0.0)
         .child(rune::row().w(length).child(bar).key("bar"))
         .child(cell("percent", &run.percent, PERCENT, scheme.on_surface))
         .children((room >= SPEED).then(|| cell("speed", &run.speed, RATE, quiet)))
@@ -319,22 +274,23 @@ const DEEDS: f32 = 112.0;
 
 fn buttons(state: &State, look: &Look, item: &Download) -> El {
     let deeds = Deeds::new(look, &item.id, 0);
-    let row = rune::row().gap(4.0).items_center();
+    let row = beside(4.0);
     if is_active(item.status) {
         let waits = item.status == Status::Waiting;
-        let (name, label, msg): (_, _, fn(String) -> Msg) = if waits {
-            ("remove", "Remove", |id| Msg::Remove { id })
+        let id = item.id.clone();
+        let (name, label, msg) = if waits {
+            ("remove", "Remove", Msg::Remove { id })
         } else {
-            ("cancel", "Cancel", |id| Msg::Cancel { id })
+            ("cancel", "Cancel", Msg::Cancel { id })
         };
         let button = Button::sign(look, deeds.key(name), &icons::X, label);
         // What waits has its kind of file in the column of what has ended.
-        let free = waits && look.room(WIDEST) >= COLUMNS;
+        let free = waits && has_columns(look);
         return row
             .children(free.then(|| rune::el().w(DEEDS)))
-            .child(button.on_press(deeds.send(msg)));
+            .child(button.sends(msg));
     }
-    let shown = row.min_w(DEEDS).justify_end();
+    let shown = beside(4.0).min_w(DEEDS).justify_end();
     let (shown, mut lines) = if item.path.is_some() {
         let mut lines = deeds.lines();
         lines.push(deeds.copy_path());
@@ -346,7 +302,7 @@ fn buttons(state: &State, look: &Look, item: &Download) -> El {
     };
     lines.extend([deeds.copy_link(), deeds.remove(|id| Msg::Remove { id })]);
     let more = more(state, look, &deeds.key("more"), &item.title, 0, lines);
-    rune::row().gap(4.0).items_center().child(shown).child(more)
+    row.child(shown).child(more)
 }
 
 #[cfg(test)]

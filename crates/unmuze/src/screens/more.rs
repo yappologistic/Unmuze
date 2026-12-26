@@ -6,7 +6,7 @@ use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{Button, MENUS, line, menu_line, popup};
+use crate::widgets::{Button, line, menu_line, opened, popup};
 
 const WIDTH: f32 = 224.0;
 
@@ -49,19 +49,13 @@ pub(super) fn more(
     tab: i32,
     actions: Vec<Action>,
 ) -> El {
-    let open = state.menu.as_deref() == Some(key);
     let toggled = key.to_owned();
     let button = Button::sign(look, key, &icons::ELLIPSIS, format!("More for {name}"))
-        .expanded(open)
+        .on(state.menu.as_deref() == Some(key))
         .on_press(move |state: &mut State| state.toggle_menu(&toggled))
         .tab_index(tab)
         .help("More");
-    let whole = rune::row().child(button);
-    if open {
-        whole.portal(MENUS, menu(look, key, actions))
-    } else {
-        whole
-    }
+    opened(state, key, button, || menu(look, key, actions))
 }
 
 fn menu(look: &Look, key: &str, actions: Vec<Action>) -> El {
