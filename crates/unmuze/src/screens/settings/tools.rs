@@ -144,8 +144,8 @@ pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> Vec<El
     vec![part(look, "Versions of Unmuze", rows)]
 }
 
-/// The version, and the one thing to do about it. The queue is not kept over a restart, which is
-/// said while something in it is `running`.
+/// The version, and the one thing to do about it. What is `running` begins again after a restart,
+/// which is said beside it.
 fn update_row(look: &Look, now: &Update, running: bool) -> El {
     let check = |label| {
         Button::new(look, "update/check", label)
@@ -188,7 +188,7 @@ fn update_row(look: &Look, now: &Update, running: bool) -> El {
         &*now.current
     };
     let detail = if running && now.stage == UpdateStage::Installed {
-        "The new version is in place. Restarting stops the downloads that still run."
+        "The new version is in place. The downloads that still run begin again after it."
     } else if now.message.is_empty() {
         "Updates are signed, and checked before they are installed."
     } else {

@@ -195,16 +195,16 @@ fn each_state_of_an_update_offers_the_one_thing_to_do() {
     }
 }
 
-/// The queue is not kept.
 #[test]
-fn a_restart_says_that_it_stops_downloads_where_there_are_some() {
+fn a_restart_says_what_becomes_of_the_downloads_where_there_are_some() {
     for active in [0, 1] {
         let mut runtime = open("settings-update", (760.0, 560.0));
         let mut update = Update::clone(&runtime.state.core.update);
         update.stage = UpdateStage::Installed;
         hear(&mut runtime, Event::Update(update));
         hear(&mut runtime, Event::Queue(scenes::running(active)));
-        let said = "The new version is in place. Restarting stops the downloads that still run.";
+        let said =
+            "The new version is in place. The downloads that still run begin again after it.";
         assert_eq!(texts(&runtime).contains(&said.into()), active > 0);
     }
 }
