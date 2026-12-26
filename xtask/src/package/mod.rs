@@ -42,6 +42,7 @@ fn build(root: &Path) -> Result<Programs> {
     let mut cargo = cmd("cargo", root);
     cargo
         .args(["build", "--release", "--locked", "--package", "unmuze"])
+        .arg("--no-default-features")
         .env("CARGO_ENCODED_RUSTFLAGS", flags()?.join("\u{1f}"))
         .env("MACOSX_DEPLOYMENT_TARGET", MACOS_FLOOR);
     run(&mut cargo)?;

@@ -108,6 +108,7 @@ fn shipped(root: &Path) -> Result<BTreeMap<String, Crate>> {
             "metadata",
             "--format-version=1",
             "--locked",
+            "--no-default-features",
             "--filter-platform",
             target,
         ]))?;

@@ -13,6 +13,20 @@ mod tests {
         let _ = FileDialogs::native();
     }
 
+    /// A kind that is missing would leave its covers grey, with no word about it.
+    #[test]
+    fn the_pictures_that_sites_send_are_understood() {
+        let cache = ImageCache::new(std::sync::Arc::new(|| ()));
+        let size = |bytes: &'static [u8]| cache.load(bytes).wait().ok();
+        assert_eq!(size(include_bytes!("red.jpg")), Some([3, 2]));
+        assert_eq!(
+            size(include_bytes!("../../../assets/icon/32.png")),
+            Some([32, 32])
+        );
+        assert!(size(include_bytes!("../../../assets/hero.webp")).is_some());
+        assert_eq!(size(b"<svg/>"), None);
+    }
+
     /// Every other crate that got the real one would switch all of its parts on again.
     #[test]
     fn nobody_else_gets_the_real_one() {

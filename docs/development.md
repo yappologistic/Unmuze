@@ -62,6 +62,7 @@ Each one needs a reason, and only the features that are used. Versions live in t
 Rune and Rusty Glass are pinned to a commit. Rusty Glass names the same Rune commit, so the two move
 together. Rune has its own manifest, `crates/rune/Cargo.toml`, with the list of its parts that the app
 uses. A part that is missing there often still compiles and then does nothing, so try what needs it.
+Rune's own debug checks need its developer tools, so those are in a debug build and in no package.
 
 After a change, `cargo xtask notices` writes `THIRD_PARTY_NOTICES.md` again.
 

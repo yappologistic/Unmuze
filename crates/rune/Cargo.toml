@@ -60,6 +60,8 @@ features = [
 ]
 
 [features]
+# What Rune's debug checks need to compile. No package has it.
+devtools = ["real/devtools"]
 # Pictures of the window on the command line, for `unmuze/snap`.
 tooling = ["real/tooling"]
 
