@@ -165,9 +165,10 @@ fn Engine.check_tools(mut e: Engine, sure: bool) {
     e.run(.FindTools { tools_dir, os: e.hello.os.clone(), arch: e.hello.arch.clone(), sure })
 }
 
-/// A program that did not start was removed since the last look, so the page is out of date.
+/// A program that did not start was removed or damaged since the last look, so the page is out of
+/// date.
 fn Engine.doubt_tools(mut e: Engine, why: Problem) {
-    if why == missing_program_problem() { e.check_tools(true) }
+    if why == missing_program_problem() || why == missing_ffmpeg_problem() { e.check_tools(true) }
 }
 
 fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
