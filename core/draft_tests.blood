@@ -240,6 +240,10 @@ test "changed settings reach a page that still shows the old ones" {
     let _ = own.apply(.SetOutputDir("/mine"), s)
     own.settings_changed(s, new)
     assert own.view().options.output_dir == "/mine"
+    // A setting about something else does not undo a choice.
+    let _ = own.apply(.SetMode(.Audio), new)
+    own.settings_changed(new, Settings { theme: "dark", ..new.clone() })
+    assert own.view().options.mode == .Audio
     // What was found keeps its options.
     let found = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
     found.settings_changed(s, new)

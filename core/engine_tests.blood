@@ -809,10 +809,32 @@ test "only files of ours are opened, and a missing one is marked" {
     w.end_job(0, 0)
     assert w.calls[0].1 == .Reveal { path: path.clone() }
     w.answer(0, .Done)
-    w.send(.OpenFolder { id })
+    let before = w.notices.len()
+    w.send(.OpenFolder { id: id.clone() })
     w.end_job(0, 1)
-    assert w.calls[0].1 == .Open { target: "/music" }
+    assert w.calls[0].1 == .Open { target: "/music" } && w.notices.len() == before
     assert w.e.missing.contains(path)
+    w.answer(0, .Done)
+    // The folder is gone too.
+    w.send(.OpenFolder { id })
+    w.end_job(0, 2)
+    assert w.calls.is_empty() && w.notices.len() == before + 1
+}
+
+test "what waits or is over can be taken off the list, what runs cannot" {
+    let w = new_world()
+    w.queue_list()
+    for r in w.e.rows.clone() { w.send(.Remove { id: r.id.clone() }) }
+    assert w.e.rows.len() == downloads(w.jobs) && w.e.rows.all { r => is_running(r.status) }
+    w.settle()
+    for r in w.e.rows.clone() { w.send(.Remove { id: r.id.clone() }) }
+    assert w.queue.items.is_empty()
+}
+
+test "the page follows the settings at once" {
+    let w = new_world()
+    w.send(.SetSettings(Settings { default_output_folder: "/other", ..w.e.settings.clone() }))
+    assert w.draft.options.output_dir == "/other"
 }
 
 test "a record is opened, used again and removed without touching the others" {

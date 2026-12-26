@@ -97,9 +97,9 @@ fn Lines.hold(mut l: Lines, part: [u8], limit: u64) {
     if l.held.len() + part.len() > limit {
         l.held.clear()
         l.skipping = true
-        return
+    } else {
+        l.held.push_bytes(part)
     }
-    l.held.push_bytes(part)
 }
 
 /// Keeps the last `keep` bytes of `b`, and lets it grow to twice that before it moves any.
