@@ -169,10 +169,11 @@ mod tests {
     #[test]
     fn an_install_that_failed_says_why_also_the_first_time() {
         let tools = scenes::tools_failed();
+        let why = tools.problem.clone().unwrap();
         for first in [true, false] {
             let (title, detail) = greeting(&tools, first);
-            assert_eq!(title, "The tool could not be downloaded.");
-            assert!(detail.starts_with("Check your internet connection"));
+            assert_eq!(title, why.message);
+            assert_eq!(detail, why.suggestion);
         }
     }
 }

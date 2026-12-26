@@ -37,6 +37,10 @@ pub struct Meter {
     pub offline: bool = false
     /// A piece of a stream was left out.
     pub gaps: bool = false
+    /// The pieces that the source says it does not have.
+    lost: Set<str> = Set.new()
+    /// A piece was left out that the source never called gone: the connection failed.
+    pub torn: bool = false
     /// The name of the finished file, empty until yt-dlp has put it in place.
     pub file: str = ""
 }
@@ -76,8 +80,9 @@ pub fn inspect_args(link: Link, ffmpeg: str, version: str) -> Vec<str> {
 /// saves asking the site a second time.
 pub fn info_args(path: str) -> [str; 2] { ["--load-info-json", path.clone()] }
 
-/// For a stream that lacks a piece at the source as well. Undoes what `download_args` says.
-pub const WITH_GAPS: str = "--skip-unavailable-fragments"
+/// For a stream that lacks a piece at the source as well. Undoes what `download_args` says. With
+/// several pieces at once, yt-dlp may look for a file it has used up when it leaves one out.
+pub const WITH_GAPS: [str; 3] = ["--skip-unavailable-fragments", "--concurrent-fragments", "1"]
 
 /// How yt-dlp ends when `--break-match-filters` refuses the item.
 pub const REJECTED: i64 = 101
@@ -196,7 +201,7 @@ priv const NO_WAY: [str; 8] = [
 /// The connection was there and broke.
 priv const CUT_OFF: [str; 9] = [
     "timed out", "connection reset", "connection aborted", "connection broken", "remote end closed", "eof occurred",
-    "more expected", "did not get any data", "certificate verify failed",
+    "bytes read", "did not get any data", "certificate verify failed",
 ]
 
 /// yt-dlp could not load something and tries again after a pause.
@@ -212,7 +217,13 @@ pub const WAITING: str = "Waiting for the connection"
 
 /// Reads one line of standard output. Most lines change nothing.
 pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
-    if line.starts_with("[download]") && line.contains(" Skipping fragment ") { m.gaps = true }
+    if line.starts_with("[download]") && line.contains(" Skipping fragment ") {
+        m.gaps = true
+        if !m.lost.contains(piece_of(line, " Skipping fragment ")) { m.torn = true }
+    }
+    if has_any(line, ["Got error: HTTP Error 404", "Got error: HTTP Error 410"]) && line.contains(" Retrying fragment ") {
+        let _ = m.lost.insert(piece_of(line, " Retrying fragment "))
+    }
     if line.contains("[download] Got error: ") { return trouble_step(mut m, line) }
     let space = line.find(" ") catch { NotFound => return .None }
     let word = line[0..space]
@@ -233,6 +244,9 @@ pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
         _ => .None
     }
 }
+
+/// The number after `mark`.
+priv fn piece_of(line: str, mark: str) -> str { (after(line, mark).split(" "))[0].clone() }
 
 /// The last part of a path of any system.
 priv fn file_name(path: str) -> str {

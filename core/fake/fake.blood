@@ -119,6 +119,13 @@ fn finish(ending: str) needs { std.sys.Fs, std.sys.Stdio } {
 /// What a download that broke has left: a file, a finished sound, and pieces of a stream.
 const PIECES: [str; 5] = ["media.mp3.part", "media.f140.m4a", "media.f137.mp4.part", "media.f137.mp4.part-Frag7", "media.f137.mp4.ytdl"]
 
+/// Leaves out what is missing. The real one fails now and then when it loads several pieces at once.
+fn leaves_out(args: Vec<str>) -> bool {
+    let at_once = ""
+    for i in 1..args.len() { if args[i - 1] == "--concurrent-fragments" { at_once = args[i].clone() } }
+    args.contains("--skip-unavailable-fragments") && at_once == "1"
+}
+
 /// `told` means that it knows the item from a look-up and has no link, `gaps` that pieces of a
 /// stream may be missing.
 fn fetch(link: str, told: bool, gaps: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
@@ -160,11 +167,13 @@ fn fetch(link: str, told: bool, gaps: bool, ending: str) -> u8 needs { std.sys.F
         "part" => { for leaf in PIECES { if (try std.sys.Fs.stat(leaf)).is_ok() { return 1 } } }
         // Sits until the test says so.
         "wait" => { if (try std.sys.Fs.stat(std.path.join(std.sys.Env.var("UNMUZE_FAKE_PIDS") ?? "", "../go"))).is_err() { sit() } }
-        // A piece of the stream is gone at the source.
-        "hole" => {
+        // A piece of the stream is gone at the source. With "torn" the connection breaks later on.
+        "hole" | "torn" => {
             load(5, 1)
             if gaps {
-                say("[download] fragment not found Skipping fragment 5 ...")
+                say("[download] Got error: HTTP Error 404: Not Found. Retrying fragment 5 (1/10)...")
+                say("[download] fragment not found; Skipping fragment 5 ...")
+                if kind_of(after(link, "v=")) == "torn" { say("[download] fragment not found; Skipping fragment 6 ...") }
             } else {
                 std.sys.Stdio.eprintln("ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries")
                 return 1
@@ -244,6 +253,6 @@ pub fn main() -> u8 {
         let ending = "mp4"
         for i in 1..args.len() { if args[i - 1] == "--audio-format" { ending = args[i].clone() } }
         let told = args.contains("--load-info-json")
-        fetch(if told { link_in(std.sys.Fs.read_text(link) ?? "") } else { link }, told, args.contains("--skip-unavailable-fragments"), ending)
+        fetch(if told { link_in(std.sys.Fs.read_text(link) ?? "") } else { link }, told, leaves_out(args), ending)
     }
 }
