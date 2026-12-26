@@ -443,6 +443,8 @@ fn a_question_and_a_core_that_stopped_cover_the_window() {
         press(&mut window, Key::Command('2'), true);
         window.paste("https://youtu.be/x");
         window.frame(FRAME);
+        window.drop_text("https://youtu.be/x", Some((600.0, 300.0)));
+        window.frame(FRAME);
         assert_eq!(window.state.page, Page::Settings);
         assert_eq!(sent(&window), []);
     }

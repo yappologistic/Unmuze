@@ -1,6 +1,6 @@
 //! The field that finds everything.
 
-use unmuze_link::protocol::{Filter, Library, Mode, Queue};
+use unmuze_link::protocol::{Filter, Library, Mode};
 
 use super::*;
 
@@ -118,10 +118,10 @@ fn nothing_opens_over_a_question_or_a_core_that_stopped() {
 #[test]
 fn what_return_takes_is_what_was_marked() {
     let mut window = window(SIZES[0], false, |state| {
-        fixtures::get("queue").expect("a scene")(state);
+        fixtures::get("download-video").expect("a scene")(state);
     });
     press(&mut window, Key::Command('k'), true);
-    for letter in "cancel all".chars() {
+    for letter in "clear the".chars() {
         press(&mut window, Key::Text(letter.into()), false);
     }
     let marked = |window: &mut Runtime<State>| {
@@ -132,12 +132,12 @@ fn what_return_takes_is_what_was_marked() {
     };
     let before = marked(&mut window);
     window.update(|state, tx| {
-        state.apply(Event::Queue(Queue::default()), tx);
+        state.apply(Event::Draft(fixtures::draft_empty()), tx);
     });
     assert_eq!(marked(&mut window), before);
     press(&mut window, Key::Enter, false);
     assert!(
-        sent(&window).contains(&Msg::CancelAll),
+        sent(&window).contains(&Msg::ClearDraft),
         "{:?}",
         sent(&window)
     );

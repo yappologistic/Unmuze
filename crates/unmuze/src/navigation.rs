@@ -110,11 +110,7 @@ fn place(state: &State, look: &Look, at: usize, page: Page) -> El {
         .press_on_return()
         .on_press(move |state: &mut State| state.go(page))
         .on_hover_change(move |state: &mut State, over, tx| {
-            if over {
-                state.pointed = Some(page);
-            } else if state.pointed == Some(page) {
-                state.pointed = None;
-            }
+            state.pointed = over.then_some(page);
             // The name is there already.
             if state.look().labels {
                 tx.live_only();

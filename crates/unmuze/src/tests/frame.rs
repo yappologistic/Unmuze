@@ -530,7 +530,9 @@ fn a_name_that_is_there_is_not_shown_twice() {
     rest(&mut window);
     let (x, y) = window.find("places/1").unwrap();
     window.pointer_move(x, y);
+    press(&mut window, Key::Command('3'), true);
     rest(&mut window);
+    assert_eq!(window.state.pointed, Some(Page::Queue));
     assert_eq!(window.find("hint/Queue"), None);
 }
 
