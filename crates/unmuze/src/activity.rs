@@ -343,17 +343,30 @@ mod tests {
             total: 0.5,
             ..Progress::default()
         });
+        let speed = |activity: &Activity| {
+            [&activity.speed, &activity.left].map(|fact| fact.get().to_string())
+        };
+        let one = Queue {
+            active: 1,
+            items: vec![Download {
+                status: Status::Downloading,
+                speed: "1.2 MB/s".to_owned(),
+                eta: "0:30 left".to_owned(),
+                ..Download::default()
+            }],
+            ..Queue::default()
+        };
         let mut activity = Activity::default();
-        activity.on_event(&queue(&[("a", Status::Downloading)]));
+        activity.on_event(&Event::Queue(one));
+        assert_eq!(speed(&activity), ["1.2 MB/s", "0:30 left"]);
         activity.on_event(&step);
-        assert_eq!(activity.speed.get().to_string(), "2.4 MB/s");
-        assert_eq!(activity.left.get().to_string(), "0:12 left");
+        assert_eq!(speed(&activity), ["2.4 MB/s", "0:12 left"]);
         activity.on_event(&queue(&[
             ("a", Status::Downloading),
             ("b", Status::Downloading),
         ]));
         activity.on_event(&step);
-        assert_eq!(activity.speed.get().to_string(), "");
+        assert_eq!(speed(&activity), ["", ""]);
         assert_eq!(activity.percent.get().to_string(), "50%");
     }
 

@@ -86,6 +86,30 @@ fn the_downloads_are_told_of_on_every_page_and_move_nothing() {
     }
 }
 
+/// They would push what the downloads do out of a narrow window.
+#[test]
+fn the_keys_at_the_foot_are_there_where_there_is_room() {
+    for (size, room) in SIZES.into_iter().zip([true, true, false]) {
+        let mut window = window(size, false, settings);
+        rest(&mut window);
+        assert_eq!(says(&window, "Paste a link"), room, "{size:?}");
+    }
+}
+
+/// Rows that come and go because of the core do so in sight, though nobody pressed anything.
+#[test]
+fn a_row_that_the_core_takes_away_leaves_and_does_not_vanish() {
+    let mut window = window(SIZES[0], false, scene_named("queue"));
+    rest(&mut window);
+    let mut queue = scenes::running(3);
+    queue.items.truncate(1);
+    window.update(|state, tx| {
+        state.apply(Event::Queue(queue), tx);
+    });
+    window.frame(FRAME);
+    assert!(window.elements().iter().any(|el| el.exiting));
+}
+
 /// How fast it goes is told of one download, where there is room.
 #[test]
 fn the_speed_is_told_of_one_download_and_not_of_many() {
@@ -275,9 +299,17 @@ fn the_head_has_a_line_only_while_something_lies_under_it() {
     window.update(|_, tx| tx.scroll_to_y("settings/scroll", 200.0));
     rest(&mut window);
     assert_eq!(window.state.edge.get(), 1.0);
-    window.update(|state, _| state.go(Page::Help));
-    rest(&mut window);
-    assert_eq!(window.state.edge.get(), 0.0);
+    // The next page begins at its top, and is never seen with the line.
+    for page in Page::ALL.into_iter().filter(|page| *page != Page::Settings) {
+        window.update(|state, _| state.go(page));
+        window.frame(FRAME);
+        assert_eq!(window.state.edge.get(), 0.0, "{}", page.name());
+        window.update(|state, _| state.go(Page::Settings));
+        rest(&mut window);
+        window.update(|_, tx| tx.scroll_to_y("settings/scroll", 200.0));
+        rest(&mut window);
+        assert_eq!(window.state.edge.get(), 1.0);
+    }
 }
 
 /// The buttons of the system lie over the bar: on a Mac at its left, on Windows at its right, and
@@ -466,4 +498,52 @@ fn the_way_back_from_a_reset_stays_until_it_is_taken_or_gone() {
     };
     after(State::undo);
     after(State::fold);
+}
+
+/// The name beside a sign is that of the place under the pointer, and goes with the pointer.
+#[test]
+fn the_name_of_a_place_follows_the_pointer() {
+    let bare = |state: &mut State| {
+        settings(state);
+        state.fold();
+    };
+    for size in [SIZES[0], SIZES[2]] {
+        let mut window = window(size, false, bare);
+        rest(&mut window);
+        for (at, page) in [(0, Page::Download), (1, Page::Queue), (4, Page::Help)] {
+            let (x, y) = window.find(&format!("places/{at}")).unwrap();
+            window.pointer_move(x, y);
+            window.frame(FRAME);
+            assert_eq!(window.state.pointed, Some(page), "{size:?}");
+            let hint = format!("hint/{}", page.name());
+            assert!(window.find(&hint).is_some(), "{size:?}");
+        }
+        window.pointer_move(size.0 * 0.5, 80.0);
+        window.frame(FRAME);
+        assert_eq!(window.state.pointed, None, "{size:?}");
+    }
+}
+
+#[test]
+fn a_name_that_is_there_is_not_shown_twice() {
+    let mut window = window(SIZES[0], false, settings);
+    rest(&mut window);
+    let (x, y) = window.find("places/1").unwrap();
+    window.pointer_move(x, y);
+    rest(&mut window);
+    assert_eq!(window.find("hint/Queue"), None);
+}
+
+/// One Escape closes one thing, and what lies on top goes first.
+#[test]
+fn escape_closes_a_menu_before_a_message() {
+    let mut window = window(SIZES[0], false, scene_named("queue"));
+    window.update(|state, tx| state.say("No.", tx));
+    rest(&mut window);
+    window.click("more/d5");
+    rest(&mut window);
+    press(&mut window, Key::Escape, false);
+    assert!(window.state.menu.is_none() && window.state.notice_shown);
+    press(&mut window, Key::Escape, false);
+    assert!(!window.state.notice_shown);
 }

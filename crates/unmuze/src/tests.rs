@@ -8,7 +8,7 @@ mod settings;
 use rune::render::cpu_boot::Scene;
 use rune::{A11yAuditRule, Env, Key, KeyEvent, Mods, Runtime};
 use unmuze_link::protocol::{
-    Event, Grouping, Msg, NoticeAction, Problem, Settings, SettingsPart, Status,
+    Event, Grouping, Msg, Notice, NoticeAction, Problem, Settings, SettingsPart, Status,
 };
 
 use crate::app::{Ask, Dead, Page, State};
@@ -208,6 +208,33 @@ fn a_pasted_link_waits_when_the_settings_say_so() {
 }
 
 #[test]
+fn a_link_is_looked_up_before_the_settings_are_there() {
+    let mut window = window(SIZES[0], false, |_| ());
+    assert!(window.state.core.settings.is_none());
+    window.paste("https://youtu.be/x");
+    window.frame(FRAME);
+    assert!(sent(&window).contains(&Msg::Inspect));
+}
+
+/// Whoever wants to press the button on it has to come to it first.
+#[test]
+fn a_message_with_a_button_stays_longer() {
+    for (action, stays) in [(None, false), (Some(NoticeAction::ShowQueue), true)] {
+        let mut window = window(SIZES[0], false, settings);
+        let notice = Notice {
+            message: "Saved.".to_owned(),
+            action,
+            ..Notice::default()
+        };
+        window.update(|state, tx| state.notify(notice, tx));
+        for _ in 0..60 {
+            window.frame(0.1);
+        }
+        assert_eq!(window.state.notice_shown, stays);
+    }
+}
+
+#[test]
 fn text_without_a_link_changes_nothing_and_says_so() {
     let mut window = window(SIZES[0], false, settings);
     window.paste("just words");
@@ -378,4 +405,66 @@ fn the_window_starts_without_waiting_for_the_graphics_driver() {
     window.frame(FRAME);
     let why = needs_the_driver(&window);
     assert_eq!(why.as_deref(), Some("LayerMask"));
+}
+
+#[test]
+fn the_window_opens_with_the_page_of_the_settings() {
+    for (name, page) in [
+        ("download", Page::Download),
+        ("queue", Page::Queue),
+        ("library", Page::Library),
+    ] {
+        let mut window = window(SIZES[0], false, |_| ());
+        window.update(|state, tx| {
+            let mut view = scenes::settings();
+            name.clone_into(&mut view.settings.appearance.start_page);
+            state.apply(Event::Settings(view), tx);
+        });
+        assert_eq!(window.state.page, page);
+    }
+}
+
+/// What is covered does not answer, or a person would not see what a key or a paste has done.
+#[test]
+fn a_question_and_a_core_that_stopped_cover_the_window() {
+    let asks: fn(&mut State) = |state| {
+        settings(state);
+        crate::screens::settings::ask_to_reset(state);
+    };
+    let stopped: fn(&mut State) = |state| {
+        settings(state);
+        state.died(Dead {
+            message: "It ended.".to_owned(),
+            detail: String::new(),
+        });
+    };
+    for covered in [asks, stopped] {
+        let mut window = window(SIZES[0], false, covered);
+        press(&mut window, Key::Command('2'), true);
+        window.paste("https://youtu.be/x");
+        window.frame(FRAME);
+        assert_eq!(window.state.page, Page::Settings);
+        assert_eq!(sent(&window), []);
+    }
+}
+
+/// The field to search in comes with the first file, and does not take the keyboard then.
+#[test]
+fn an_empty_library_has_nothing_to_search() {
+    let mut window = window(SIZES[0], false, settings);
+    press(&mut window, Key::Command('f'), true);
+    rest(&mut window);
+    window.update(|state, tx| {
+        state.apply(Event::Library(fixtures::library(3, Grouping::None)), tx);
+    });
+    rest(&mut window);
+    assert_eq!(window.state.page, Page::Library);
+    let elements = window.elements();
+    let search = Some(crate::screens::library::SEARCH);
+    assert!(elements.iter().any(|el| el.key.as_deref() == search));
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.focused && el.key.as_deref() == search)
+    );
 }
