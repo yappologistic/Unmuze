@@ -153,6 +153,9 @@ test "a damaged file is put aside whole, and a missing one is no trouble" {
         assert read_all("/d")? == ["settings.json.invalid-5.bak={oops", "settings.json.invalid-6.bak=again"]
         std.sys.Fs.write("/d/history.json", b"\xff\xfe")?
         assert read_saved("/d/history.json") == .Damaged
+        // More than any library of ours holds is not read into memory.
+        assert save_text("/d/history.json", " ".repeat(16_777_217))
+        assert read_saved("/d/history.json") == .Damaged
     }
 }
 
