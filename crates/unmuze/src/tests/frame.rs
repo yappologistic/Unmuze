@@ -566,9 +566,7 @@ fn a_menu_stays_when_only_its_place_changes() {
     });
     rest(&mut window);
     assert_eq!(window.state.menu.as_deref(), Some("filter"));
-    let [x, y, width, height] = rect(&window, "filter/panel");
     let elements = window.elements();
     let focused = elements.iter().find(|el| el.focused).expect("a focus");
-    let [left, top, ..] = focused.rect;
-    assert!((x..x + width).contains(&left) && (y..y + height).contains(&top));
+    assert!(focused.path.contains("filter%2F"), "{}", focused.path);
 }
