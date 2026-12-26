@@ -1,8 +1,6 @@
 //! Everything that was saved, to find it again.
 
-use std::rc::Rc;
-
-use rune::{Cx, El, GridTrack, GrowthSpec, Key, KeyEvent, Tx};
+use rune::{Cx, El, GridTrack, Key, KeyEvent, Tx};
 use rusty_glass::material3::state;
 use unmuze_link::protocol::{Library, Msg, Record};
 
@@ -10,7 +8,9 @@ use super::deeds::{Deeds, opens};
 use super::download::over;
 use super::more::{Action, more};
 use super::names::{facts, name};
-use super::table::{COLUMNS, FORMAT, GAP, MORE, WIDEST, ending, heading, number, picture, plain};
+use super::table::{
+    COLUMNS, FORMAT, GAP, MORE, WIDEST, above, ending, heading, number, picture, plain, rows,
+};
 use crate::app::{Ask, Page, State};
 use crate::icons;
 use crate::theme::{Look, corner};
@@ -140,61 +140,43 @@ fn columns(look: &Look) -> El {
 fn list(state: &State, look: &Look, library: &Library) -> El {
     let tiles = state.pages.tiles;
     let across = if tiles { across(look).0 } else { 1 };
-    let slots: Rc<[Slot]> = slots(library, across).into();
-    let (keys, rows) = (Rc::clone(&slots), Rc::clone(&slots));
     // Rows and tiles have other heights, and must not remember each other's.
     let (key, height) = if tiles {
         ("tiles", 200.0)
     } else {
         ("records", look.row())
     };
-    rune::col()
+    let list = rune::col()
         .key(key)
-        .w_full()
         .role("list")
         .label("Saved downloads")
         .on_key(move |state: &mut State, event: &KeyEvent, tx: &mut Tx| {
             walk(state, event, across, tx)
-        })
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            slots.len(),
-            height,
-            move |state: &State, nth| {
-                let library = &state.core.library;
-                match keys.get(nth) {
-                    Some(Slot::Head(group)) => format!("group/{group}").into(),
-                    Some(Slot::Rows { group, from, count }) => {
-                        records(library, *group, *from, *count)
-                            .first()
-                            .map_or_default(|record| line_key(tiles, &record.id))
-                            .into()
-                    }
-                    None => "".into(),
+        });
+    rows(
+        list,
+        slots(library, across),
+        height,
+        move |state, slot| match *slot {
+            Slot::Head(group) => Some(format!("group/{group}")),
+            Slot::Rows { group, from, count } => {
+                let first = records(&state.core.library, group, from, count).first();
+                first.map(|record| line_key(tiles, &record.id))
+            }
+        },
+        move |state, look, nth, slot| match *slot {
+            Slot::Head(at) => state.core.library.groups.get(at).map(|group| {
+                let count = group.records.len();
+                heading(look, &group.title, count, None).mt(above(look, nth))
+            }),
+            Slot::Rows { group, from, count } => {
+                match records(&state.core.library, group, from, count) {
+                    records if tiles => Some(line_of_tiles(state, look, records)),
+                    records => records.first().map(|record| saved(state, look, record)),
                 }
-            },
-            move |state: &State, nth| {
-                let look = state.look();
-                let library = &state.core.library;
-                match rows.get(nth).copied() {
-                    Some(Slot::Head(at)) => library.groups.get(at).map_or_else(rune::el, |group| {
-                        let mt = if nth == 0 { 0.0 } else { look.gap() };
-                        heading(&look, &group.title, group.records.len(), None).mt(mt)
-                    }),
-                    Some(Slot::Rows { group, from, count }) => {
-                        let records = records(library, group, from, count);
-                        if tiles {
-                            line_of_tiles(state, &look, records)
-                        } else {
-                            records
-                                .first()
-                                .map_or_else(rune::el, |record| saved(state, &look, record))
-                        }
-                    }
-                    None => rune::el(),
-                }
-            },
-        )
+            }
+        },
+    )
 }
 
 /// What the key of a record begins with.

@@ -1,15 +1,13 @@
 //! What runs, what waits, and what is finished.
 
-use std::rc::Rc;
-
-use rune::{Cx, El, GrowthSpec, LiveText};
+use rune::{Cx, El, LiveText};
 use unmuze_link::protocol::{Download, Msg, Queue, Status};
 
 use super::deeds::{Deeds, opens};
 use super::more::more;
 use super::names::{facts, name};
 use super::running::{Run, is_active, is_measured, is_running};
-use super::table::{COLUMNS, FORMAT, MORE, WIDEST, figures, heading, picture, plain};
+use super::table::{COLUMNS, FORMAT, MORE, WIDEST, above, figures, heading, picture, plain, rows};
 use crate::app::{Ask, Page, State};
 use crate::icons;
 use crate::theme::Look;
@@ -94,45 +92,20 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
             action,
         ));
     }
-    let slots: Rc<[Slot]> = slots(queue).into();
-    let (keys, rows) = (Rc::clone(&slots), Rc::clone(&slots));
-    let list = rune::col()
-        .key("downloads")
-        .w_full()
-        .role("list")
-        .label("Downloads")
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            slots.len(),
-            look.row(),
-            move |state: &State, nth| match keys.get(nth) {
-                Some(Slot::Head(part, _)) => part.name().into(),
-                Some(Slot::Row(at)) => state
-                    .core
-                    .queue
-                    .items
-                    .get(*at)
-                    .map_or_default(|item| key_of(&item.id))
-                    .into(),
-                None => "".into(),
-            },
-            move |state: &State, nth| {
-                let look = state.look();
-                match rows.get(nth).copied() {
-                    Some(Slot::Head(part, count)) => {
-                        let mt = if nth == 0 { 0.0 } else { look.gap() };
-                        head(&look, part, count).mt(mt)
-                    }
-                    Some(Slot::Row(at)) => state
-                        .core
-                        .queue
-                        .items
-                        .get(at)
-                        .map_or_else(rune::el, |item| download(state, &look, item)),
-                    None => rune::el(),
-                }
-            },
-        );
+    let list = rune::col().key("downloads").role("list").label("Downloads");
+    let list = rows(
+        list,
+        slots(queue),
+        look.row(),
+        |state, slot| match *slot {
+            Slot::Head(part, _) => Some(part.name().into()),
+            Slot::Row(place) => item_at(state, place).map(|item| key_of(&item.id)),
+        },
+        |state, look, nth, slot| match *slot {
+            Slot::Head(part, count) => Some(head(look, part, count).mt(above(look, nth))),
+            Slot::Row(place) => item_at(state, place).map(|item| download(state, look, item)),
+        },
+    );
     let frame = frame.detail(&*queue.summary);
     if queue.active < 2 {
         return frame.el(list);
@@ -141,6 +114,10 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
         .kind(Kind::Outlined)
         .on_press(ask_to_stop);
     frame.actions(all).el(list)
+}
+
+fn item_at(state: &State, place: usize) -> Option<&Download> {
+    state.core.queue.items.get(place)
 }
 
 /// There is no way to start all of them again at once.

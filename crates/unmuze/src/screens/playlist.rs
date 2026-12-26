@@ -1,13 +1,13 @@
 //! The items of a playlist, and which of them are wanted.
 
-use rune::{Align, El, GrowthSpec, KeyEvent, Tx};
+use rune::{Align, El, KeyEvent, Tx};
 use unmuze_link::protocol::{Draft, Entry, Msg, Options, Playlist};
 
 use super::download::{APART, is_wide, known, narrower, page};
 use super::names::{name, title};
 use super::options::{folded, folder, folder_name, foot, format, further, pressed, result, toggle};
 use super::pick::Share;
-use super::table::{figures, picture};
+use super::table::{figures, picture, rows};
 use crate::app::State;
 use crate::theme::Look;
 use crate::type_scale;
@@ -121,26 +121,18 @@ fn place(look: &Look, options: &Options) -> El {
 
 fn list(look: &Look, playlist: &Playlist) -> El {
     let entries = playlist.entries.len();
-    let rows = rune::col()
+    let list = rune::col()
         .key(LIST)
-        .w_full()
         .role("listbox")
         .label("Items of the playlist")
-        .focus_group()
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            entries,
-            look.row(),
-            |state: &State, at| {
-                entry_at(state, at)
-                    .map_or_default(|entry| key(entry.index))
-                    .into()
-            },
-            |state: &State, at| {
-                let look = state.look();
-                entry_at(state, at).map_or_else(rune::el, |entry| row(state, &look, entry))
-            },
-        );
+        .focus_group();
+    let rows = rows(
+        list,
+        Vec::from_iter(0..entries),
+        look.row(),
+        |state, at| entry_at(state, *at).map(|entry| key(entry.index)),
+        |state, look, _, at| entry_at(state, *at).map(|entry| row(state, look, entry)),
+    );
     rune::col()
         .on_key(|state: &mut State, event: &KeyEvent, _: &mut Tx| {
             let all = event.is_command('a');

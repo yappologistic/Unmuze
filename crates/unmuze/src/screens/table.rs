@@ -1,7 +1,10 @@
 //! Columns that stand below each other in the rows of the queue and of the library.
 
-use rune::{Align, Color, El, TextStyle};
+use std::rc::Rc;
 
+use rune::{Align, Color, El, GrowthSpec, TextStyle};
+
+use crate::app::State;
 use crate::theme::Look;
 use crate::type_scale;
 use crate::widgets::line;
@@ -24,6 +27,38 @@ pub(super) fn picture(look: &Look) -> [f32; 2] {
     } else {
         [64.0, 36.0]
     }
+}
+
+/// A list of which only the lines in sight are built. `key` and `line` make one of a slot, and
+/// nothing where the core has taken away what stood there.
+pub(super) fn rows<T: 'static>(
+    list: El,
+    slots: Vec<T>,
+    height: f32,
+    key: impl Fn(&State, &T) -> Option<String> + 'static,
+    line: impl Fn(&State, &Look, usize, &T) -> Option<El> + 'static,
+) -> El {
+    let slots: Rc<[T]> = slots.into();
+    let keys = Rc::clone(&slots);
+    list.w_full().growth(GrowthSpec::default()).virtual_rows(
+        slots.len(),
+        height,
+        move |state: &State, at| {
+            let key = keys.get(at).and_then(|slot| key(state, slot));
+            key.unwrap_or_default().into()
+        },
+        move |state: &State, at| {
+            let line = slots
+                .get(at)
+                .and_then(|slot| line(state, &state.look(), at, slot));
+            line.unwrap_or_else(rune::el)
+        },
+    )
+}
+
+/// Points above a heading that is the line `at` of its list.
+pub(super) fn above(look: &Look, at: usize) -> f32 {
+    if at == 0 { 0.0 } else { look.gap() }
 }
 
 /// The heading over some rows, how many they are, and something at its end.
