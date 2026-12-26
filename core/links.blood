@@ -159,19 +159,19 @@ pub fn pin_hop(text: str) -> PinHop {
 
 pub fn pin_problem() -> Problem {
     problem(
-        "This Pinterest short link could not be resolved.",
-        "Open the pin in a browser and paste its pinterest.com/pin/ URL, or try again later.",
+        "This short link could not be followed.",
+        "Open it in a browser and paste the link you get there.",
     )
 }
 
 priv fn single_item_limit(p: Platform, url: std.url.Url) -> Option<str> {
     let host = bare_host(url)
     match p {
-        .TikTok if !is_tiktok_video(host, url.path) => .Some("Paste an individual public TikTok video URL, not a profile or playlist.")
-        .Instagram if !is_instagram_item(url.path) => .Some("Paste an individual public Instagram post, reel, or TV URL, not a profile, story, hashtag, or search.")
-        .Twitter if !is_twitter_post(url.path) => .Some("Paste an individual public Twitter/X post URL, not a profile, search, list, or timeline.")
+        .TikTok if !is_tiktok_video(host, url.path) => .Some("This is not the link of a TikTok video.")
+        .Instagram if !is_instagram_item(url.path) => .Some("This is not the link of an Instagram post, reel or video.")
+        .Twitter if !is_twitter_post(url.path) => .Some("This is not the link of a Twitter/X post.")
         .Pinterest if canonical_pin(url) is .None && !(host == "pin.it" && segments(url.path).len() == 1) => {
-            .Some("Paste an individual public Pinterest video Pin URL under /pin/ or a pin.it short link, not a board, profile, or search.")
+            .Some("This is not the link of a Pinterest video.")
         }
         _ => .None
     }
@@ -190,25 +190,25 @@ priv fn is_private_list(list: str) -> bool {
 
 /// The link in `text`, or why it cannot be looked up.
 pub fn check_link(text: str) -> Result<Link, Problem> {
-    let limit = "Use a supported individual public media URL."
+    let limit = "Open the one you want and paste its link."
     let .Some(url) = web_address(text) else {
         let trimmed = text.trim()
-        if trimmed.len() > MAX_LINK { return .Err(problem("This link is too long.", "Paste one complete media URL.")) }
+        if trimmed.len() > MAX_LINK { return .Err(problem("This link is too long.", "Paste one link at a time.")) }
         if trimmed.contains("://") || typed_platform(trimmed) != .Unsupported {
-            return .Err(problem("Paste a URL that starts with https:// or http://.", ""))
+            return .Err(problem("Paste a link that starts with https:// or http://.", ""))
         }
-        return .Err(problem("Paste a complete media URL.", ""))
+        return .Err(problem("Paste a complete link.", ""))
     }
     let platform = host_platform(bare_host(url))
     if platform == .Spotify {
         return .Err(problem(
-            "Spotify links cannot be downloaded because Spotify does not expose downloadable audio files for tracks, albums, or playlists without protected access.",
+            "Spotify has no files that Unmuze could save.",
             "",
         ))
     }
     if platform == .Unsupported {
         return .Err(problem(
-            "This app currently supports permitted public YouTube, SoundCloud, TikTok, Instagram, Twitter/X, and Pinterest URLs.",
+            "Unmuze works with YouTube, SoundCloud, TikTok, Instagram, Twitter/X and Pinterest.",
             "",
         ))
     }

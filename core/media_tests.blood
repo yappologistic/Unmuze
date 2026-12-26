@@ -45,9 +45,9 @@ test "a playlist keeps places and leaves out what cannot be loaded" {
 
 test "what cannot be downloaded is said" {
     let list = at("https://www.youtube.com/playlist?list=PL1", .YouTube, true)
-    assert refused("{\"_type\":\"playlist\",\"entries\":[]}", list).contains("No downloadable public items")
-    assert refused("{\"_type\":\"playlist\",\"entries\":{}}", list).contains("No downloadable public items")
-    for text in ["", "null", "[]", "{\"title\":", "ERROR"] { assert refused(text, list).contains("could not be understood") }
+    assert refused("{\"_type\":\"playlist\",\"entries\":[]}", list).contains("nothing to save")
+    assert refused("{\"_type\":\"playlist\",\"entries\":{}}", list).contains("nothing to save")
+    for text in ["", "null", "[]", "{\"title\":", "ERROR"] { assert refused(text, list).contains("could not be read") }
     let one = at("https://youtu.be/abc", .YouTube, false)
     assert refused("{\"is_live\":true}", one).contains("live stream") && refused("{\"live_status\":\"is_live\"}", one).contains("live stream")
     assert refused("{\"live_status\":\"was_live\",\"is_live\":false}", one) == ""
@@ -56,7 +56,7 @@ test "what cannot be downloaded is said" {
 test "a post without a video is refused, one with several gives its first" {
     let photo = "{\"title\":\"A photo\",\"formats\":[]}"
     for p in [Platform.Instagram, Platform.Twitter, Platform.Pinterest] {
-        assert refused(photo, at("https://x.com/a/status/1", p, false)).contains("No downloadable video")
+        assert refused(photo, at("https://x.com/a/status/1", p, false)).contains("nothing to save")
     }
     assert refused(photo, at("https://www.tiktok.com/@a/video/1", .TikTok, false)) == ""
     let several = """

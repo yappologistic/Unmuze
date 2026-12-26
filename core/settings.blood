@@ -140,9 +140,9 @@ pub fn settings_view(s: Settings, download_dir: str) -> SettingsView {
 /// What to say about a saved file that had to be set aside.
 pub fn damaged_problem(label: str, backup: str) -> Problem {
     let hint = if backup.is_empty() {
-        "Restore a valid file or remove the damaged one from the app data folder to start fresh."
+        "Close Unmuze and delete the file in the data folder to start fresh."
     } else {
-        "A backup was saved to $backup. Restore a valid file from it, or carry on with a fresh one."
+        "Unmuze starts with a fresh one. The old file is kept as $backup."
     }
     problem("$label could not be read.", hint)
 }

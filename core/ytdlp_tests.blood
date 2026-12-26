@@ -258,10 +258,10 @@ test "no line can break the meter or move it out of range" (seed: u64, mut t: st
 }
 
 test "errors of yt-dlp become words a person can use" {
-    let access = "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits."
-    let missing = "No downloadable video was found at this URL."
-    let unknown = "yt-dlp could not read this URL. Update the media tools and try again."
-    let gone = "This media is not available. It may have been removed."
+    let access = "The site asks to sign in, or to wait."
+    let missing = "There is nothing to save at this link."
+    let unknown = "yt-dlp could not read this link."
+    let gone = "This is not available. It may have been removed."
     let rows: [(str, str); 38] = [
         ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),
         ("ERROR: Sign in to confirm you are not a bot", access.clone()),
@@ -272,11 +272,11 @@ test "errors of yt-dlp become words a person can use" {
         ("", unknown.clone()),
         ("WARNING: login may be needed\nERROR: Unsupported URL: x", unknown.clone()),
         ("ERROR: unable to write data: [Errno 28] No space left on device", "The disk is full."),
-        ("ERROR: ffprobe and ffmpeg not found. Please install", "FFmpeg is missing or unavailable."),
+        ("ERROR: ffprobe and ffmpeg not found. Please install", "FFmpeg is missing."),
         ("ERROR: Conversion failed!", "The file was downloaded but could not be converted."),
         ("ERROR: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>", "The site could not be reached."),
-        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This media is not available. It may have been removed."),
-        ("ERROR: [youtube] x: Video unavailable", "This media is not available. It may have been removed."),
+        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This is not available. It may have been removed."),
+        ("ERROR: [youtube] x: Video unavailable", "This is not available. It may have been removed."),
         ("Traceback: login", access.clone()),
         // A name is no reason.
         ("ERROR: [soundcloud] tina/private-dancer: Unable to download JSON metadata: HTTP Error 404: Not Found (caused by <HTTPError 404: Not Found>)", gone.clone()),
@@ -286,20 +286,20 @@ test "errors of yt-dlp become words a person can use" {
         ("ERROR: [youtube] x: Join this channel to get access to members-only content like this video.", access.clone()),
         ("ERROR: [TikTok] 7: Your IP address is blocked from accessing this post", access.clone()),
         ("ERROR: [Instagram] C0: There is no video in this post", missing.clone()),
-        ("ERROR: [youtube] x: Video unavailable. The uploader has not made this video available in your country", "This media is not available in your country."),
-        ("ERROR: [soundcloud] 1: This video is not available from your location due to geo restriction", "This media is not available in your country."),
-        ("ERROR: [soundcloud] 1: This video is DRM protected", "This media is protected against copying."),
-        ("ERROR: [youtube] x: Premieres in 3 hours", "This media is not out yet."),
-        ("ERROR: [youtube] x: This live event will begin in a few moments.", "This media is not out yet."),
+        ("ERROR: [youtube] x: Video unavailable. The uploader has not made this video available in your country", "This is not available in your country."),
+        ("ERROR: [soundcloud] 1: This video is not available from your location due to geo restriction", "This is not available in your country."),
+        ("ERROR: [soundcloud] 1: This video is DRM protected", "This is protected against copying."),
+        ("ERROR: [youtube] x: Premieres in 3 hours", "This is not out yet."),
+        ("ERROR: [youtube] x: This live event will begin in a few moments.", "This is not out yet."),
         ("ERROR: [download] Got error: 1048576 bytes read, 9437184 more expected. Giving up after 10 retries", "The site could not be reached."),
         ("ERROR: [youtube] x: Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate is not yet valid", "The site could not be reached."),
-        ("ERROR: fragment 5 not found, unable to continue", "A part of the media could not be downloaded."),
+        ("ERROR: fragment 5 not found, unable to continue", "A part could not be downloaded."),
         ("ERROR: [download] Got error: [Errno 104] Connection reset by peer. Giving up after 10 retries\nERROR: fragment 5 not found, unable to continue", "The site could not be reached."),
         // The address has expired, which the link gets over.
-        ("ERROR: [download] Got error: HTTP Error 403: Forbidden. Giving up after 10 retries\nERROR: fragment 5 not found, unable to continue", "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits."),
+        ("ERROR: [download] Got error: HTTP Error 403: Forbidden. Giving up after 10 retries\nERROR: fragment 5 not found, unable to continue", "The site asks to sign in, or to wait."),
         // This is how it ends when more than one is loaded at once.
-        ("ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: Unable to download video: [Errno 2] No such file or directory: 'media.mp4.part-Frag33'", "A part of this media is missing at the source."),
-        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This media is not available. It may have been removed."),
+        ("ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: Unable to download video: [Errno 2] No such file or directory: 'media.mp4.part-Frag33'", "A part is missing at the source."),
+        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This is not available. It may have been removed."),
         ("ERROR: [twitter] 1: Requested tweet is unavailable", gone.clone()),
         ("ERROR: [twitter] 1: Media #1 is not a video", missing.clone()),
         ("ERROR: [soundcloud] a/b: Unable to download webpage: HTTP Error 503: Service Unavailable", "The site could not be reached."),
@@ -315,7 +315,7 @@ test "a file with a part missing is not a finished one" {
     let lost = failure_from("ERROR: \r[download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: fragment 4 not found, unable to continue", false)
     assert lost == missing_part_problem()
     let short = failure_from("ERROR: \r[download] Got error: Downloaded 65536 bytes, expected 309364 bytes. Giving up after 10 retries", false)
-    assert short.message == "A part of the media could not be downloaded."
+    assert short.message == "A part could not be downloaded."
     let away = failure_from("ERROR: \r[download] Got error: [Errno 111] Connection refused. Giving up after 10 retries", false)
     assert away.message == "The site could not be reached."
 }

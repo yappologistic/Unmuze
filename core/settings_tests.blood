@@ -79,9 +79,9 @@ test "a damaged file is noticed" {
     for text in ["", "{ not valid json", "[]", "null", "{\"theme\":\"dark\""] {
         assert (try read_settings(text, HOME)).is_err()
     }
-    let p = damaged_problem("Settings", "/data/settings.json.invalid-1.bak")
-    assert p.message == "Settings could not be read." && p.suggestion.contains("Restore a valid file") && p.suggestion.contains("/data/settings.json.invalid-1.bak")
-    assert damaged_problem("Download history", "").suggestion.contains("Restore a valid file")
+    let p = damaged_problem("The settings", "/data/settings.json.invalid-1.bak")
+    assert p.message == "The settings could not be read." && p.suggestion.contains("start") && p.suggestion.contains("/data/settings.json.invalid-1.bak")
+    assert damaged_problem("The library", "").suggestion.contains("start")
 }
 
 test "any settings survive being put in order, saved and read" (seed: u64, mut t: std.Tape) {

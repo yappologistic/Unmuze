@@ -17,7 +17,8 @@ thrown away. Try again later. A proxy or a virus scanner that changes files has 
 Install [Deno](https://deno.com), Node.js, QuickJS or Bun and look the link up again. Unmuze finds it
 on the `PATH`. A yt-dlp of your own must be 2025.11.12 or newer for this, and 2024.04.09 or newer at all.
 
-**"Sign in" or "private" in a message.** The source is not public. Unmuze cannot save it.
+**"The site asks to sign in, or to wait."** The source is not public, and Unmuze cannot save it. Or the
+site has had too many requests from your network: try again later.
 
 **No chapters or subtitles were saved.** The source has none, or did not hand the subtitles out: the
 queue says "Saved, without subtitles" then, and a second try later may get them.

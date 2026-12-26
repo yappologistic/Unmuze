@@ -146,10 +146,10 @@ pub fn tool_view(f: FoundTool, os: str, arch: str) -> Tool {
         message: match f.source {
             .Ours => "Using Unmuze's own $label ${f.version}."
             .OursOld => "Using Unmuze's own $label ${f.version}. Version $update can take its place."
-            .System => "Using $label from your system PATH."
-            .TooOld => "$label ${f.version} on your system PATH is too old. It has to be $OLDEST_YT_DLP or newer."
+            .System => "Using $label from your system."
+            .TooOld => "$label ${f.version} from your system is too old. It has to be $OLDEST_YT_DLP or newer."
             .Missing if asset is .Some(_) => "Not found on this computer."
-            .Missing => "Unmuze has no $label for this system. Install it yourself and make sure it is on your PATH."
+            .Missing => "Unmuze has no $label for this system. Install it yourself."
         },
         bytes: if asset is .Some(a) { a.max_bytes } else { 0 },
         fraction: if ready { 1.0 } else { 0.0 },

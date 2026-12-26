@@ -135,7 +135,7 @@ fn inspect(program: str, args: Vec<str>, link: Link, on: Launcher) -> InspectEnd
     match ran.end {
         .Stopped => .Stopped
         .NotStarted => .Failed(missing_program_problem())
-        .TimedOut => .Failed(problem("The site took too long to answer.", "Check your connection and try again."))
+        .TimedOut => .Failed(problem("The site took too long to answer.", "Check your internet connection and try again."))
         .TooLarge => .Failed(problem("This playlist is too large to list.", "Paste the link of a smaller playlist or of one item."))
         .Done { code } if code != 0 => .Failed(failure_from(ran.err, false))
         .Done { .. } => {
@@ -178,7 +178,7 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
         .NotStarted => return .Failed(missing_program_problem())
         // Only `offline` ends the reading.
         .TooLarge => return .Failed(unreachable_problem())
-        .TimedOut => return .Failed(problem("The download took too long.", "Check your connection and try again."))
+        .TimedOut => return .Failed(problem("The download took too long.", "Check your internet connection and try again."))
         .Done { code } => {
             if code == REJECTED { return .Failed(live_problem()) }
             if code != 0 && !meter.has_file() { return .Failed(failure_from(ran.err, meter.broken)) }
@@ -235,8 +235,8 @@ fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.S
 fn folder_problem(e: DirError) -> Problem {
     match e {
         // Another try saves to the same folder, so it is of no use to choose one in between.
-        .Missing => problem("The chosen folder is not available.", "Bring it back and try again, or look the link up again to choose another folder.")
-        .Refused => problem("The chosen folder cannot be written to.", "Check your rights there and try again, or look the link up again to choose another folder.")
-        .Outside => problem("The playlist folder would save outside the chosen folder.", "Rename the folder of that name in there, then try again.")
+        .Missing => problem("The chosen folder is not available.", "Bring it back, or look the link up again and choose another folder.")
+        .Refused => problem("The chosen folder cannot be written to.", "Check your rights there, or look the link up again and choose another folder.")
+        .Outside => problem("The folder of the playlist leads out of the chosen folder.", "Rename it there, then try again.")
     }
 }

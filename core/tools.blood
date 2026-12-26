@@ -79,12 +79,12 @@ fn set_up_tool(asset: Asset, tools_dir: str, temp: str, on: Launcher) -> Option<
         let _ = try std.sys.Fs.remove(temp)
         return .Some(problem(
             "The new copy of ${tool_label(asset.tool)} does not start.",
-            "Try again, or install the tool manually and make sure it is on your PATH.",
+            "Try again, or install it yourself.",
         ))
     }
     if ready.is_err() || (try std.sys.Fs.rename(temp, path)).is_err() {
         let _ = try std.sys.Fs.remove(temp)
-        return .Some(problem("The downloaded tool could not be saved.", "Check app data folder permissions and try again."))
+        return .Some(problem("The downloaded tool could not be saved.", "Check the free space and your rights in the data folder."))
     }
     keep_only(path_in(tools_dir, tool_name(asset.tool)), asset.version)
     keep_only(tool_dir(tools_dir, asset), asset.executable)
@@ -194,7 +194,7 @@ fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
 fn Engine.install_tools(mut e: Engine) {
     if e.tools.install is .Some(_) || e.tools.view.checking || !e.tools.view.checked { return }
     if (e.slots.any { s => s != 0 }) {
-        e.notice(.Error, "The media tools are in use.", "Install them again when the downloads are done.", .Some(.ShowQueue))
+        e.notice(.Error, "The tools are in use.", "Try again when the downloads are done.", .Some(.ShowQueue))
         return
     }
     let todo: Vec<Asset> = []
@@ -210,8 +210,8 @@ fn Engine.install_tools(mut e: Engine) {
             // The one on the system does its work. The other can still be fetched.
             if now.ready { continue }
             e.tools.view.problem = .Some(problem(
-                "Unmuze has no media tools for this system.",
-                "Install yt-dlp and FFmpeg yourself, then make sure they are on your PATH.",
+                "Unmuze has no tools for this system.",
+                "Install yt-dlp and FFmpeg yourself.",
             ))
             return
         }
@@ -235,8 +235,8 @@ fn Engine.tool_folder_made(mut e: Engine, ok: bool) {
     if i.stopped { return e.stop_getting(.None) }
     if !ok {
         return e.stop_getting(.Some(problem(
-            "The media tools could not be installed.",
-            "Check app data folder permissions and try again.",
+            "The tools could not be installed.",
+            "Check the free space and your rights in the data folder.",
         )))
     }
     let asset = i.todo[i.at].clone()
@@ -271,10 +271,10 @@ fn Engine.tool_reply(mut e: Engine, reply: HostReply) {
             } else if reply is .File { .. } {
                 .Some(problem(
                     "The downloaded tool failed its check.",
-                    "The downloaded file did not match the pinned checksum, so it was not installed.",
+                    "It is not the file that Unmuze knows, so it was thrown away. Try again later.",
                 ))
             } else {
-                .Some(problem("The media tool could not be downloaded.", reason_of(reply)))
+                .Some(problem("The tool could not be downloaded.", reason_of(reply)))
             })
         }
     }
@@ -361,7 +361,7 @@ fn Engine.tools_view(mut e: Engine) -> Tools {
     } else if e.tools.view.checked {
         e.tools.view.message = tools_message(e.tools.view.items)
     } else {
-        e.tools.view.message = "Looking for the media tools"
+        e.tools.view.message = "Looking for the tools"
     }
     e.tools.view.clone()
 }
