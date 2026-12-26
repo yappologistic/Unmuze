@@ -116,8 +116,8 @@ name that is taken gets a number.
 ## Updates
 
 The core reads `latest.json` and picks the file for this copy. How a copy was installed is known from
-`install-kind`, a file with one word that each package puts beside the programs; a copy without it never
-updates itself. The window downloads the file, checks its signature, and hands it to the system's
+`install-kind`, a file with one word that the Linux packages, the setup and the MSI put beside the
+programs. A Mac app is known by its folder. Any other copy never updates itself. The window downloads the file, checks its signature, and hands it to the system's
 installer or puts it in place.
 
 ## Sizes that are bounded

@@ -19,7 +19,7 @@
 
 ```sh
 cargo xtask run          # build both programs and start the app
-cargo xtask check        # what CI checks: `lint`, then `test`
+cargo xtask check        # what a change must pass: `lint`, then `test`
 cargo xtask core         # only the core, put beside the app in target/debug
 cargo xtask              # all tasks
 ```

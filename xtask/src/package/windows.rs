@@ -1,6 +1,6 @@
-//! Setup, MSI and the portable folder. The programs are built on Windows; the three packages
-//! are then put together on Linux, whose package managers have both tools in versions that a
-//! release can count on.
+//! Setup, MSI and the portable ZIP. The programs are built on Windows; the three packages are then
+//! put together on Linux, whose package managers have the tools in versions that a release can
+//! count on.
 
 use std::path::{Path, PathBuf};
 

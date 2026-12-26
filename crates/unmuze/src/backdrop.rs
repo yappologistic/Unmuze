@@ -1,5 +1,5 @@
-//! A faint light at the top of the sheet, in the colours of the cover of what is
-//! open, or of the accent. It ends before the middle of the page: the rest stays neutral.
+//! A faint light at the top of the sheet, in the colours of the cover of what is open, or of the
+//! accent. It ends before the middle of the page: the rest stays neutral.
 //!
 //! It is drawn once and stands still. It keeps to tones close to the page's own, whatever the
 //! cover looks like, because words stand on it.
