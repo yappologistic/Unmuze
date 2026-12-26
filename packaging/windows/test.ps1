@@ -1,5 +1,5 @@
-# Installs the setup and the MSI over an installed 0.5.3, as the updater of 0.5 does it, starts
-# the app from where it was installed, and removes it again. Then the same for the portable ZIP.
+# Installs the setup and the MSI over an installed 0.5.3 and over 0.6.0, as their updaters do it,
+# starts the app from where it was installed, and removes it again. The portable ZIP is unpacked.
 param([Parameter(Mandatory)][string]$Dist)
 
 $ErrorActionPreference = 'Stop'
@@ -9,9 +9,9 @@ New-Item -ItemType Directory $work | Out-Null
 
 function Fail($why) { throw $why }
 
-function Get-Old($name, $sha256) {
+function Get-Old($version, $name, $sha256) {
   $file = Join-Path $work $name
-  Invoke-WebRequest "https://github.com/yappologistic/Unmuze/releases/download/v0.5.3/$name" -OutFile $file -MaximumRetryCount 3
+  Invoke-WebRequest "https://github.com/yappologistic/Unmuze/releases/download/v$version/$name" -OutFile $file -MaximumRetryCount 3
   if ((Get-FileHash $file).Hash -ne $sha256) { Fail "$name is not the released file" }
   $file
 }
@@ -34,7 +34,7 @@ function Test-App($folder, $kind) {
   if ($found -ne $kind) { Fail "$marker says '$found', not '$kind'" }
 }
 
-# The updater of 0.5 has the setup start the new app.
+# An update has to end with the new app on the screen.
 function Wait-App {
   $app = $null
   foreach ($try in 1..40) {
@@ -47,12 +47,14 @@ function Wait-App {
   if (-not (Get-Process unmuze -ErrorAction SilentlyContinue)) { Fail 'the app stopped by itself' }
 }
 
+function Stop-App { Get-Process unmuze | Stop-Process -Force -PassThru | Wait-Process }
+
 $user = Join-Path $env:LOCALAPPDATA 'Unmuze'
 $setup = (Get-Item "$Dist\Unmuze_*_x64-setup.exe").FullName
 $msi = (Get-Item "$Dist\Unmuze_*_x64_en-US.msi").FullName
 
 Write-Output '== setup, over 0.5.3'
-Invoke-And-Wait (Get-Old 'Unmuze_0.5.3_x64-setup.exe' '5686081c9f12502fa7c669e37f4ddfec50cb6f81f7390dff2fddfeef43fad2b8') '/S /UPDATE'
+Invoke-And-Wait (Get-Old '0.5.3' 'Unmuze_0.5.3_x64-setup.exe' '5686081c9f12502fa7c669e37f4ddfec50cb6f81f7390dff2fddfeef43fad2b8') '/S /UPDATE'
 if (-not (Test-Path "$user\unmuze.exe")) { Fail '0.5.3 was not installed' }
 Invoke-And-Wait $setup '/P /R /UPDATE /ARGS'
 Test-App $user 'nsis'
@@ -69,16 +71,29 @@ Write-Output '== uninstall'
 Invoke-And-Wait "$user\uninstall.exe" "/S _?=$user"
 if (Test-Path "$user\unmuze.exe") { Fail 'the app is still there' }
 
-Write-Output '== MSI, over 0.5.3'
-$old = Get-Old 'Unmuze_0.5.3_x64_en-US.msi' '3b4a8692fa27961f24eee77b9777306eec17258eb710e10307db6902cce5c307'
-Invoke-And-Wait msiexec "/i `"$old`" /qn"
-Invoke-And-Wait msiexec "/i `"$msi`" /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS=`"`""
-$machine = Join-Path $env:ProgramFiles 'Unmuze'
-Test-App $machine 'msi'
+Write-Output '== setup, over 0.6.0'
+Invoke-And-Wait (Get-Old '0.6.0' 'Unmuze_0.6.0_x64-setup.exe' '826fd969cd3e99360be027f754eec6cad189304913e0d7482a730475cd1dbbcc') '/S'
+Invoke-And-Wait $setup '/P /R /UPDATE'
+Test-App $user 'nsis'
 Wait-App
-Get-Process unmuze | Stop-Process -Force
-Invoke-And-Wait msiexec "/x `"$msi`" /qn"
-if (Test-Path "$machine\unmuze.exe") { Fail 'the app is still there' }
+Stop-App
+Invoke-And-Wait "$user\uninstall.exe" "/S _?=$user"
+
+$machine = Join-Path $env:ProgramFiles 'Unmuze'
+$launch = '/passive /promptrestart AUTOLAUNCHAPP=True'
+foreach ($old in @(
+    @('0.5.3', '3b4a8692fa27961f24eee77b9777306eec17258eb710e10307db6902cce5c307', "$launch LAUNCHAPPARGS=`"`""),
+    @('0.6.0', '5c21256c4f436e14f6a9a0b00dbd432d378462e3cece67d1acca09c24af760b7', $launch))) {
+  $version, $sha256, $options = $old
+  Write-Output "== MSI, over $version"
+  Invoke-And-Wait msiexec "/i `"$(Get-Old $version "Unmuze_${version}_x64_en-US.msi" $sha256)`" /qn"
+  Invoke-And-Wait msiexec "/i `"$msi`" $options"
+  Test-App $machine 'msi'
+  Wait-App
+  Stop-App
+  Invoke-And-Wait msiexec "/x `"$msi`" /qn"
+  if (Test-Path "$machine\unmuze.exe") { Fail 'the app is still there' }
+}
 
 Write-Output '== portable'
 Expand-Archive (Get-Item "$Dist\Unmuze_*_x64-portable.zip").FullName "$work\portable"

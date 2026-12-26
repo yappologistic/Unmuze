@@ -14,7 +14,7 @@ mod switch;
 pub(crate) use ask::ask;
 pub(crate) use button::{Button, Kind};
 pub(crate) use choice::{MENUS, check, opened, segments, select};
-pub(crate) use field::TextField;
+pub(crate) use field::{LONGEST, TextField};
 pub(crate) use page::{EDGE, Frame, HEAD};
 pub(crate) use row::{OUT, Row, list_row, part};
 pub(crate) use setup::{renewal, setup};
@@ -87,9 +87,10 @@ pub(crate) fn line(words: impl Into<String>, font: TextStyle, color: Color) -> E
     rune::text(words.into()).font(font).color(color).truncate()
 }
 
-/// Text in one line that is never cut.
+/// Text in one line that is never cut, and leaves it to others to give way.
 pub(crate) fn uncut(words: impl Into<String>, font: TextStyle, color: Color) -> El {
-    rune::text(words.into()).font(font).color(color).nowrap()
+    let words = rune::text(words.into()).font(font).color(color);
+    words.nowrap().shrink_by(0.0)
 }
 
 /// Text that takes as many lines as it needs.

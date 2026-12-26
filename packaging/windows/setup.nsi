@@ -13,6 +13,8 @@ Unicode true
 ManifestDPIAware true
 ManifestSupportedOS Win10
 SetCompressor /SOLID lzma
+; As much as there is to pack, in megabytes, so the end can repeat what was at the start.
+SetCompressorDictSize 32
 RequestExecutionLevel user
 
 !include MUI2.nsh

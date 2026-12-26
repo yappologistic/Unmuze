@@ -244,6 +244,49 @@ fn text_without_a_link_changes_nothing_and_says_so() {
     assert!(window.state.notice_shown);
 }
 
+/// A whole book on the clipboard is cut, whichever field it goes into.
+#[test]
+fn a_field_takes_no_more_than_it_can_use() {
+    use crate::widgets::LONGEST;
+    let book = "word ".repeat(LONGEST);
+    for (key, field) in [
+        ('l', crate::screens::download::LINK),
+        ('f', crate::screens::library::SEARCH),
+        ('k', crate::palette::FIELD),
+    ] {
+        let mut window = window(SIZES[0], false, |state| {
+            fixtures::get("library").unwrap()(state);
+        });
+        press(&mut window, Key::Command(key), true);
+        rest(&mut window);
+        window.paste(book.as_str());
+        window.frame(FRAME);
+        let state = &window.state;
+        let text = match key {
+            'l' => state.pages.link.text(),
+            'f' => state.pages.search.text(),
+            _ => &state.palette.as_ref().unwrap().edit.text,
+        };
+        assert_eq!(text.len(), LONGEST, "{field}");
+    }
+}
+
+/// The name of the folder gives way, not the word that says what a press does.
+#[test]
+fn the_folder_can_be_changed_in_a_narrow_list() {
+    let width = |width| {
+        let window = window((width, 560.0), false, |state| {
+            fixtures::get("playlist").unwrap()(state);
+        });
+        let elements = window.elements();
+        let change = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some("Change"));
+        change.unwrap().rect[2]
+    };
+    assert_eq!(width(900.0), width(1120.0));
+}
+
 #[test]
 fn escape_closes_a_question_and_keeps_everything() {
     let mut window = window((1120.0, 3000.0), false, settings);

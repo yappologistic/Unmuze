@@ -297,7 +297,7 @@ pub struct Queue {
     pub active: u32
     /// "4 of 12 done", or empty with nothing to sum up.
     pub summary: str
-    /// Across everything that is not finished, 0 to 1.
+    /// Across everything since the queue was last empty, 0 to 1.
     pub fraction: f64
 }
 

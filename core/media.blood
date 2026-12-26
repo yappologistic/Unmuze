@@ -10,6 +10,8 @@ pub struct MediaItem {
     /// An `https` address, or empty.
     pub thumbnail: str
     pub formats: Formats
+    /// It is all the look-up found, and not the first of several.
+    pub alone: bool
 }
 
 @derive(std.Eq, std.Show)
@@ -36,6 +38,11 @@ pub enum Inspection {
     Single(MediaItem)
     List(MediaList)
     Refused(Problem)
+}
+
+/// Its download would not end before it does.
+pub fn live_problem() -> Problem {
+    problem("This is a live stream that is still running.", "Try again when it has ended and the recording is public.")
 }
 
 priv const TITLE_CHARS: u64 = 300
@@ -152,7 +159,7 @@ pub fn read_inspection(text: str, link: Link) -> Inspection {
     let item = first ?? root
     let live = text_of(item, "live_status") == "is_live" || (item.get("is_live") is .Some(v) && v.as_bool() == .Some(true))
     if live {
-        return .Refused(problem("This is a live stream that is still running.", "Try again when it has ended and the recording is public."))
+        return .Refused(live_problem())
     }
     let formats = read_formats(item, seconds_of(item))
     if (link.platform is .Instagram | .Twitter | .Pinterest) && formats.video.is_empty() {
@@ -168,5 +175,6 @@ pub fn read_inspection(text: str, link: Link) -> Inspection {
         duration: seconds_of(item),
         thumbnail: picture(text_of(item, "thumbnail")),
         formats,
+        alone: !is_list,
     })
 }

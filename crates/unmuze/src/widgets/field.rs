@@ -12,6 +12,10 @@ use crate::type_scale;
 /// Over how many points a text that is longer than its field fades out.
 const SOFT: f32 = 32.0;
 
+/// Letters a field holds. The core reads no more of a link, and every other text is shorter. Laying
+/// out ten million takes seconds and a gigabyte.
+pub(crate) const LONGEST: usize = 8192;
+
 pub(crate) struct TextField<'a> {
     pub(crate) look: &'a Look,
     pub(crate) key: &'static str,
@@ -71,6 +75,7 @@ impl<'a> TextField<'a> {
         };
         let input = rest(rune::text_input(self.edit, font))
             .single_line()
+            .max_len(LONGEST)
             .key(self.key)
             .label(self.label)
             .invalid(self.invalid)

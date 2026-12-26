@@ -15,7 +15,7 @@ use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
     Kind, TextField, below, beside, hairline, ink, line, list_row, radio, radios, rest,
-    ring_inside, select, spinner, states, switch, words,
+    ring_inside, select, spinner, states, switch, uncut, words,
 };
 
 /// Languages of subtitles, as the core writes them, and their names.
@@ -248,7 +248,7 @@ pub(super) fn folder(look: &Look, options: &Options, room: bool) -> El {
         .child(rune::icon(&icons::FOLDER, 18.0).color(quiet))
         .child(line(name, type_scale::TEXT, ink).min_w(0.0).shrink())
         .child(rest(path.truncate_middle()).flex_basis(0.0))
-        .child(line(change, type_scale::LABEL, ink).nowrap());
+        .child(uncut(change, type_scale::LABEL, ink));
     field(look, "Folder", control)
 }
 

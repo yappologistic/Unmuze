@@ -70,6 +70,11 @@ pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
     is_kind(path, .Dir)
 }
 
+/// Zero for a file that is not there.
+fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
+}
+
 fn is_kind(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
     if path.is_empty() { return false }
     try {
@@ -95,36 +100,46 @@ pub enum DirError {
     Outside
 }
 
+/// How often a playlist's folder is made again when another item of it removed it just then.
+const PREPARE_TRIES: u64 = 50
+
 /// Makes the folder a download saves to, and its work folder in there. `folder` is the playlist's
 /// folder name, or empty.
 pub fn prepare_dirs(base: str, folder: str, id: str) -> str needs { std.sys.Fs } fails { DirError } {
     if !is_dir(base) { fail .Missing }
     let dir = if folder.is_empty() { base.clone() } else { path_in(base, folder) }
-    try {
-        std.sys.Fs.make_dir_all(dir)?
-        let root = std.sys.Fs.resolve(base)?
-        let real = std.sys.Fs.resolve(dir)?
-        if !folder.is_empty() && !std.path.is_under_in(std.path.host_flavor(), real, root) { fail .Outside }
-        std.sys.Fs.remove_tree(work_dir(dir, id))?
-        std.sys.Fs.create_dir(work_dir(dir, id))?
-    } catch {
-        std.sys.IoError { .. } => fail .Refused
-        DirError.Outside => fail .Outside
-        _ => ?
+    for _ in 0..PREPARE_TRIES {
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            let root = std.sys.Fs.resolve(base)?
+            let real = std.sys.Fs.resolve(dir)?
+            if !folder.is_empty() && !std.path.is_under_in(std.path.host_flavor(), real, root) { fail .Outside }
+            std.sys.Fs.remove_tree(work_dir(dir, id))?
+            std.sys.Fs.create_dir(work_dir(dir, id))?
+        } catch {
+            std.sys.IoError { .. } => continue
+            DirError.Outside => fail .Outside
+            _ => ?
+        }
+        return dir
     }
-    dir
+    fail .Refused
 }
 
-/// Removes the work folder, and the playlist's folder when nothing was saved to it. On Windows a
-/// program that was just ended holds its files for a moment longer.
-pub fn drop_work(dir: str, base: str, id: str) needs { std.sys.Fs, std.sys.Clock } {
+/// Removes the folder of a program that was just ended. Windows holds its files for a moment longer.
+pub fn remove_soon(path: str) needs { std.sys.Fs, std.sys.Clock } {
     for _ in 0..20 {
-        if (try std.sys.Fs.remove_tree(work_dir(dir, id))).is_ok() { break }
+        if (try std.sys.Fs.remove_tree(path)).is_ok() { return }
         std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS.to_i64() })
     }
+}
+
+/// Removes the work folder, and the playlist's folder when nothing was saved to it.
+pub fn drop_work(dir: str, base: str, id: str) needs { std.sys.Fs, std.sys.Clock } {
+    remove_soon(work_dir(dir, id))
     if dir == base { return }
-    let left = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
-    if left.is_empty() { let _ = try std.sys.Fs.remove_tree(dir) }
+    // Not the whole tree: another item may put its work folder in there right now.
+    let _ = try std.sys.Fs.remove(dir)
 }
 
 /// Leftovers a program may keep next to the media: half files, pictures, notes.
@@ -133,7 +148,8 @@ fn is_leftover(leaf: str) -> bool {
     for e in ["part", "ytdl", "temp", "tmp", "json", "jpg", "jpeg", "png", "webp", "description"] {
         if last == e { return true }
     }
-    leaf.contains(".temp.") || leaf.contains(".part-")
+    // The rest of a chapter's name is its title, and that may say anything.
+    read_part(leaf) is .None && (leaf.contains(".temp.") || leaf.contains(".part-"))
 }
 
 @derive(Copy, Eq, Show)
@@ -147,37 +163,41 @@ pub enum PlaceError {
 /// its name there as far as the program told it. A name that is taken gets " (2)": nothing is ever
 /// overwritten.
 pub fn place_files(work: str, dir: str, stem: str, wanted: str) -> str needs { std.sys.Fs } fails { PlaceError } {
-    let leaves: Vec<str> = []
-    let main: Option<u64> = .None
+    let main = ""
     let main_rank: u64 = 0
+    let others: Vec<str> = []
     for e in std.sys.Fs.list(work) catch { std.sys.IoError { .. } => fail .Refused } {
         if e.kind != .File || is_leftover(e.name) { continue }
-        if read_part(e.name) is .None && subtitle_name(stem, e.name) is .None {
-            // Only one file is neither a chapter nor subtitles. Should there be more, then it is
-            // the one the program named, else the largest.
-            let size = try { std.sys.Fs.stat(path_in(work, e.name))?.len } catch { std.sys.IoError { .. } => 0 }
-            let rank = if e.name == wanted { std.u64.MAX } else { size }
-            if main is .Some(_) && rank <= main_rank { continue }
-            main = .Some(leaves.len())
-            main_rank = rank
+        if read_part(e.name) is .Some(_) || subtitle_name(stem, e.name) is .Some(_) {
+            others.push(e.name.clone())
+            continue
         }
-        leaves.push(e.name.clone())
+        // Only one file is neither a chapter nor subtitles. Should there be more, then it is the
+        // one the program named, else the largest. The rest are steps on the way.
+        let rank = if e.name == wanted { std.u64.MAX } else { size_of(path_in(work, e.name)) }
+        if !main.is_empty() && rank <= main_rank { continue }
+        main = e.name.clone()
+        main_rank = rank
     }
-    let .Some(first) = main else { fail .Nothing }
+    if main.is_empty() { fail .Nothing }
     for n in 1..10_000u64 {
         let name = numbered_name(stem, n)
-        let targets = [path_in(dir, placed_name(name, leaf)) for leaf in leaves]
-        let free = true
-        for t in targets { if std.sys.Fs.exists(t) ?? true { free = false } }
+        let target = path_in(dir, placed_name(name, main))
+        let beside = [path_in(dir, placed_name(name, leaf)) for leaf in others]
+        let free = !(std.sys.Fs.exists(target) ?? true)
+        for t in beside { if std.sys.Fs.exists(t) ?? true { free = false } }
         if !free { continue }
         // The main file goes first: when its name was taken in this moment, nothing has moved yet.
-        if !(move_new(path_in(work, leaves[first]), targets[first]) catch { std.sys.IoError { .. } => fail .Refused }) { continue }
-        for i in 0..leaves.len() {
-            if i != first { let _ = try move_new(path_in(work, leaves[i]), targets[i]) }
-        }
-        return targets[first].clone()
+        if !(move_new(path_in(work, main), target) catch { std.sys.IoError { .. } => fail .Refused }) { continue }
+        for i in 0..others.len() { let _ = try move_new(path_in(work, others[i]), beside[i]) }
+        return target
     }
     fail .Refused
+}
+
+/// Whether `place_files` had to leave a chapter or subtitles in the work folder.
+pub fn left_behind(work: str) -> bool needs { std.sys.Fs } {
+    names_in(work).any { n => !is_leftover(n) && (read_part(n) is .Some(_) || subtitle_name("", n) is .Some(_)) }
 }
 
 fn placed_name(stem: str, leaf: str) -> str {
@@ -205,9 +225,10 @@ fn move_new(from: str, to: str) -> bool needs { std.sys.Fs } fails { std.sys.IoE
     }
 }
 
-/// Work folders of a run that was killed. A day is longer than any download takes.
+/// A day is longer than any download takes.
 const STALE_NS: i64 = 86_400_000_000_000
 
+/// Removes the folders that a run left behind when it was killed.
 pub fn sweep_work(dir: str, now: std.time.Timestamp) needs { std.sys.Fs } {
     let listed = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
     for e in listed {
@@ -234,6 +255,13 @@ const ID_LEN: u64 = 16
 pub fn next_id(mut last_ms: u64, now_ms: u64, salt: u64) -> str {
     last_ms = std.num.max(now_ms, last_ms + 1)
     hex16((last_ms << 16) | (salt & 65_535))
+}
+
+/// 48 bits that differ from run to run, or 0 on a system that has none to give.
+fn random_bits() -> u64 needs { std.sys.Random } {
+    let bits: u64 = 0
+    for b in std.sys.Random.bytes(6) catch { std.os.Errno { .. } => [] } { bits = bits << 8 | b.to_u64() }
+    bits
 }
 
 fn hex16(value: u64) -> str {

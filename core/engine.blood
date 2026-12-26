@@ -52,6 +52,28 @@ pub struct SaveState {
     lost: bool = false
 }
 
+/// How long the addresses in the answer of a look-up are trusted. Sites let them expire after some
+/// hours; yt-dlp has its own rules for a link that waited longer.
+const INFO_AGE: u64 = 1800 * SECOND
+
+/// The answer to the last look-up, so that its download need not ask again.
+pub struct Info {
+    url: str
+    text: str
+    until: u64
+}
+
+/// What a look-up waits for.
+@derive(Copy, Eq, Show)
+pub enum Awaits {
+    /// The tools, or the end of an older program.
+    Turn
+    /// The window, which asks where a short link leads.
+    Hop
+    /// The program that reads the link.
+    Program(u64)
+}
+
 /// A link that is being looked up.
 pub struct Look {
     link: Link
@@ -60,9 +82,7 @@ pub struct Look {
     hops: u64
     /// The end of the time for all hops, or 0 before the first.
     until: u64
-    waiting_for_window: bool
-    /// The program that reads the link, or 0.
-    run: u64
+    awaits: Awaits
 }
 
 pub struct Engine {
@@ -91,6 +111,7 @@ pub struct Engine {
     look: Option<Look>
     /// The program in the inspect slot. It may still work on an older link, until it has stopped.
     look_run: u64
+    info: Option<Info>
 
     rows: Vec<Download>
     tasks: Vec<Task>
@@ -109,6 +130,8 @@ pub struct Start {
     pub hello: Hello
     pub settings: Settings
     pub records: Vec<Saved>
+    /// What had not finished when the last run ended.
+    pub queue: Vec<Plan>
     pub problems: Vec<Problem>
     pub salt: u64
 }
@@ -139,11 +162,12 @@ pub fn Engine.new() -> Engine {
         draft
         look: .None
         look_run: 0
+        info: .None
         rows: []
         tasks: []
         slots: Vec.filled(DOWNLOAD_SLOTS, 0)
         dropped: []
-        tally: Tally { saved: 0, failed: 0 }
+        tally: Tally { batch: 1, saved: 0, failed: 0 }
         tools: ToolState.new()
         update: UpdateState.new()
     }
@@ -151,7 +175,7 @@ pub fn Engine.new() -> Engine {
 
 /// The first message, with what the disk had.
 pub fn Engine.start(mut e: Engine, move s: Start, now: Now) -> Vec<Effect> {
-    let Start { hello, settings, records, problems, salt } = move s
+    let Start { hello, settings, records, queue, problems, salt } = move s
     e.ready = true
     e.now = now
     e.salt = salt
@@ -160,11 +184,12 @@ pub fn Engine.start(mut e: Engine, move s: Start, now: Now) -> Vec<Effect> {
     e.settings = move settings
     e.records = move records
     e.hello = move hello
+    e.add_plans(queue)
     e.say(.Ready { version: e.hello.app_version.clone() })
     e.dirty = Dirty { draft: true, queue: true, library: true, settings: true, tools: true, update: true }
     let update_dir = e.update_dir()
-    e.run(.Sweep { output_dir: e.settings.default_output_folder.clone(), update_dir })
-    e.check_tools()
+    e.run(.Sweep { dirs: e.used_folders(), update_dir })
+    e.check_tools(false)
     e.look_for_files()
     if e.settings.check_updates && updates_itself(e.hello.install) { e.check_update(true) }
     let out = e.flush()
@@ -187,6 +212,7 @@ pub fn Engine.handle(mut e: Engine, move input: Input, now: Now) -> Vec<Effect> 
 pub fn Engine.tick(mut e: Engine, now: Now) -> Vec<Effect> {
     e.now = now
     e.end_late_calls()
+    e.note_silence()
     for i in 0..e.tasks.len() {
         if e.tasks[i].unsent && now.ns >= e.tasks[i].sent_ns + STEP_NS { e.send_progress(i) }
     }
@@ -206,6 +232,7 @@ pub fn Engine.due(e: Engine) -> Option<u64> {
     let first: u64 = std.u64.MAX
     for c in e.calls { first = std.num.min(first, c.until) }
     for t in e.tasks { if t.unsent { first = std.num.min(first, t.sent_ns + STEP_NS) } }
+    for i in 0..e.rows.len() { if e.silent_at(i) is .Some(at) { first = std.num.min(first, at) } }
     if e.tools.unsent { first = std.num.min(first, e.tools.sent_ns + STEP_NS) }
     if e.update.unsent { first = std.num.min(first, e.update.sent_ns + STEP_NS) }
     for s in [e.settings_save, e.history_save] {
@@ -221,7 +248,19 @@ pub fn Engine.unsaved(e: Engine) -> Vec<(str, str)> {
         let s = e.save_state(file)
         if s.due != 0 || s.busy || s.lost { left.push((e.saved_path(file), e.saved_text(file))) }
     }
+    // Without a library nothing of a download is written down, and links are part of that.
+    let queue = e.unfinished()
+    if e.settings.keep_history && !queue.is_empty() { left.push((path_in(e.hello.data_dir, "queue.json"), std.json.encode(queue))) }
     left
+}
+
+/// Where a run that was killed may have left half a file: every folder this one knows of.
+fn Engine.used_folders(e: Engine) -> Vec<str> {
+    let all: Vec<str> = [e.settings.default_output_folder.clone()]
+    for r in e.records { all.push(folder_of(r.path)) }
+    for t in e.tasks { all.push(if t.plan.subfolder.is_empty() { t.plan.folder.clone() } else { path_in(t.plan.folder, t.plan.subfolder) }) }
+    let seen: Set<str> = Set.new()
+    [dir.clone() for dir in all if !dir.is_empty() && seen.insert(dir.clone())]
 }
 
 fn Engine.say(mut e: Engine, move event: Event) {
@@ -230,7 +269,7 @@ fn Engine.say(mut e: Engine, move event: Event) {
 
 fn Engine.run(mut e: Engine, move job: Job) {
     match job {
-        .Download { slot, .. } => e.out.push(.Free { slot })
+        .Download(f) => e.out.push(.Free { slot: f.slot })
         .Inspect { .. } => e.out.push(.Free { slot: INSPECT_SLOT })
         _ => {}
     }
@@ -260,7 +299,7 @@ fn Engine.flush(mut e: Engine) -> Vec<Effect> {
     if d.queue {
         e.trim_finished()
         for t in mut e.tasks { t.unsent = false }
-        e.say(.Queue(queue_view(e.rows)))
+        e.say(.Queue(queue_view(e.rows, e.tally.ended())))
     }
     if d.library { e.say(.Library(library_view(e.records, e.filter, e.missing, e.now.ms, e.hello.utc_offset))) }
     if d.settings { e.say(.Settings(settings_view(e.settings, e.hello.download_dir))) }
@@ -319,7 +358,7 @@ fn Engine.message(mut e: Engine, move m: Msg) {
         }
         .ResetSettings => e.use_settings(default_settings(e.hello.download_dir))
         .ResetPart(part) => e.use_settings(reset_part(e.settings, part, e.hello.download_dir))
-        .CheckTools => e.check_tools()
+        .CheckTools => e.check_tools(true)
         .InstallTools => e.install_tools()
         .CancelInstall => e.cancel_install()
         .CheckUpdate => e.check_update(false)
@@ -354,7 +393,7 @@ fn Engine.inspect(mut e: Engine) {
     e.dirty.draft = true
     let .Some(link) = e.draft.begin() else { return }
     let at = link.url.clone()
-    e.look = .Some(Look { link, at, hops: 0, until: 0, waiting_for_window: false, run: 0 })
+    e.look = .Some(Look { link, at, hops: 0, until: 0, awaits: .Turn })
     e.pump_look()
 }
 
@@ -381,7 +420,7 @@ fn Engine.fail_look(mut e: Engine, move why: Problem) {
 fn Engine.pump_look(mut e: Engine) {
     if e.leaving || !e.tools.is_settled() { return }
     let .Some(l) = e.look.clone() else { return }
-    if l.waiting_for_window || l.run != 0 { return }
+    if l.awaits != .Turn { return }
     if e.tools.yt_dlp.is_empty() { return e.fail_look(missing_program_problem()) }
     if is_short_pin(l.link.url) {
         match pin_hop(l.at) {
@@ -389,7 +428,7 @@ fn Engine.pump_look(mut e: Engine) {
             .Follow(url) => {
                 let until = if l.until == 0 { e.now.ns + PIN_LIMIT } else { l.until }
                 if l.hops >= PIN_HOPS || e.now.ns >= until { return e.fail_look(pin_problem()) }
-                e.look = .Some(Look { hops: l.hops + 1, until, waiting_for_window: true, ..l })
+                e.look = .Some(Look { hops: l.hops + 1, until, awaits: .Hop, ..l })
                 let _ = e.ask(.Pin, until - e.now.ns, .Redirect { url })
                 return
             }
@@ -402,14 +441,14 @@ fn Engine.pump_look(mut e: Engine) {
     e.look_run = run
     let link = Link { url: l.at.clone(), ..l.link.clone() }
     let args = inspect_args(link, e.tools.ffmpeg, e.tools.yt_dlp_version)
-    e.look = .Some(Look { run, ..l })
+    e.look = .Some(Look { awaits: .Program(run), ..l })
     e.run(.Inspect { run, program: e.tools.yt_dlp.clone(), args, link })
 }
 
 fn Engine.pin_reply(mut e: Engine, reply: HostReply) {
     let .Some(l) = e.look.clone() else { return }
     if reply is .Redirect { location: .Some(next), .. } {
-        e.look = .Some(Look { at: next.clone(), waiting_for_window: false, ..l })
+        e.look = .Some(Look { at: next.clone(), awaits: .Turn, ..l })
         return e.pump_look()
     }
     e.fail_look(pin_problem())
@@ -417,14 +456,19 @@ fn Engine.pin_reply(mut e: Engine, reply: HostReply) {
 
 fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
     if e.look_run == run { e.look_run = 0 }
-    let current = if e.look is .Some(l) { l.run == run } else { false }
+    let current = if e.look is .Some(l) { l.awaits == .Program(run) } else { false }
     if current && e.look is .Some(l) {
         let url = l.link.url.clone()
         let source = l.at.clone()
         e.look = .None
         e.dirty.draft = true
         match move end {
-            .Found(found) => { let _ = e.draft.finish(url, source, move found, e.settings) }
+            .Found { what, info } => {
+                // Of several items only the first is wanted, and yt-dlp would load them all.
+                let alone = if what is .Single(item) { item.alone } else { false }
+                e.info = if alone && !info.is_empty() { .Some(Info { url: source.clone(), text: info, until: e.now.ns + INFO_AGE }) } else { .None }
+                let _ = e.draft.finish(url, source, move what, e.settings)
+            }
             .Failed(why) => {
                 e.doubt_tools(why)
                 let _ = e.draft.fail(url, move why)

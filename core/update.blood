@@ -24,7 +24,7 @@ pub fn UpdateState.new() -> UpdateState {
     }
 }
 
-/// Copies that never replace themselves do not look at the start either.
+/// Copies that are replaced by hand do not look at the start either.
 fn updates_itself(install: str) -> bool {
     install != "portable" && install != "dev"
 }
@@ -59,21 +59,23 @@ fn Engine.release_reply(mut e: Engine, reply: HostReply) {
     if status != 200 { return e.no_release() }
     let release = read_release(body) catch { Damaged { .. } => return e.no_release() }
     if !is_newer(release.version, e.hello.app_version) {
+        // One that was found before is not offered any more.
         e.update.view.version = ""
+        e.update.view.notes = ""
+        e.update.view.can_install = false
         return e.update_stage(.Current, "You have the newest version.")
     }
     e.update.view.version = release.version.clone()
     e.update.view.notes = release.notes.clone()
-    e.update.view.can_install = updates_itself(e.hello.install)
-        && release_file(release, e.hello.os, e.hello.arch, e.hello.install) is .Some(_)
     e.update.release = .Some(move release)
-    let version = e.update.view.version.clone()
-    e.update_stage(.Available, "Version $version is ready.")
+    e.update.view.can_install = e.wanted_file() is .Some(_)
+    e.update_stage(.Available, "Version ${e.update.view.version} is ready.")
+    if e.update.quiet { e.notice(.Success, "Unmuze ${e.update.view.version} is ready", "Install it in Settings, Updates.", .None) }
 }
 
 fn Engine.install_update(mut e: Engine) {
     if e.update.view.stage is .Checking | .Downloading | .Installed { return }
-    if !e.update.view.can_install || e.update.release is .None {
+    if !e.update.view.can_install {
         let _ = e.ask(.Open, 30 * SECOND, .Open { target: RELEASE_PAGE })
         return
     }
@@ -92,6 +94,7 @@ fn Engine.update_failed(mut e: Engine, message: str) {
     e.update_stage(.Failed, message)
 }
 
+/// The file that replaces this copy, if there is one.
 fn Engine.wanted_file(e: Engine) -> Option<ReleaseFile> {
     if e.update.release is .Some(r) { return release_file(r, e.hello.os, e.hello.arch, e.hello.install) }
     .None

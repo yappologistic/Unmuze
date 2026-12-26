@@ -3,7 +3,6 @@ namespace unmuze_core
 
 /// As many records as 0.5 kept.
 priv const MAX_RECORDS: u64 = 100
-priv const DAY_MS: i64 = 86_400_000
 
 /// One finished download as it is saved. The names in the file are those of 0.5.
 @derive(std.Json, std.Eq, std.Show)

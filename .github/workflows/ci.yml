@@ -41,7 +41,8 @@ jobs:
       - name: Check the scripts and workflows
         run: |
           shellcheck packaging/*.sh packaging/*/*.sh
-          sudo apt-get install --yes --no-install-recommends appstream desktop-file-utils > /dev/null
+          sudo apt-get update -q
+          sudo apt-get install -q --yes --no-install-recommends appstream desktop-file-utils
           desktop-file-validate packaging/linux/Unmuze.desktop
           appstreamcli validate --no-net packaging/linux/metainfo.xml
 

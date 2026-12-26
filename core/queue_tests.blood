@@ -1,0 +1,86 @@
+/// The queue of the engine: what comes back after a restart, and what says that it hangs.
+namespace unmuze_core
+
+test "what did not finish comes back at the next start, in order" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let w = new_world()
+    w.send(.SetSettings(Settings { playlist_concurrency: 1 + t.pick(3).to_u32(), ..default_settings("/music") }))
+    for _ in 0..t.pick(30) {
+        match t.pick(6) {
+            0 => w.queue_list()
+            1 => w.queue_one()
+            2 => if w.e.rows.len() > 0 { w.send(.Cancel { id: w.e.rows[t.pick(w.e.rows.len())].id.clone() }) }
+            3 => if w.e.rows.len() > 0 { w.send(.Retry { id: w.e.rows[t.pick(w.e.rows.len())].id.clone() }) }
+            _ => if w.jobs.len() > 0 { w.end_job(t.pick(w.jobs.len()), t.pick(2)) }
+        }
+    }
+    let left = [(w.e.tasks[i].order, w.e.tasks[i].plan.clone()) for i in 0..w.e.rows.len() if !is_finished(w.e.rows[i].status)]
+    left.sort_by { a, b => a.0.cmp(b.0) }
+    // The window goes. One program may have saved its file just then, and nothing new starts.
+    w.e.leaving = true
+    let lucky = t.pick(3)
+    for n in 0..downloads(w.jobs) {
+        let f = w.fetch(w.job({ j => j is .Download(_) }))
+        let _ = w.jobs.swap_remove(w.job({ j => j is .Download(_) }))?
+        if n == lucky { left.retain { l => !(w.e.tasks.any { t => t.run == f.run && t.order == l.0 }) } }
+        let end: DownloadEnd = if n == lucky { .Placed { path: "/music/x-${f.run}.mp3", note: "" } } else { .Stopped }
+        let out = w.e.handle(.Report(.Downloaded { run: f.run, end }), w.now)
+        assert !(out.any { x => x is .Run(.Download(_)) })
+    }
+    let file = [f.1.clone() for f in w.e.unsaved() if f.0 == path_in("/data", "queue.json")]
+    assert file.is_empty() == left.is_empty()
+    if file.is_empty() { return }
+    let next = world_with(read_queue(file[0])?)
+    assert [t.plan.clone() for t in next.e.tasks] == [l.1.clone() for l in left]
+    assert next.queue.items.all { i => i.status == .Waiting } && downloads(next.jobs) == 0
+    next.end_job(next.job({ j => j is .FindTools { .. } }), 0)
+    assert next.fetch(next.job({ j => j is .Download(_) })).name == left[0].1.name
+    next.settle()
+    assert next.queue.items.all { i => i.status == .Completed } && (next.e.unsaved().all { f => f.0 != path_in("/data", "queue.json") })
+}
+
+test "the folders of the library and of the kept queue are swept as well" {
+    let e = Engine.new()
+    let plan = test_plan("Song", "")
+    let there = saved_from(plan, "1", path_in(path_in("/films", "Trip"), "a.mp4"), 0)
+    let queue: Vec<Plan> = [Plan { folder: "/usb", ..plan.clone() }, Plan { folder: "/usb", subfolder: "Trip", ..plan.clone() }, plan]
+    let out = e.start(Start { hello: hello(), settings: default_settings("/music"), records: [there.clone(), there], queue, problems: [], salt: 1 }, Now { ns: 1, ms: 1 })
+    let found: Vec<str> = []
+    for x in out { if x is .Run(.Sweep { dirs, .. }) { found = dirs.clone() } }
+    found.sort()
+    assert found == [path_in("/films", "Trip"), "/music", "/usb", path_in("/usb", "Trip")]
+}
+
+test "a queue that was changed by hand cannot leave its folder or start anything else" {
+    let plan = test_plan("Song", "")
+    let good = Plan { recipe: Recipe { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", ..plan.recipe.clone() }, ..plan }
+    let bad = Plan { name: "../../.bashrc", subfolder: "/etc/../x", ..good.clone() }
+    let odd = [Plan { recipe: Recipe { url: u.clone(), ..good.recipe.clone() }, ..good.clone() } for u in ["--exec=rm", "file:///etc/passwd", "https://example.com/a.mp4", ""]]
+    let all: Vec<Plan> = [bad.clone()]
+    all.append_move(move odd)
+    all.push(good.clone())
+    let read = read_queue(std.json.encode(all))?
+    assert read.len() == 2 && read[1] == good
+    assert read[0].name == clean_name(bad.name) && read[0].subfolder == clean_name(bad.subfolder)
+    assert !read[0].name.contains("/") && !read[0].subfolder.contains("/") && !read[0].subfolder.starts_with(".")
+    for text in ["", "{}", "[1]", "[{\"title\":\"x\"}]", "[{"] { assert (try read_queue(text)).is_err() }
+    assert read_queue(std.json.encode(Vec.filled(MAX_ACTIVE + 3, good)))?.len() == MAX_ACTIVE
+}
+
+test "a download that hears nothing for a while says so, once" {
+    let w = new_world()
+    w.queue_one()
+    w.pass(2 * SILENCE)
+    assert w.queue.items[0].message == status_message(.Checking)
+    w.step(0, 0.3)
+    w.pass(SILENCE - 1)
+    // The same step again is a sign of life too.
+    w.step(0, 0.3)
+    w.pass(SILENCE - 1)
+    assert w.e.rows[0].message != WAITING && w.e.due() == .Some(w.now.ns + 1)
+    w.pass(1)
+    assert w.e.rows[0].message == WAITING && w.e.rows[0].speed.is_empty() && w.e.rows[0].fraction == 0.3
+    assert w.e.due() is .None
+    w.step(0, 0.4)
+    assert w.e.rows[0].message != WAITING
+}
