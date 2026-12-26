@@ -239,6 +239,14 @@ test "a file with another checksum is not used" {
     assert !(w.jobs.any { j => j is .SetUpTool { .. } }) && w.e.tools.view.problem is .Some(_)
 }
 
+test "a tool that cannot be set up ends the install, and the page says why" {
+    let w = world_to_install()
+    let good = right_file(w)
+    w.answer(0, good)
+    w.end_job(w.job({ j => j is .SetUpTool { .. } }), 1)
+    assert w.e.tools.install is .None && w.tools.problem == .Some(problem("It broke.", "Try again.")) && w.calls.is_empty()
+}
+
 test "an installation can be cancelled at every step" {
     for step in 0..4u64 {
         let w = world_to_install()
