@@ -245,6 +245,13 @@ pub fn next_id(mut last_ms: u64, now_ms: u64, salt: u64) -> str {
     hex16((last_ms << 16) | (salt & 65_535))
 }
 
+/// 48 bits that differ from run to run, or 0 on a system that has none to give.
+fn random_bits() -> u64 needs { std.sys.Random } {
+    let bits: u64 = 0
+    for b in std.sys.Random.bytes(6) catch { std.os.Errno { .. } => [] } { bits = bits << 8 | b.to_u64() }
+    bits
+}
+
 fn hex16(value: u64) -> str {
     let digits = b"0123456789abcdef"
     let out = std.bytes.Bytes.with_capacity(ID_LEN)

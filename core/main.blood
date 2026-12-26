@@ -68,9 +68,7 @@ fn load(hello: Hello) -> Start needs { std.sys.Fs, std.sys.Clock, std.sys.Random
             true
         } catch { Damaged { .. } => false }
     }
-    let noise = std.sys.Random.bytes(2) catch { std.os.Errno { .. } => Vec.filled(2, 0) }
-    let salt = noise[0].to_u64() << 8 | noise[1].to_u64()
-    Start { hello: hello.clone(), settings, records, problems, salt }
+    Start { hello: hello.clone(), settings, records, problems, salt: random_bits() }
 }
 
 /// Where the jobs wait. Three threads share the downloads, and one works on each of the others.

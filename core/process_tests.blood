@@ -148,6 +148,15 @@ test "output has a limit and stderr keeps its end" {
     }
 }
 
+test "two runs never share a folder for temporary files, whatever their processes are called" {
+    provide { std.sys.Host } {
+        let one = Launcher.new("")
+        let two = Launcher.new("")
+        assert one.temp_of(0) != two.temp_of(0) && one.temp_of(0) != one.temp_of(1)
+        assert is_work_name(std.path.file_name_view(one.temp_of(0)) ?? "")
+    }
+}
+
 fn alive(pid: u64) -> bool needs { std.sys.Process } {
     try {
         std.sys.Process.kill(pid, 0)?

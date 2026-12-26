@@ -117,24 +117,25 @@ pub struct Launcher {
     pub path: str
     pub env: Vec<str>
     pub temp: str
-    pub pid: u64
+    /// Of this run alone. The number of a process is not, for containers can share a folder.
+    pub salt: u64
 }
 
 /// The folder for temporary files of one slot. A run that is killed leaves it, so it has a name
 /// that `sweep_work` knows.
 fn Launcher.temp_of(on: Launcher, slot: u64) -> str {
-    work_dir(on.temp, hex16(on.pid << 8 | slot))
+    work_dir(on.temp, hex16(on.salt << 8 | slot))
 }
 
 const TEMP_NAMES: [str; 3] = ["TMPDIR", "TEMP", "TMP"]
 
-pub fn Launcher.new(path: str) -> Launcher needs { std.sys.Env, std.sys.Process } {
+pub fn Launcher.new(path: str) -> Launcher needs { std.sys.Env, std.sys.Random } {
     Launcher {
         stops: Stops.new()
         path: path.clone()
         env: ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !(TEMP_NAMES.any { n => std.text.eq_ignore_ascii_case(v.0, n) })]
         temp: std.sys.temp_dir()
-        pid: std.sys.Process.pid().to_u64()
+        salt: random_bits()
     }
 }
 
