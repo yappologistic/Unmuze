@@ -31,10 +31,8 @@ pub struct Formats {
 }
 
 pub fn presets(mode: Mode) -> Vec<Choice> {
-    let out: Vec<Choice> = []
     let rows: [(str, str, str)] = if mode == .Audio { AUDIO_PRESETS } else { VIDEO_PRESETS }
-    for r in rows { out.push(Choice { value: r.0.clone(), label: r.1.clone(), detail: r.2.clone() }) }
-    out
+    [Choice { value: r.0.clone(), label: r.1.clone(), detail: r.2.clone() } for r in rows]
 }
 
 /// `preset` if this mode has it, otherwise "best".

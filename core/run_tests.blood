@@ -35,7 +35,7 @@ fn open_core(home: str, tools: bool) -> Running needs { std.sys.Fs, std.sys.Proc
     }
     let cmd = std.sys.command(std.sys.Fs.resolve("build/${program_file("unmuze-core")}")?)
     cmd.env = .Some(test_env(home))
-    let r = Running { child: std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?, home: home.clone(), lines: Lines.new(), said: [], seen: 0 }
+    let r = Running { child: std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?, home: home.clone(), lines: Lines {}, said: [], seen: 0 }
     r.send(.Hello(Hello {
         app_version: "0.6.0"
         data_dir: path_in(home, "data")

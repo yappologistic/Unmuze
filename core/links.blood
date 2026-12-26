@@ -75,11 +75,9 @@ priv fn host_platform(host: str) -> Platform {
 /// The address in `text`, or nothing when it is not one whole web address.
 priv fn web_address(text: str) -> Option<std.url.Url> {
     let trimmed = text.trim()
-    if trimmed.is_empty() || trimmed.len() > MAX_LINK { return .None }
     // A parser drops line breaks and escapes spaces, which would join two pasted links into one.
-    for i in 0..trimmed.len() {
-        if trimmed.byte(i) <= ' ' || trimmed.byte(i) == 127 { return .None }
-    }
+    let whole = is_made_of(trimmed) { b => b > ' ' && b != 127 }
+    if trimmed.is_empty() || trimmed.len() > MAX_LINK || !whole { return .None }
     let url = std.url.parse(trimmed) catch { std.Malformed { .. } => return .None }
     if (url.scheme != "https" && url.scheme != "http") || url.host.is_empty() { return .None }
     .Some(url)
@@ -106,10 +104,7 @@ priv fn is_tiktok_video(host: str, path: str) -> bool {
     let low = std.text.ascii_lower_str(path)
     let parts = segments(low)
     if parts.len() >= 2 && (parts[0] == "v" || parts[0] == "t") { return true }
-    for i in 0..parts.len() {
-        if parts[i] == "video" && i + 1 < parts.len() { return true }
-    }
-    false
+    (parts.index_of("video") ?? parts.len()) + 1 < parts.len()
 }
 
 /// "/reel/Abc", also behind the name of the person: "/someone/reel/Abc".

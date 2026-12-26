@@ -250,11 +250,6 @@ pub fn library_view(records: Vec<Saved>, filter: Filter, missing: Set<str>, now_
 }
 
 priv fn used_platforms(records: Vec<Saved>) -> Vec<Choice> {
-    let out: Vec<Choice> = []
-    for p in PLATFORMS[0..7] {
-        let count = records.count { r => r.platform == p }
-        if count == 0 { continue }
-        out.push(Choice { value: name_of(p), label: platform_label(p), detail: count_label(count, "item") })
-    }
-    out
+    let counts = [(p, records.count { r => r.platform == p }) for p in PLATFORMS[0..7]]
+    [Choice { value: name_of(c.0), label: platform_label(c.0), detail: count_label(c.1, "item") } for c in counts if c.1 > 0]
 }

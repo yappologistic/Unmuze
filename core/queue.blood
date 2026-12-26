@@ -111,9 +111,7 @@ pub fn read_queue(text: str) -> Vec<Plan> fails { Damaged } {
 }
 
 fn active_count(rows: Vec<Download>) -> u64 {
-    let n: u64 = 0
-    for r in rows { if !is_finished(r.status) { n += 1 } }
-    n
+    rows.count { r => !is_finished(r.status) }
 }
 
 fn Engine.row_of(e: Engine, id: str) -> Option<u64> {
@@ -329,20 +327,10 @@ fn Engine.drop_row(mut e: Engine, at: u64) {
     e.dirty.queue = true
 }
 
-fn Engine.cancel(mut e: Engine, id: str) {
-    if e.row_of(id) is .Some(at) { e.cancel_row(at) }
-}
-
-fn Engine.cancel_all(mut e: Engine) {
-    for i in 0..e.rows.len() { e.cancel_row(i) }
-}
-
 fn Engine.cancel_row(mut e: Engine, at: u64) {
     if is_finished(e.rows[at].status) { return }
     let run = e.tasks[at].run
-    if run != 0 {
-        for s in 0..e.slots.len() { if e.slots[s] == run { e.stop(s) } }
-    }
+    for s in 0..e.slots.len() { if run != 0 && e.slots[s] == run { e.out.push(.Stop { slot: s }) } }
     e.finish_row(at, .Cancelled, .None)
 }
 
@@ -356,11 +344,6 @@ fn Engine.retry(mut e: Engine, id: str) {
     e.tasks[at].order = e.new_run()
     e.dirty.queue = true
     e.pump_queue()
-}
-
-fn Engine.remove(mut e: Engine, id: str) {
-    let .Some(at) = e.row_of(id) else { return }
-    if !is_running(e.rows[at].status) { e.drop_row(at) }
 }
 
 fn Engine.clear_finished(mut e: Engine) {

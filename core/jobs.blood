@@ -209,7 +209,7 @@ fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.S
     let found = path_in(on.temp_of(f.slot), INFO_FILE)
     for a in if info.is_empty() { link_args(or_empty(f.plan.saved.url)) } else { info_args(found) } { args.push(a.clone()) }
     let p = Program { path: f.program.clone(), args, cwd: work.clone(), info: info.clone(), limit_ns: DOWNLOAD_LIMIT, slot: f.slot }
-    let lines = Lines.new()
+    let lines = Lines {}
     let ran = run_program(p, on) { piece =>
         // One read can hold many lines. Only a change of status and the last one matter.
         let last: Option<Step> = .None

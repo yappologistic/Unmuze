@@ -229,7 +229,7 @@ test "a stop flag ends its own job only" {
 }
 
 fn split_in(data: [u8], step: u64, limit: u64) -> Vec<str> {
-    let l = Lines.new()
+    let l = Lines {}
     let got: Vec<str> = []
     let at: u64 = 0
     while at < data.len() {

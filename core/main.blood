@@ -13,7 +13,7 @@ fn now() -> Now needs { std.sys.Clock } {
 
 fn read_input(to: std.sync.Sink<Input>) needs { std.sys.Stdio } {
     let buf = std.bytes.Bytes.new()
-    let lines = Lines.new()
+    let lines = Lines {}
     loop {
         buf.clear()
         let n = std.sys.Stdio.read_in(mut buf) ?? 0

@@ -31,11 +31,7 @@ pub struct Ran {
 
 /// One bit for each running job. Only the state loop writes it, so a plain store is enough there.
 pub struct Stops {
-    bits: std.sync.Atomic<u64>
-}
-
-pub fn Stops.new() -> Stops {
-    Stops { bits: std.sync.Atomic.new(0u64) }
+    bits: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
 }
 
 pub fn Stops.is_set(s: Stops, slot: u64) -> bool {
@@ -58,13 +54,9 @@ pub fn Stops.set_all(s: Stops) {
 
 /// Splits a program's output into lines. `\r` ends a line too: progress bars use it.
 pub struct Lines {
-    held: std.bytes.Bytes
+    held: std.bytes.Bytes = std.bytes.Bytes.new()
     /// The rest of a line that was too long is thrown away.
-    skipping: bool
-}
-
-pub fn Lines.new() -> Lines {
-    Lines { held: std.bytes.Bytes.new(), skipping: false }
+    skipping: bool = false
 }
 
 pub fn Lines.feed(mut l: Lines, chunk: [u8], limit: u64, on_line: str -> () from { on_line }) {
@@ -130,7 +122,7 @@ const TEMP_NAMES: [str; 3] = ["TMPDIR", "TEMP", "TMP"]
 
 pub fn Launcher.new(path: str) -> Launcher needs { std.sys.Env, std.sys.Random } {
     Launcher {
-        stops: Stops.new()
+        stops: Stops {}
         path: path.clone()
         env: ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !(TEMP_NAMES.any { n => std.text.eq_ignore_ascii_case(v.0, n) })]
         temp: std.sys.temp_dir()

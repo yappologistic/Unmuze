@@ -138,8 +138,7 @@ pub struct Start {
 
 pub fn Engine.new() -> Engine {
     let settings = default_settings("")
-    let draft = DraftState.new(settings)
-    Engine { settings, draft }
+    Engine { draft: DraftState.new(settings), settings }
 }
 
 /// The first message, with what the disk had.
@@ -246,10 +245,6 @@ fn Engine.run(mut e: Engine, move job: Job) {
     e.out.push(.Run(move job))
 }
 
-fn Engine.stop(mut e: Engine, slot: u64) {
-    e.out.push(.Stop { slot })
-}
-
 fn Engine.notice(mut e: Engine, tone: Tone, message: str, suggestion: str, move action: Option<NoticeAction>) {
     e.say(.Notice(Notice { tone, message: message.clone(), suggestion: suggestion.clone(), action }))
 }
@@ -295,10 +290,10 @@ fn Engine.message(mut e: Engine, move m: Msg) {
             e.dirty.draft = true
         }
         .Start => e.start_draft()
-        .Cancel { id } => e.cancel(id)
-        .CancelAll => e.cancel_all()
+        .Cancel { id } => if e.row_of(id) is .Some(at) { e.cancel_row(at) }
+        .CancelAll => for i in 0..e.rows.len() { e.cancel_row(i) }
         .Retry { id } => e.retry(id)
-        .Remove { id } => e.remove(id)
+        .Remove { id } => if e.row_of(id) is .Some(at) && !is_running(e.rows[at].status) { e.drop_row(at) }
         .ClearFinished => e.clear_finished()
         .OpenFile { id } => e.aim(id, false)
         .OpenFolder { id } => e.aim(id, true)
@@ -371,7 +366,7 @@ fn Engine.stop_look(mut e: Engine) {
     if e.look is .None { return }
     e.look = .None
     e.drop_calls(.Pin)
-    if e.look_run != 0 { e.stop(INSPECT_SLOT) }
+    if e.look_run != 0 { e.out.push(.Stop { slot: INSPECT_SLOT }) }
 }
 
 /// The answer to a link nobody wants any more must not come back. The page decides: the same
