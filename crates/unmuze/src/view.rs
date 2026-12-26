@@ -138,16 +138,12 @@ fn snackbar(state: &State, look: &Look) -> El {
         text.push_str(&notice.suggestion);
     }
     let button = |key: &str, label: &str, ink: Color| {
-        rune::row()
+        widgets::states(rune::row(), look, fill, ink)
             .key(format!("message/{key}"))
             .h(40.0)
             .min_w(40.0)
             .center()
             .radius(20.0)
-            .fill(fill)
-            .hover_fill(states::layer(fill, ink, states::HOVER))
-            .press_fill(states::layer(fill, ink, states::PRESSED))
-            .motion(look.motion.fast_effects)
             .focus_ring(widgets::RING[0], -widgets::RING[0], ink)
             .role("button")
             .label(label)

@@ -107,8 +107,12 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
 pub(super) fn updates(state: &State, look: &Look, settings: &mut Settings) -> Vec<El> {
     let scheme = &look.scheme;
     let now = &*state.core.update;
-    let running = state.core.queue.active > 0;
-    let mut rows = vec![update_row(look, now, running)];
+    let restart = match (state.core.queue.active, settings.keep_history) {
+        (0, _) => None,
+        (_, true) => Some("The downloads that still run begin again after it."),
+        (_, false) => Some("Restarting stops the downloads that still run."),
+    };
+    let mut rows = vec![update_row(look, now, restart)];
     if !now.notes.is_empty() && now.stage == UpdateStage::Available {
         let title = format!("New in {}", now.version);
         let title = line(title, type_scale::SECTION, scheme.on_surface);
@@ -126,9 +130,9 @@ pub(super) fn updates(state: &State, look: &Look, settings: &mut Settings) -> Ve
     vec![part(look, "Versions of Unmuze", rows)]
 }
 
-/// The version, and the one thing to do about it. The queue is not kept over a restart, which is
-/// said while something in it is `running`.
-fn update_row(look: &Look, now: &Update, running: bool) -> El {
+/// The version, and the one thing to do about it. Beside it stands what a `restart` does to the
+/// downloads that run. The queue is kept with the library, or not at all.
+fn update_row(look: &Look, now: &Update, restart: Option<&str>) -> El {
     let filled = |key, label, icon| Kind::Filled.button(look, key, label).icon(icon);
     let button = match now.stage {
         UpdateStage::Downloading => None,
@@ -158,12 +162,12 @@ fn update_row(look: &Look, now: &Update, running: bool) -> El {
         "" => env!("CARGO_PKG_VERSION"),
         current => current,
     };
-    let detail = if running && stage == UpdateStage::Installed {
-        "The new version is in place. Restarting stops the downloads that still run."
-    } else if now.message.is_empty() {
-        "Updates are signed, and checked before they are installed."
-    } else {
-        &*now.message
+    let detail = match restart {
+        Some(restart) if stage == UpdateStage::Installed => {
+            &*format!("The new version is in place. {restart}")
+        }
+        _ if now.message.is_empty() => "Updates are signed, and checked before they are installed.",
+        _ => &*now.message,
     };
     let bar = stage == UpdateStage::Downloading;
     Row {

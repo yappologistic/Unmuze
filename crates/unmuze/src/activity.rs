@@ -4,15 +4,14 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use rune::{Color, El, Live, LiveText};
-use rusty_glass::material3::state as states;
+use rune::{El, Live, LiveText};
 use unmuze_link::protocol::{Download, Event, Queue, Status};
 
 use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::{LINE, Look, RIM, corner};
 use crate::type_scale;
-use crate::widgets::{RING, keycap, layer, line};
+use crate::widgets::{keycap, line, live_progress, ring_inside, states};
 
 /// How long the last word stays.
 const STAY: Duration = Duration::from_secs(4);
@@ -214,28 +213,22 @@ fn running(state: &State, look: &Look) -> Option<El> {
     let words = now.words()?;
     let scheme = &look.scheme;
     let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
-    let desk = look.desk();
     let sign = match now.phase {
         Phase::Over { failed: 0 } => Some((&icons::CIRCLE_CHECK, quiet)),
         Phase::Over { .. } => Some((&icons::CIRCLE_ALERT, scheme.error)),
         Phase::Running(_) | Phase::Away => None,
     };
-    let button = rune::row()
+    let button = states(rune::row(), look, look.desk(), ink);
+    let button = ring_inside(button, look)
         .key("activity")
         .h(24.0)
         .px(11.0)
         .gap(8.0)
         .items_center()
         .radius(corner::SMALL)
-        .fill(desk)
-        .hover_fill(layer(desk, ink, states::HOVER))
-        .press_fill(layer(desk, ink, states::PRESSED))
-        .motion(look.motion.fast_effects)
-        .focus_ring(RING[0], -RING[0], scheme.primary)
         .role("button")
         .label(format!("{words}. Show the queue"))
         .focusable(true)
-        .press_on_return()
         .on_press(|state: &mut State| state.go(Page::Queue))
         .children(sign.map(|(icon, color)| rune::icon(icon, 14.0).color(color)))
         .child(line(words, type_scale::META, ink).a11y_hidden());
@@ -260,7 +253,7 @@ fn running(state: &State, look: &Look) -> Option<El> {
     });
     Some(
         button
-            .child(track(now, look, scheme.primary))
+            .child(live_progress(look, "All downloads", &now.share).w(96.0))
             .child(fact("100%", &now.percent))
             .children(facts),
     )
@@ -268,28 +261,6 @@ fn running(state: &State, look: &Look) -> Option<El> {
 
 /// Numbers of one width, so that they do not dance.
 pub(crate) const NUMBERS: [([u8; 4], u16); 1] = [(*b"tnum", 1)];
-
-/// How far everything is, as a thin bar.
-fn track(now: &Activity, look: &Look, fill: Color) -> El {
-    const HIGH: f32 = 4.0;
-    rune::el()
-        .w(96.0)
-        .h(HIGH)
-        .clip_rounded(HIGH * 0.5)
-        .fill(look.scheme.on_surface.alpha(0.12))
-        .role("progressbar")
-        .label("All downloads")
-        .live_range_value(&now.share)
-        .child(
-            rune::el()
-                .h(HIGH)
-                .w_full()
-                .origin(0.0, 0.5)
-                .live_w_frac(now.share.smooth(look.motion.default_effects))
-                .radius(HIGH * 0.5)
-                .fill(fill),
-        )
-}
 
 #[cfg(test)]
 mod tests {
