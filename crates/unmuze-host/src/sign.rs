@@ -43,8 +43,9 @@ pub(crate) fn changed() -> String {
 /// Checks the file at `path`. `signature` is what `latest.json` holds: the whole `.sig` text in
 /// base64.
 ///
-/// Nobody signs `latest.json` itself, so an old package could stand there under a new number. The
-/// version in the signed comment decides.
+/// Nobody signs `latest.json` itself, so an old package could stand there under a new number, or
+/// this version once more. The version in the signed comment decides, and it must be a newer one.
+/// The kind of package needs no such word: the signed file begins with its mark.
 pub fn verify(path: &Path, signature: &str) -> Result<Verified, String> {
     verify_with(RELEASE_KEY, env!("CARGO_PKG_VERSION"), path, signature)
 }
@@ -59,11 +60,8 @@ fn verify_with(key: &str, running: &str, path: &Path, signature: &str) -> Result
     let mut check = key.verify_stream(&signature).map_err(|_| wrong())?;
     let sha256 = read_through(path, |part| check.update(part))?;
     check.finalize().map_err(|_| wrong())?;
-    let mut fields = signature.trusted_comment().split('\t');
-    let signed = fields.find_map(|field| numbers(field.strip_prefix("version:")?));
-    // No version at all is less than any.
-    if signed < numbers(running) {
-        return Err("The update is older than this Unmuze, so it was not installed.".to_owned());
+    if !is_newer(signature.trusted_comment(), running) {
+        return Err("The update is no newer than this Unmuze, so it was not installed.".to_owned());
     }
     Ok(Verified {
         path: path.to_owned(),
@@ -71,12 +69,23 @@ fn verify_with(key: &str, running: &str, path: &Path, signature: &str) -> Result
     })
 }
 
-/// `1.2.3` of `1.2.3-beta.1`.
-fn numbers(version: &str) -> Option<[u32; 3]> {
-    let mut parts = version.split(['-', '+']).next()?.split('.');
+/// Whether the signed comment names a version after the one that runs. No version is none.
+fn is_newer(comment: &str, running: &str) -> bool {
+    let mut fields = comment.split('\t');
+    fields.find_map(|field| numbers(field.strip_prefix("version:")?)) > numbers(running)
+}
+
+/// `1.2.3`, and whether that is the finished one: `1.2.3-beta.1` comes before it.
+fn numbers(version: &str) -> Option<([u32; 3], bool)> {
+    let version = version.split('+').next()?;
+    let (main, finished) = match version.split_once('-') {
+        Some((main, _)) => (main, false),
+        None => (version, true),
+    };
+    let mut parts = main.split('.');
     let mut number = || parts.next()?.parse().ok();
     let numbers = [number()?, number()?, number()?];
-    parts.next().is_none().then_some(numbers)
+    parts.next().is_none().then_some((numbers, finished))
 }
 
 /// Hands over the whole file in parts, and gives back its sha256.
@@ -108,6 +117,9 @@ pub(crate) mod tests {
     const GOOD: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRoZSB0ZXN0cwpSVVNtSlNONUY3a2RDOVlSQVk1SXpoMjVhWjUwT1hOQi8zNVQ4Z3hXYWpzNXhoRkdicDEzTVJqQlRrNjEwNzZpMXRTdzRkZXpleHVaZjBoRi9vTHdYaE9oUHI5T2w2azcxQW89CnRydXN0ZWQgY29tbWVudDogdGltZXN0YW1wOjEJZmlsZTpmCXZlcnNpb246MS4yLjMKVGEzYTNHdUx1VDc5YjJxS2d5N20zUmt5dngydjBZKzJCNmt6VThkMUIrdWpWczhXRStOQjlVZ1JDQmlDUnZQZWFkQ3BLdnhmN0RyQlA1VFRBblVEQnc9PQo=";
     const NO_VERSION: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRoZSB0ZXN0cwpSVVNtSlNONUY3a2RDOVlSQVk1SXpoMjVhWjUwT1hOQi8zNVQ4Z3hXYWpzNXhoRkdicDEzTVJqQlRrNjEwNzZpMXRTdzRkZXpleHVaZjBoRi9vTHdYaE9oUHI5T2w2azcxQW89CnRydXN0ZWQgY29tbWVudDogdGltZXN0YW1wOjEJZmlsZTpmCjkyQWhzMXl4ZjFmL2U2TjM1ZG15OVZhQ2RRWTdwTzFXcGM3RWdidm1PZGJsNHB2MjN0ZHVocm16aDFYTmhqMXN3cmJRZDgxbllPVE1jRUMwV250ekR3PT0K";
     const OLD_KIND: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRoZSB0ZXN0cwpSV1NtSlNONUY3a2RDN0ErS2YzQy9xTjdkc3I1djl3dENGaHZWQ0dGYmhwaDFpTkJGSUtxTzdUby92YXo2dGt5VnE5blMrNHF6WGFuWHgxZkdIaWlYcENBbjNBSVR0V0NWUUk9CnRydXN0ZWQgY29tbWVudDogdGltZXN0YW1wOjEJZmlsZTpmCXZlcnNpb246MS4yLjMKN1A1YmhkMUZyZVZqb09FZGpSNTJQYlhJQ0xMTy90NUFEM2F6azRab1l6azFrNlEzOEFHRTc4bjhFYkdWNm5tQkV4Mmh6bjNFVGdZNjlUb0ZvNzQzQmc9PQo=";
+    const RUNNING: &str = "1.2.2";
+    /// Of `Unmuze_0.6.0_amd64.deb`.
+    const RELEASED_LATER: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRcGhKb2NkdnNrYTY5c2NNMHMvS3ZsT1JnbElUNmo2S1RuNnRXNmNEL1oxdmpPbmxwdGEvMStDanNhMWFSQitvbzUweGdsUlVvUVl6cFpLUGtzWWtWY2o1bkpWL1cyemdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjM3MDE1CWZpbGU6VW5tdXplXzAuNi4wX2FtZDY0LmRlYgl2ZXJzaW9uOjAuNi4wCnltdkJGNHF5Q1BqeFlwRWJpdU0zdzJWWHZzRUd0VDhFTHpZT3k0UW1vY0VhNVQzR0Y0Z2pMeUF2dWl3amdleHY0eXAxYzNoTlBEblY3ZUJBdEl0RUF3PT0K";
     /// Of `Unmuze_0.5.3_amd64.deb`.
     const RELEASED: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRcGhKb2NkdnNrYXkrU3p4RDNIL0UzVGtaNFFWaFlTNWlGcGZIdXk4eFZPVTArNnc1a0FXbjI1YUlwUkZodXMyYjY1VzN0RzRFbkNUbG5HOWJ4Qlppd3NXVDlzS0xrMHdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzgxNzY0ODExCWZpbGU6VW5tdXplXzAuNS4zX2FtZDY0LmRlYgpWSWg1WXZKaDhrdUgxd3IrRXZMTGRrUEJDV1M0WCtObExSbkpVWTk0L1ZvUnhQZnlTc0ordVFSNkpVRHU4NEV0R1RSTUxqaVJzeWVmNGU0V3g2STFEUT09Cg==";
 
@@ -128,7 +140,7 @@ pub(crate) mod tests {
     #[test]
     fn a_good_signature_counts_until_the_file_changes() {
         let path = file("good", SIGNED);
-        let verified = verify_with(KEY, "1.2.3", &path, GOOD).unwrap();
+        let verified = verify_with(KEY, RUNNING, &path, GOOD).unwrap();
         assert_eq!(verified.path(), path);
         assert_eq!(verified, checked(&path));
         verified.check_again(&path).unwrap();
@@ -155,27 +167,27 @@ pub(crate) mod tests {
             (KEY, &good, "dW50cnVzdGVk"),
             (KEY, &good, GOOD.get(..GOOD.len() - 40).unwrap()),
         ] {
-            let error = verify_with(key, "1.2.3", path, signature).unwrap_err();
+            let error = verify_with(key, RUNNING, path, signature).unwrap_err();
             assert!(error.contains("not signed"), "{error}");
         }
-        verify_with(KEY, "1.2.3", Path::new("/no/such/file"), GOOD).unwrap_err();
+        verify_with(KEY, RUNNING, Path::new("/no/such/file"), GOOD).unwrap_err();
         for path in [good, other, empty] {
             fs::remove_file(path).unwrap();
         }
     }
 
     #[test]
-    fn an_older_version_is_refused_whatever_the_index_says() {
+    fn only_a_newer_version_is_taken_whatever_the_index_says() {
         let path = file("older", SIGNED);
-        for running in ["0.6.0", "1.2.2", "1.2.3-beta.1", "1.2.3"] {
+        for running in ["0.6.0", "1.2.2", "1.2.3-beta.1", "1.2.3-rc.1+5"] {
             verify_with(KEY, running, &path, &format!(" {GOOD}\n")).unwrap();
         }
-        for running in ["1.2.4", "1.10.0", "2.0.0"] {
+        for running in ["1.2.3", "1.2.3+5", "1.2.4-beta.1", "1.10.0", "2.0.0"] {
             let error = verify_with(KEY, running, &path, GOOD).unwrap_err();
-            assert!(error.contains("older"), "{error}");
+            assert!(error.contains("no newer"), "{error}");
         }
         verify_with(KEY, "0.0.0", &path, NO_VERSION).unwrap_err();
-        assert_eq!(numbers(env!("CARGO_PKG_VERSION")).map(|n| n.len()), Some(3));
+        assert!(numbers(env!("CARGO_PKG_VERSION")).is_some());
         for odd in ["", "1", "1.2", "1.2.3.4", "1.2.x", "1..3", "1.2.-3"] {
             assert_eq!(numbers(odd), None, "{odd}");
         }
@@ -193,7 +205,7 @@ pub(crate) mod tests {
             text[at] ^= 1;
             let changed = STANDARD.encode(&text);
             assert!(
-                verify_with(KEY, "1.2.3", &path, &changed).is_err(),
+                verify_with(KEY, RUNNING, &path, &changed).is_err(),
                 "byte {at}"
             );
         }
@@ -201,26 +213,35 @@ pub(crate) mod tests {
     }
 
     /// The second signature in the file covers the first one and the comment, so a real one proves
-    /// every letter of the key without the package it belongs to.
+    /// every letter of the key without the package it belongs to. What 0.6.0 signed has the
+    /// version, as `xtask/src/release.rs` still writes it; 0.5.3 took updates without one.
     #[test]
-    fn the_release_key_signed_0_5_3() {
+    fn the_release_key_signed_what_is_out_there() {
+        assert_eq!(released(RELEASED).matches("version:").count(), 0);
+        let later = released(RELEASED_LATER);
+        for (running, newer) in [("0.5.3", true), ("0.6.0", false), ("0.6.1", false)] {
+            assert_eq!(is_newer(&later, running), newer, "{running}");
+        }
+        let next = later.replace("0.6.0", "0.6.1");
+        assert!(is_newer(&next, "0.6.0") && !is_newer(&next, "0.6.1"));
+    }
+
+    /// The comment of a signature that the release key made.
+    fn released(signature: &str) -> String {
         use ring::signature::{ED25519, UnparsedPublicKey};
-        let text = String::from_utf8(STANDARD.decode(RELEASED).unwrap()).unwrap();
+        let text = String::from_utf8(STANDARD.decode(signature).unwrap()).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         // Two letters for the kind and eight bytes for the name of the key come first.
         let key = STANDARD.decode(RELEASE_KEY).unwrap();
         let first = STANDARD.decode(lines[1]).unwrap();
         assert_eq!(key[2..10], first[2..10]);
         let mut covered = first[10..].to_vec();
-        covered.extend_from_slice(
-            lines[2]
-                .strip_prefix("trusted comment: ")
-                .unwrap()
-                .as_bytes(),
-        );
+        let comment = lines[2].strip_prefix("trusted comment: ").unwrap();
+        covered.extend_from_slice(comment.as_bytes());
         let second = STANDARD.decode(lines[3]).unwrap();
         UnparsedPublicKey::new(&ED25519, &key[10..])
             .verify(&covered, &second)
             .unwrap();
+        comment.to_owned()
     }
 }
