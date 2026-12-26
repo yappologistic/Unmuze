@@ -51,17 +51,11 @@ priv const FFMPEG_PINS: [Pin; 5] = [
 
 /// The name of the program and of its folder.
 pub fn tool_name(id: ToolId) -> str {
-    match id {
-        .YtDlp => "yt-dlp"
-        .Ffmpeg => "ffmpeg"
-    }
+    if id == .YtDlp { "yt-dlp" } else { "ffmpeg" }
 }
 
 priv fn tool_label(id: ToolId) -> str {
-    match id {
-        .YtDlp => "yt-dlp"
-        .Ffmpeg => "FFmpeg"
-    }
+    if id == .YtDlp { "yt-dlp" } else { "FFmpeg" }
 }
 
 /// The download for a system, or nothing where only a manual installation helps.
@@ -86,10 +80,7 @@ pub fn tool_asset(id: ToolId, os: str, arch: str) -> Option<Asset> {
 
 /// The argument that makes a tool tell its version.
 pub fn version_arg(id: ToolId) -> str {
-    match id {
-        .YtDlp => "--version"
-        .Ffmpeg => "-version"
-    }
+    if id == .YtDlp { "--version" } else { "-version" }
 }
 
 /// The version in what a tool printed: "2026.12.12", or "n8.0.1-1" out of FFmpeg's sentence.

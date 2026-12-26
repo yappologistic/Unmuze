@@ -402,10 +402,7 @@ pub fn failure_from(stderr: str, broken: bool) -> Problem {
         "no video formats", "no video could be found", "no formats", "requested format is not available", "no downloadable",
         "no video found", "no media found", "no video in this post", "is not a video",
     ]) {
-        return problem(
-            "No downloadable video was found at this URL.",
-            "Check that the URL points to a public video/media item and not an image-only post.",
-        )
+        return no_video_problem()
     }
     if has_any(text, ["ffmpeg not found", "ffmpeg is not installed", "ffprobe not found", "ffmpeg could not be found"]) {
         return missing_ffmpeg_problem()
@@ -425,6 +422,10 @@ pub fn failure_from(stderr: str, broken: bool) -> Problem {
         "yt-dlp could not read this URL. Update the media tools and try again.",
         "Open Settings to update the media tools, then retry the URL if it is public and permitted.",
     )
+}
+
+pub fn no_video_problem() -> Problem {
+    problem("No downloadable video was found at this URL.", "Check that the URL points to a public video/media item and not an image-only post.")
 }
 
 /// The source stopped sending each time before the end.

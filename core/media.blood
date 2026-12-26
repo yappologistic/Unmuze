@@ -158,15 +158,10 @@ pub fn read_inspection(text: str, link: Link) -> Inspection {
     let first = if is_list && root.get("entries") is .Some(list) { list.at(0) } else { Option<std.json.DocNode>.None }
     let item = first ?? root
     let live = text_of(item, "live_status") == "is_live" || (item.get("is_live") is .Some(v) && v.as_bool() == .Some(true))
-    if live {
-        return .Refused(live_problem())
-    }
+    if live { return .Refused(live_problem()) }
     let formats = read_formats(item, seconds_of(item))
     if (link.platform is .Instagram | .Twitter | .Pinterest) && formats.video.is_empty() {
-        return .Refused(problem(
-            "No downloadable video was found at this URL.",
-            "Check that the URL points to a public video/media item and not an image-only post.",
-        ))
+        return .Refused(no_video_problem())
     }
     let title = first_line(item, ["title", "fulltitle"])
     .Single(MediaItem {
