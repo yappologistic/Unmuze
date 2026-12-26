@@ -67,6 +67,10 @@ one for files, one for looking up links, three for downloads and one for tools. 
 flag that each job looks at many times a second; the program it runs is ended with everything it
 started.
 
+A download of one item starts from what its look-up found, which yt-dlp reads from its input, so the
+site is asked once. When that has expired, it starts from the link. Each program gets a folder of its
+own for temporary files, which goes with it.
+
 The other files are rules without side effects: `links`, `formats`, `names`, `media`, `ytdlp`,
 `settings`, `history`, `queue_rules`, `tool_rules` and `update_rules`, each with its tests beside it.
 
