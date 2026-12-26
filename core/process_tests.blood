@@ -104,9 +104,12 @@ test "a pinned tool is trusted by its size until someone asks" {
             let cut = try std.sys.Fs.truncate(fd, size)
             std.sys.Fs.close(move fd)?
             assert cut.is_ok() && size_of(path) == size
-            for sure in [false, true] {
+            let doubted = false
+            for sure in [false, true, false] {
                 let found = find_tools(dir, os, "x86_64", sure, Launcher.new(""))[0].clone()
-                let trusted = !sure && size == asset.max_bytes
+                // Once it did not start, its size is not enough any more.
+                let trusted = !sure && !doubted && size == asset.max_bytes
+                doubted = !trusted
                 assert found == if trusted { FoundTool { id: .YtDlp, source: .Ours, path: path.clone(), version: asset.version.clone() } } else { missing_tool(.YtDlp) }
             }
         }

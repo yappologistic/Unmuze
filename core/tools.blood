@@ -40,7 +40,13 @@ fn find_tool(id: ToolId, tools_dir: str, os: str, arch: str, sure: bool, on: Lau
         for version in our_versions(tools_dir, asset) {
             let path = tool_path(tools_dir, Asset { version: version.clone(), ..asset.clone() })
             let pinned = version == asset.version
-            if (pinned && !sure && size_of(path) == asset.max_bytes) || !version_of(id, path, on).is_empty() {
+            // One that did not start is not trusted again before it does.
+            let doubt = "$path.doubt"
+            let trusted = pinned && !sure && size_of(path) == asset.max_bytes && !is_file(doubt)
+            let works = trusted || !version_of(id, path, on).is_empty()
+            if pinned && !works { let _ = save_text(doubt, "") }
+            if works {
+                if !trusted { let _ = try std.sys.Fs.remove(doubt) }
                 return FoundTool { id, source: if pinned { .Ours } else { .OursOld }, path, version: version.clone() }
             }
         }
