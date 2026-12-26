@@ -88,8 +88,8 @@ pub(crate) struct Ask {
     pub(crate) then: Msg,
 }
 
-/// The core stopped, and what it said.
-#[derive(Clone, Debug)]
+/// The core stopped, and what it said, for a bug report.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Dead {
     pub(crate) message: String,
     pub(crate) detail: String,
@@ -465,9 +465,9 @@ impl State {
         {
             match incoming {
                 Incoming::Event(event) => changed |= self.apply(event, tx),
-                Incoming::Died { message, detail } => {
+                Incoming::Died(dead) => {
                     changed = true;
-                    self.died(Dead { message, detail });
+                    self.died(dead);
                 }
                 Incoming::Quit => tx.quit(),
             }
