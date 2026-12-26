@@ -16,7 +16,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -75,12 +75,7 @@ struct Fetch {
 impl Cancel {
     pub fn cancel(&self) {
         self.0.asked.store(true, Ordering::SeqCst);
-        let fetch = self
-            .0
-            .fetch
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let fetch = self.fetch().take();
         if let Some(fetch) = fetch {
             // With no room left the other side is awake already.
             let _ = fetch.wake.try_send(Err(stopped()));
@@ -94,8 +89,12 @@ impl Cancel {
 
     /// False when it was cancelled before the fetch began.
     fn watch(&self, fetch: Fetch) -> bool {
-        *self.0.fetch.lock().unwrap_or_else(PoisonError::into_inner) = Some(fetch);
+        *self.fetch() = Some(fetch);
         !self.is_cancelled()
+    }
+
+    fn fetch(&self) -> MutexGuard<'_, Option<Fetch>> {
+        self.0.fetch.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
