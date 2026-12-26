@@ -1,13 +1,12 @@
 //! The core as a child process: messages in, events out, and what is left when it dies.
 
 use std::collections::VecDeque;
-use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -68,39 +67,25 @@ impl Core {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         no_console(&mut command);
-        let mut child = command.spawn()?;
-        let missing = || io::Error::other("the core has no pipes");
-        let stdin = child.stdin.take().ok_or_else(missing)?;
-        let stdout = child.stdout.take().ok_or_else(missing)?;
-        let stderr = child.stderr.take().ok_or_else(missing)?;
-
-        let child = Arc::new(Mutex::new(child));
+        let child = Arc::new(Mutex::new(command.spawn()?));
         let leaving = Arc::new(AtomicBool::new(false));
         let (messages, waiting) = mpsc::sync_channel(MAX_WAITING);
         let (end, ended) = mpsc::channel();
         // The channel is new and empty, so this cannot fail or block.
         let _ = messages.try_send(Msg::Hello(hello));
 
-        let started = (|| {
-            spawn("core-in", move || write_messages(stdin, &waiting))?;
-            let log = spawn("core-log", move || last_lines(BufReader::new(stderr)))?;
-            let reader = Reader {
-                child: Arc::clone(&child),
-                leaving: Arc::clone(&leaving),
-                sink,
-            };
-            spawn("core-out", move || {
-                reader.run(BufReader::with_capacity(64 * 1024, stdout), log);
-                drop(end);
-            })
-        })();
-        if let Err(error) = started {
-            let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
+        let reader = Reader {
+            child: Arc::clone(&child),
+            leaving: Arc::clone(&leaving),
+            sink,
+        };
+        let started = reader.start(waiting, end);
+        if started.is_err() {
+            let mut child = lock(&child);
             let _ = child.kill();
             let _ = child.wait();
-            return Err(error);
         }
-        Ok(Self {
+        started.map(|()| Self {
             messages: Some(messages),
             child,
             leaving,
@@ -126,11 +111,7 @@ impl Drop for Core {
         }
         // The sender lives in the reader thread and is dropped there, so any answer is the end.
         if self.ended.recv_timeout(PATIENCE) == Err(mpsc::RecvTimeoutError::Timeout) {
-            let _ = self
-                .child
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .kill();
+            let _ = lock(&self.child).kill();
             let _ = self.ended.recv_timeout(PATIENCE);
         }
     }
@@ -142,7 +123,24 @@ struct Reader<F> {
     sink: F,
 }
 
-impl<F: FnMut(Output)> Reader<F> {
+impl<F: FnMut(Output) + Send + 'static> Reader<F> {
+    /// One thread for each pipe. `end` is dropped when the core has ended.
+    fn start(self, messages: Receiver<Msg>, end: mpsc::Sender<()>) -> io::Result<()> {
+        let missing = || io::Error::other("the core has no pipes");
+        let mut child = lock(&self.child);
+        let stdin = child.stdin.take().ok_or_else(missing)?;
+        let stdout = child.stdout.take().ok_or_else(missing)?;
+        let stderr = child.stderr.take().ok_or_else(missing)?;
+        drop(child);
+        spawn("core-in", move || write_messages(stdin, &messages))?;
+        let log = spawn("core-log", move || last_lines(BufReader::new(stderr)))?;
+        let reading = spawn("core-out", move || {
+            self.run(BufReader::with_capacity(64 * 1024, stdout), log);
+            drop(end);
+        });
+        reading.map(drop)
+    }
+
     fn run(mut self, stdout: impl BufRead, log: thread::JoinHandle<Vec<String>>) {
         read_events(stdout, |event| {
             if !self.leaving.load(Ordering::SeqCst) {
@@ -152,39 +150,37 @@ impl<F: FnMut(Output)> Reader<F> {
         // Output is closed: the core has ended, or is of no use any more.
         let status = self.reap();
         if !self.leaving.load(Ordering::SeqCst) {
-            // A grandchild may hold stderr open, so only a finished log is waited for.
-            let log = finished(log);
+            // A grandchild may hold stderr open, so the log is not waited for long.
+            let read = wait_for(25, || log.is_finished().then_some(()));
+            let log = read.and_then(|()| log.join().ok()).unwrap_or_default();
             (self.sink)(Output::Died(Death { status, log }));
         }
     }
 
     fn reap(&self) -> String {
-        for _ in 0..50 {
-            let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-            match child.try_wait() {
-                Ok(Some(status)) => return status.to_string(),
-                Ok(None) => drop(child),
-                Err(error) => return error.to_string(),
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = child.kill();
-        child
-            .wait()
-            .map_or_else(|error| error.to_string(), |status| status.to_string())
+        let ended = wait_for(50, || lock(&self.child).try_wait().transpose());
+        let ended = ended.unwrap_or_else(|| {
+            let mut child = lock(&self.child);
+            let _ = child.kill();
+            child.wait()
+        });
+        ended.map_or_else(|error| error.to_string(), |status| status.to_string())
     }
 }
 
-/// The log, if the thread that reads it ends within half a second.
-fn finished(log: thread::JoinHandle<Vec<String>>) -> Vec<String> {
-    for _ in 0..25 {
-        if log.is_finished() {
-            return log.join().unwrap_or_default();
+/// Looks fifty times a second until there is something, that many times at most.
+fn wait_for<T>(looks: u32, mut look: impl FnMut() -> Option<T>) -> Option<T> {
+    for _ in 0..looks {
+        if let Some(found) = look() {
+            return Some(found);
         }
         thread::sleep(Duration::from_millis(20));
     }
-    Vec::new()
+    None
+}
+
+fn lock(child: &Mutex<Child>) -> MutexGuard<'_, Child> {
+    child.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn write_messages(mut stdin: ChildStdin, waiting: &Receiver<Msg>) {
@@ -293,19 +289,15 @@ fn no_console(command: &mut Command) {
 fn no_console(_: &mut Command) {}
 
 /// `unmuze-core`, with the ending programs have here.
-pub fn core_name() -> &'static str {
-    if cfg!(windows) {
-        "unmuze-core.exe"
-    } else {
-        "unmuze-core"
-    }
+pub fn core_name() -> String {
+    format!("unmuze-core{}", std::env::consts::EXE_SUFFIX)
 }
 
 /// The core that belongs to the program at `exe`: beside it, once links are followed, because
 /// `/usr/bin/unmuze` is a link into `/usr/lib/unmuze`. Never looked for in `PATH`.
 pub fn find_core(exe: &Path) -> Option<PathBuf> {
     let real = exe.canonicalize().unwrap_or_else(|_| exe.to_owned());
-    let core = real.with_file_name(OsStr::new(core_name()));
+    let core = real.with_file_name(core_name());
     core.is_file().then_some(core)
 }
 
