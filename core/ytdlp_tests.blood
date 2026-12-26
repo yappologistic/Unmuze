@@ -261,6 +261,11 @@ test "a file with a part missing is not a finished one" {
     assert away.message == "The site could not be reached."
 }
 
+test "a failed conversion points at the free space" {
+    let p = failure_from("ERROR: Postprocessing: audio conversion failed: Conversion failed!")
+    assert p.message == "The file was downloaded but could not be converted." && p.suggestion.contains("free space")
+}
+
 test "every JavaScript program is offered to a yt-dlp that knows how" {
     let link = Link { url: "https://youtu.be/abc", platform: .YouTube, playlist: false, video: "" }
     for version in ["2025.11.12", "2025.11.12.232900", "2026.06.09"] {

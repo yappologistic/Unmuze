@@ -319,7 +319,8 @@ pub fn failure_from(stderr: str) -> Problem {
         return missing_ffmpeg_problem()
     }
     if has_any(text, ["postprocessing:", "conversion failed"]) {
-        return problem("The file was downloaded but could not be converted.", "Try another preset, or refresh managed media tools in Settings.")
+        // yt-dlp keeps to itself that FFmpeg found the disk full.
+        return problem("The file was downloaded but could not be converted.", "Check the free space in the output folder. Then try another preset, or refresh managed media tools in Settings.")
     }
     if has_any(text, [
         "getaddrinfo", "name resolution", "name or service not known", "timed out", "connection refused",
