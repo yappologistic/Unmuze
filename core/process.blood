@@ -109,14 +109,24 @@ fn keep_tail(mut b: std.bytes.Bytes, keep: u64) {
     b = move tail
 }
 
-/// What all programs are started with.
+/// What all programs are started with. `env` has no folder for temporary files: `temp` is where each
+/// slot gets one of its own.
 pub struct Launcher {
     pub stops: Stops
     pub path: str
+    pub env: Vec<str>
+    pub temp: str
 }
 
-pub fn Launcher.new(path: str) -> Launcher {
-    Launcher { stops: Stops.new(), path: path.clone() }
+const TEMP_NAMES: [str; 3] = ["TMPDIR", "TEMP", "TMP"]
+
+pub fn Launcher.new(path: str) -> Launcher needs { std.sys.Env, std.sys.Process } {
+    Launcher {
+        stops: Stops.new()
+        path: path.clone()
+        env: ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !(TEMP_NAMES.any { n => std.text.eq_ignore_ascii_case(v.0, n) })]
+        temp: path_in(std.sys.temp_dir(), "unmuze-${std.sys.Process.pid()}")
+    }
 }
 
 /// One program to run. `input` is all it can read.
@@ -129,10 +139,18 @@ pub struct Program {
     pub slot: u64
 }
 
-fn command_of(p: Program) -> std.sys.Command {
+/// A yt-dlp in one file unpacks 90 MB to run, and cannot tidy up when it is stopped. So it does that
+/// in a folder that goes with it. Without the folder, it works where it always does.
+fn command_of(p: Program, on: Launcher, temp: str) -> std.sys.Command needs { std.sys.Fs } {
     let cmd = std.sys.command(p.path)
     for a in p.args { std.sys.arg(mut cmd, a) }
     std.sys.in_dir(mut cmd, p.cwd)
+    let _ = try std.sys.Fs.remove_tree(temp)
+    if (try std.sys.Fs.create_dir(temp)).is_ok() {
+        let env = on.env.clone()
+        for name in TEMP_NAMES { env.push("$name=$temp") }
+        cmd.env = .Some(env)
+    }
     cmd
 }
 
@@ -141,8 +159,10 @@ fn command_of(p: Program) -> std.sys.Command {
 pub fn run_program(p: Program, on: Launcher, on_out: [u8] -> bool from { on_out }) -> Ran
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let said = std.bytes.Bytes.new()
+    let temp = "${on.temp}-${p.slot}"
+    defer remove_soon(temp)
     let opts = std.sys.SpawnOptions { stdin: if p.input.is_empty() { .Null } else { .Pipe }, ..std.sys.SpawnOptions.piped() }
-    let started = try std.sys.spawn_io(command_of(p), opts)
+    let started = try std.sys.spawn_io(command_of(p, on, temp), opts)
     let .Ok(child) = move started else {
         return Ran { end: .NotStarted, out: move said, err: "" }
     }

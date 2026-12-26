@@ -115,13 +115,17 @@ pub fn prepare_dirs(base: str, folder: str, id: str) -> str needs { std.sys.Fs }
     dir
 }
 
-/// Removes the work folder, and the playlist's folder when nothing was saved to it. On Windows a
-/// program that was just ended holds its files for a moment longer.
-pub fn drop_work(dir: str, base: str, id: str) needs { std.sys.Fs, std.sys.Clock } {
+/// Removes the folder of a program that was just ended. Windows holds its files for a moment longer.
+pub fn remove_soon(path: str) needs { std.sys.Fs, std.sys.Clock } {
     for _ in 0..20 {
-        if (try std.sys.Fs.remove_tree(work_dir(dir, id))).is_ok() { break }
+        if (try std.sys.Fs.remove_tree(path)).is_ok() { return }
         std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS.to_i64() })
     }
+}
+
+/// Removes the work folder, and the playlist's folder when nothing was saved to it.
+pub fn drop_work(dir: str, base: str, id: str) needs { std.sys.Fs, std.sys.Clock } {
+    remove_soon(work_dir(dir, id))
     if dir == base { return }
     let left = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
     if left.is_empty() { let _ = try std.sys.Fs.remove_tree(dir) }

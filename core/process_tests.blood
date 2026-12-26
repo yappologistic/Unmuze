@@ -133,6 +133,19 @@ test "a program gets all of its input, and may leave it" {
     }
 }
 
+test "what a program unpacks goes with it, however it ends" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let on = Launcher { temp: path_in(t.path(), "tmp"), ..Launcher.new("") }
+        for part in ["unpack", "unpack and sit"] {
+            let ran = play(part, SECOND, 1000, on)
+            // It was in there, by the way each system looks for the place.
+            assert lines_of(ran.out) == ["${on.temp}-3"] && names_in(t.path()) == []
+        }
+    }
+}
+
 test "a child of the child that ignores a polite stop is gone too" {
     provide { std.sys.Host } {
         let on = Launcher.new("")

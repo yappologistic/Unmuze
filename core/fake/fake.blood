@@ -25,7 +25,7 @@ fn start_sitter() -> Result<std.sys.IoChild, std.sys.IoError> needs { std.sys.Pr
 }
 
 /// Small tasks for the tests of the part that runs programs.
-fn play(part: str) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
+fn play(part: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
     match part {
         "talk" => {
             say("a\nb")
@@ -51,6 +51,12 @@ fn play(part: str) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, 
         "echo" => {
             wait_ms(300)
             let _ = try std.sys.Stdio.write_out(read_all())
+        }
+        "unpack" | "unpack and sit" => {
+            let dir = std.sys.temp_dir()
+            let _ = try std.sys.write_text(std.path.join(dir, "unpacked"), "a lot")
+            say(dir)
+            if part != "unpack" { sit() }
         }
         _ => {}
     }
