@@ -355,6 +355,84 @@ fn a_server_that_drips_holds_nobody() {
     assert!(begin.elapsed() < Duration::from_secs(8));
 }
 
+#[test]
+fn the_other_family_comes_after_the_first_address() {
+    let at = |addrs: &str| -> Vec<SocketAddr> {
+        let addrs = addrs.split(' ').filter(|addr| !addr.is_empty());
+        addrs.map(|addr| addr.parse().unwrap()).collect()
+    };
+    let turns = |addrs: &str| turns(&at(addrs)).map(|(first, rest)| (vec![first], rest));
+    let four = "1.1.1.1:443 1.1.1.2:443";
+    let six = "[2606::1]:443 [2606::2]:443";
+    assert_eq!(
+        turns(&format!("{six} {four}")),
+        Some((
+            at("[2606::1]:443"),
+            at(&format!("{four} [2606::2]:443 [2606::1]:443"))
+        ))
+    );
+    assert_eq!(
+        turns(four),
+        Some((at("1.1.1.1:443"), at("1.1.1.2:443 1.1.1.1:443")))
+    );
+    assert_eq!(turns("1.1.1.1:443"), None);
+    assert_eq!(turns(""), None);
+}
+
+/// Gives these addresses for every name.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct Leads(Vec<SocketAddr>);
+
+#[cfg(target_os = "linux")]
+impl ureq::unversioned::resolver::Resolver for Leads {
+    fn resolve(
+        &self,
+        _: &Uri,
+        _: &Config,
+        _: NextTimeout,
+    ) -> std::result::Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let mut all = self.empty();
+        for addr in &self.0 {
+            all.push(*addr);
+        }
+        Ok(all)
+    }
+}
+
+/// An address that loses all that is sent to it, as broken IPv6 does.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_address_that_never_answers_costs_a_second() {
+    use std::os::fd::AsRawFd;
+
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    #[expect(
+        unsafe_code,
+        reason = "the standard library has no word for a full queue"
+    )]
+    // SAFETY: the socket is open and listens already. Only the length of its queue changes.
+    let shorter = unsafe { libc::listen(silent.as_raw_fd(), 0) };
+    assert_eq!(shorter, 0);
+    let lost = silent.local_addr().unwrap();
+    let wait = Duration::from_millis(100);
+    let _full: Vec<TcpStream> =
+        std::iter::from_fn(|| TcpStream::connect_timeout(&lost, wait).ok()).collect();
+
+    let server = Server::start(|_, tls| body(tls, "200 OK", "", b"hello"));
+    let there = std::net::ToSocketAddrs::to_socket_addrs(&("localhost", server.port));
+    let there = there.unwrap().next().unwrap();
+    let roots = RootCerts::from(server.roots.clone());
+    let client = Client::build(roots, None, CONNECT, CONNECT);
+    for (addrs, longest) in [(vec![there, lost], 900), (vec![lost, there], 5000)] {
+        let agent = Agent::with_parts(client.texts.clone(), client.connector.clone(), Leads(addrs));
+        let begin = Instant::now();
+        let (status, _) = small(agent, &server.url("/"), 10, &Cancel::default()).unwrap();
+        assert_eq!(status, 200);
+        assert!(begin.elapsed() < Duration::from_millis(longest));
+    }
+}
+
 /// Accepts and never answers: neither the handshake nor anything else gets anywhere.
 #[test]
 fn cancel_ends_a_fetch_that_is_not_connected_yet() {
