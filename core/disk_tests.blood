@@ -19,10 +19,10 @@ test "finished files get the title, and steps on the way are left behind" {
         defer std.r#test.TempDir.close_quiet(move t)
         let dir = prepare_dirs(t.path(), "", "00ff00ff00ff00ff")?
         let work = work_dir(dir, "00ff00ff00ff00ff")
-        for leaf in ["media.mp4", "media.en.srt", "part 001 Intro.mp4", "media.webp", "media.f137.mp4.part", "media.temp.mp4"] { put(work, leaf, "new")? }
+        for leaf in ["media.mp4", "media.en.srt", "part 001 Intro.mp4", "part 002 Room.temp.check.mp4", "part 003 Take.part-2.mp4", "media.webp", "media.f137.mp4.part", "media.temp.mp4"] { put(work, leaf, "new")? }
         assert place_files(work, dir, "Song", "media.mp4")? == path_in(dir, "Song.mp4")
         drop_work(dir, dir, "00ff00ff00ff00ff")
-        assert read_all(dir)? == ["Song - 01 - Intro.mp4=new", "Song.en.srt=new", "Song.mp4=new"]
+        assert read_all(dir)? == ["Song - 01 - Intro.mp4=new", "Song - 02 - Room.temp.check.mp4=new", "Song - 03 - Take.part-2.mp4=new", "Song.en.srt=new", "Song.mp4=new"]
     }
 }
 

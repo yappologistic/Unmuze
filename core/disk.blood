@@ -133,7 +133,8 @@ fn is_leftover(leaf: str) -> bool {
     for e in ["part", "ytdl", "temp", "tmp", "json", "jpg", "jpeg", "png", "webp", "description"] {
         if last == e { return true }
     }
-    leaf.contains(".temp.") || leaf.contains(".part-")
+    // The rest of a chapter's name is its title, and that may say anything.
+    read_part(leaf) is .None && (leaf.contains(".temp.") || leaf.contains(".part-"))
 }
 
 @derive(Copy, Eq, Show)
