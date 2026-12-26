@@ -41,6 +41,10 @@ fn main() -> ExitCode {
     if let Some(code) = self_test::asked() {
         return code;
     }
+    #[cfg(not(any(test, feature = "snap")))]
+    if !Bridge::is_first() {
+        return ExitCode::SUCCESS;
+    }
     // The driver starts before the window asks for it.
     let _warming = rusty_glass::warm();
     // A window without its picture is still a window. On a Mac the Dock shows the bundle's own.
@@ -70,7 +74,9 @@ fn app() -> App<State> {
     .app_id("Unmuze")
     .titlebar(title::titlebar())
     .on_key_capture(view::key)
-    .on_quit(|state, _| state.send(unmuze_link::protocol::Msg::Quit))
+    // Rune ends the process without dropping anything. The core has written all it knows when
+    // this returns, and the windows are hidden by then.
+    .on_quit(|state, _| drop(state.bridge.take()))
     .compositor(GlassCompositor::new(|state: &State| &state.glass))
 }
 

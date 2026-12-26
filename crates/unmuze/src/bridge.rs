@@ -109,6 +109,21 @@ enum Item {
 }
 
 impl Bridge {
+    /// False when another window uses this data folder. That one comes to the front, and this
+    /// program has nothing left to do: two cores would write over each other's library.
+    #[cfg_attr(
+        any(test, feature = "snap"),
+        expect(dead_code, reason = "scenes and tests have no data folder")
+    )]
+    pub(crate) fn is_first() -> bool {
+        System::detect().map_or(true, |system| {
+            let folder = system.data_dir.as_os_str().as_encoded_bytes();
+            let [a, b, c, d, ..] = unmuze_host::sha256(folder);
+            let name = u32::from_be_bytes([a, b, c, d]);
+            rune::single_instance(&format!("unmuze-{name:08x}"))
+        })
+    }
+
     /// Starts the core that lies beside this program. When that fails the first thing to come is
     /// [`Incoming::Died`].
     #[cfg_attr(

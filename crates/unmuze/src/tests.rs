@@ -378,3 +378,14 @@ fn the_window_starts_without_waiting_for_the_graphics_driver() {
     let why = needs_the_driver(&window);
     assert_eq!(why.as_deref(), Some("LayerMask"));
 }
+
+/// Rune ends the process right after, so whatever the core still had to write would be lost, and a
+/// restart would read the files before they are complete.
+#[test]
+fn quitting_lets_go_of_the_core_first() {
+    let mut window = window(SIZES[0], false, settings);
+    assert!(window.state.bridge.is_some());
+    window.request_quit(rune::QuitReason::User);
+    window.frame(FRAME);
+    assert!(window.state.bridge.is_none());
+}

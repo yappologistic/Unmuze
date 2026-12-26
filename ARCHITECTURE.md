@@ -85,6 +85,9 @@ person can choose more colour in the settings.
 
 If the core dies, the window says so, shows its last words and offers to start it again.
 
+There is one window for each data folder: a second start brings the first window to the front. When
+the window closes it hides at once, and ends when its core has written everything.
+
 ## Files
 
 Everything is in one folder, whose place [depends on the system](docs/troubleshooting.md#the-data-folder).
