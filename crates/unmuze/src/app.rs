@@ -307,6 +307,10 @@ impl State {
         self.notice = notice;
         self.notice_shown = true;
         self.leave_after(stay, tx);
+        // Another one was there already, and nothing says again that it is held.
+        if tx.is_hovered("message") || tx.focus_within("message") {
+            self.notice_until = f64::INFINITY;
+        }
     }
 
     fn leave_after(&mut self, stay: Duration, tx: &mut Tx) {

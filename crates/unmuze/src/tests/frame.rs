@@ -521,6 +521,33 @@ fn a_message_stays_while_it_is_pointed_at_or_has_the_keyboard() {
     }
 }
 
+/// The second one comes to where the pointer or the keyboard is already.
+#[test]
+fn a_message_that_follows_another_stays_as_long_as_that_one() {
+    for keyboard in [false, true] {
+        let mut window = window(SIZES[0], false, settings);
+        window.update(|state, tx| state.say("No.", tx));
+        rest(&mut window);
+        let [x, y, width, height] = rect(&window, "message");
+        if keyboard {
+            window.update(|_, tx| tx.focus("message/dismiss", true));
+        } else {
+            window.pointer_move(x + width * 0.3, y + height * 0.5);
+        }
+        wait(&mut window, 1);
+        window.update(|state, tx| state.say("No again.", tx));
+        wait(&mut window, 30);
+        assert!(window.state.notice_shown, "keyboard {keyboard}");
+        if keyboard {
+            window.update(|_, tx| tx.focus("places/0", true));
+        } else {
+            window.pointer_move(x, 10.0);
+        }
+        wait(&mut window, 6);
+        assert!(!window.state.notice_shown, "keyboard {keyboard}");
+    }
+}
+
 /// It is the only way back. When something else is changed there is none, and it goes.
 #[test]
 fn the_way_back_from_a_reset_stays_until_it_is_taken_or_gone() {
