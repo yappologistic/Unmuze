@@ -330,7 +330,7 @@ fn cancel_wakes_whoever_waits() {
     let cancel = Cancel::default();
     assert!(cancel.watch(Fetch { agent, wake }));
     cancel.cancel();
-    assert!(matches!(steps.try_recv(), Ok(Step::End(Err(_)))));
+    assert!(matches!(steps.try_recv(), Ok(Err(_))));
 }
 
 /// Never silent for long, and never done.
@@ -779,7 +779,7 @@ impl Write for FullDisk {
 fn a_full_disk_is_named() {
     let mut disk = FullDisk { room: 100_000 };
     let next = || Ok(Some(vec![1; 30_000]));
-    let error = copy(next, &mut disk, "https://a/", (0, u64::MAX), &mut |_, _| ()).unwrap_err();
+    let error = copy(next, &mut disk, &mut |_| ()).unwrap_err();
     assert!(error.contains("disk is full"), "{error}");
 }
 

@@ -69,7 +69,7 @@ struct CancelState {
 struct Fetch {
     /// Its own, so that shutting it down ends the reading thread early where that works.
     agent: Agent,
-    wake: SyncSender<Step>,
+    wake: SyncSender<Result<Step>>,
 }
 
 impl Cancel {
@@ -83,7 +83,7 @@ impl Cancel {
             .take();
         if let Some(fetch) = fetch {
             // With no room left the other side is awake already.
-            let _ = fetch.wake.try_send(Step::End(Err(stopped())));
+            let _ = fetch.wake.try_send(Err(stopped()));
             fetch.agent.shutdown();
         }
     }
@@ -99,12 +99,13 @@ impl Cancel {
     }
 }
 
-/// What the reading thread hands over: one head, parts, one end.
+/// What the reading thread hands over. An error ends an answer at any point.
 #[derive(Debug)]
 enum Step {
+    /// Comes once, first.
     Head(Head),
+    /// An empty one is the end.
     Part(Vec<u8>),
-    End(Result<()>),
 }
 
 #[derive(Clone, Debug)]
@@ -117,31 +118,34 @@ struct Head {
 
 /// The rest of an answer whose head has come.
 struct Parts<'a> {
-    steps: Receiver<Step>,
+    steps: Receiver<Result<Step>>,
     cancel: &'a Cancel,
+    url: &'a str,
+    /// The most bytes that may come, and those that have.
+    max: u64,
+    bytes: u64,
 }
 
 impl Parts<'_> {
     fn step(&self) -> Result<Step> {
         // `Cancel` holds a sender as long as the fetch lasts, so this ends by a step.
-        let step = self
-            .steps
-            .recv()
-            .unwrap_or_else(|_| Step::End(Err(stopped())));
+        let step = self.steps.recv();
         if self.cancel.is_cancelled() {
-            Err(stopped())
-        } else {
-            Ok(step)
+            return Err(stopped());
         }
+        step.unwrap_or_else(|_| Err(stopped()))
     }
 
     /// The next part, or nothing at the end.
-    fn next(&self) -> Result<Option<Vec<u8>>> {
-        match self.step()? {
-            Step::Part(part) => Ok(Some(part)),
-            Step::End(end) => end.map(|()| None),
-            Step::Head(_) => Ok(Some(Vec::new())),
+    fn next(&mut self) -> Result<Option<Vec<u8>>> {
+        let Step::Part(part) = self.step()? else {
+            return Err(broke_off(self.url));
+        };
+        self.bytes += part.len() as u64;
+        if self.bytes > self.max {
+            return Err(too_big(self.url, self.max));
         }
+        Ok(Some(part).filter(|part| !part.is_empty()))
     }
 }
 
@@ -243,7 +247,7 @@ impl Client {
         progress: &mut dyn FnMut(u64, u64),
     ) -> Result<Saved> {
         let agent = agent(&self.files, self.connector.clone());
-        let (head, parts) = ask(agent, url, cancel)?;
+        let (head, mut parts) = ask(agent, url, max_bytes, cancel)?;
         if head.status != StatusCode::OK {
             return Err(answered(url, head.status));
         }
@@ -251,11 +255,10 @@ impl Client {
             return Err(too_big(url, max_bytes));
         }
         let mut file = File::create(dest).map_err(|error| cannot_write(&error))?;
-        let sizes = (head.total, max_bytes);
-        let saved = copy(|| parts.next(), &mut file, url, sizes, progress).and_then(|saved| {
-            file.sync_all()
-                .map(|()| saved)
-                .map_err(|error| cannot_write(&error))
+        let mut told = |bytes| progress(bytes, head.total);
+        let saved = copy(|| parts.next(), &mut file, &mut told).and_then(|saved| {
+            let synced = file.sync_all().map(|()| saved);
+            synced.map_err(|error| cannot_write(&error))
         });
         drop(file);
         if saved.is_err() {
@@ -268,7 +271,7 @@ impl Client {
     /// HTTPS. `None` when the answer was no redirect.
     pub fn redirect(&self, url: &str, cancel: &Cancel) -> Result<Option<String>> {
         let agent = agent(&self.redirects, self.connector.clone());
-        let (head, _) = ask(agent, url, cancel)?;
+        let (head, _) = ask(agent, url, 0, cancel)?;
         let Some(to) = head.location.filter(|_| head.status.is_redirection()) else {
             return Ok(None);
         };
@@ -364,7 +367,7 @@ fn is_public(address: IpAddr) -> bool {
 }
 
 /// Starts a request and waits for the head of its answer.
-fn ask<'a>(agent: Agent, url: &str, cancel: &'a Cancel) -> Result<(Head, Parts<'a>)> {
+fn ask<'a>(agent: Agent, url: &'a str, max: u64, cancel: &'a Cancel) -> Result<(Head, Parts<'a>)> {
     let address = checked(url)?.to_owned();
     let (tell, steps) = sync_channel(AHEAD);
     if !cancel.watch(Fetch {
@@ -373,24 +376,34 @@ fn ask<'a>(agent: Agent, url: &str, cancel: &'a Cancel) -> Result<(Head, Parts<'
     }) {
         return Err(stopped());
     }
-    let parts = Parts { steps, cancel };
+    let parts = Parts {
+        steps,
+        cancel,
+        url,
+        max,
+        bytes: 0,
+    };
     let reading = thread::Builder::new()
         .name("fetch".to_owned())
         .spawn(move || {
-            let end = read(&agent, &address, &tell);
-            // Nobody listens any more after a cancel or an error on the other side.
-            let _ = tell.send(Step::End(end.map_err(|error| explain(&address, &error))));
+            if let Err(error) = read(&agent, &address, &tell) {
+                // Nobody listens any more after a cancel or an error on the other side.
+                let _ = tell.send(Err(explain(&address, &error)));
+            }
         });
     reading.map_err(|error| format!("The system has no room for another task: {error}."))?;
     match parts.step()? {
         Step::Head(head) => Ok((head, parts)),
-        Step::End(Err(why)) => Err(why),
-        Step::Part(_) | Step::End(Ok(())) => Err(broke_off(url)),
+        Step::Part(_) => Err(broke_off(url)),
     }
 }
 
 /// On the reading thread. A part that nobody takes ends it.
-fn read(agent: &Agent, url: &str, tell: &SyncSender<Step>) -> std::result::Result<(), ureq::Error> {
+fn read(
+    agent: &Agent,
+    url: &str,
+    tell: &SyncSender<Result<Step>>,
+) -> std::result::Result<(), ureq::Error> {
     let response = agent.get(url).call()?;
     let location = response.headers().get(header::LOCATION);
     let head = Head {
@@ -398,22 +411,16 @@ fn read(agent: &Agent, url: &str, tell: &SyncSender<Step>) -> std::result::Resul
         total: response.body().content_length().unwrap_or(0),
         location: location.map(|to| to.as_bytes().to_vec()),
     };
-    if tell.send(Step::Head(head)).is_err() {
-        return Ok(());
-    }
+    let mut wanted = tell.send(Ok(Step::Head(head))).is_ok();
     // Without a limit: whoever takes the parts counts them.
     let mut body = response.into_body().into_reader();
-    loop {
+    while wanted {
         let mut part = vec![0; CHUNK];
         let got = body.read(&mut part)?;
-        if got == 0 {
-            return Ok(());
-        }
         part.truncate(got);
-        if tell.send(Step::Part(part)).is_err() {
-            return Ok(());
-        }
+        wanted = tell.send(Ok(Step::Part(part))).is_ok() && got > 0;
     }
+    Ok(())
 }
 
 #[expect(
@@ -435,40 +442,32 @@ fn checked(url: &str) -> Result<&str> {
 }
 
 fn small(agent: Agent, url: &str, max: u64, cancel: &Cancel) -> Result<(StatusCode, Vec<u8>)> {
-    let (head, parts) = ask(agent, url, cancel)?;
+    let (head, mut parts) = ask(agent, url, max, cancel)?;
     let mut body = Vec::new();
     while let Some(part) = parts.next()? {
         body.extend_from_slice(&part);
-        if body.len() as u64 > max {
-            return Err(too_big(url, max));
-        }
     }
     Ok((head.status, body))
 }
 
 fn copy(
-    next: impl Fn() -> Result<Option<Vec<u8>>>,
+    mut next: impl FnMut() -> Result<Option<Vec<u8>>>,
     to: &mut impl Write,
-    url: &str,
-    (total, max): (u64, u64),
-    progress: &mut dyn FnMut(u64, u64),
+    progress: &mut dyn FnMut(u64),
 ) -> Result<Saved> {
     let mut hash = Context::new(&SHA256);
     let mut bytes = 0;
     let mut told: Option<Instant> = None;
     while let Some(part) = next()? {
         bytes += part.len() as u64;
-        if bytes > max {
-            return Err(too_big(url, max));
-        }
         hash.update(&part);
         to.write_all(&part).map_err(|error| cannot_write(&error))?;
         if told.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY) {
             told = Some(Instant::now());
-            progress(bytes, total);
+            progress(bytes);
         }
     }
-    progress(bytes, total);
+    progress(bytes);
     Ok(Saved {
         bytes,
         sha256: crate::hex(hash.finish().as_ref()),
@@ -574,8 +573,8 @@ fn explain(url: &str, error: &ureq::Error) -> String {
             "The proxy refused the connection. Check the proxy settings of the system.".to_owned()
         }
         Error::Tls(_) | Error::Rustls(_) => insecure(&host),
+        Error::Io(error) if is_verdict(error) => insecure(&host),
         Error::Io(error) => match error.kind() {
-            _ if is_verdict(error) => insecure(&host),
             ErrorKind::TimedOut | ErrorKind::WouldBlock => silent(&host),
             ErrorKind::ConnectionRefused
             | ErrorKind::NetworkUnreachable
