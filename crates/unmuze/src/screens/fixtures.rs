@@ -334,9 +334,10 @@ fn download(at: usize, status: Status) -> Download {
     }
 }
 
+/// The newest stands first, so the numbers go down.
 fn from_playlist(at: usize) -> String {
     if at % 2 == 1 {
-        format!("Songs for a long train ride · {} of 12", at % 12)
+        format!("Songs for a long train ride · {} of 12", 12 - at % 12)
     } else {
         String::new()
     }

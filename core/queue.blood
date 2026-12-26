@@ -58,15 +58,21 @@ fn Engine.start_draft(mut e: Engine) {
     e.pump_queue()
 }
 
+/// The first of the plans starts first.
 fn Engine.add_plans(mut e: Engine, plans: Vec<Plan>) {
+    let orders = [e.new_run() for _ in plans]
     let rows: Vec<Download> = []
     let tasks: Vec<Task> = []
-    for plan in plans {
-        let id = e.new_id()
-        rows.push(waiting_row(id, plan))
-        tasks.push(Task { plan: plan.clone(), order: e.new_run() })
+    for i in 0..plans.len() {
+        let at = plans.len() - 1 - i
+        rows.push(waiting_row(e.new_id(), plans[at]))
+        tasks.push(Task { plan: plans[at].clone(), order: orders[at] })
     }
-    // Newest first. Inside a playlist its own order is kept.
+    e.put_on_top(move rows, move tasks)
+}
+
+/// The queue goes from who starts last to who starts first. The window reads "Up next" off it.
+fn Engine.put_on_top(mut e: Engine, move rows: Vec<Download>, move tasks: Vec<Task>) {
     rows.append_move(std.mem.take(mut e.rows))
     tasks.append_move(std.mem.take(mut e.tasks))
     e.rows = move rows
@@ -332,10 +338,10 @@ fn Engine.retry(mut e: Engine, id: str) {
     if !can_retry(e.rows[at].status) { return }
     // It is wanted again, so it has not failed yet.
     if e.rows[at].status == .Failed && e.tasks[at].batch == e.tally.batch { e.tally.failed -= 1 }
-    let fresh = waiting_row(id, e.tasks[at].plan)
-    e.rows[at] = move fresh
-    e.tasks[at].order = e.new_run()
-    e.dirty.queue = true
+    let task = Task { order: e.new_run(), ..e.tasks[at].clone() }
+    let _ = try e.rows.remove(at)
+    let _ = try e.tasks.remove(at)
+    e.put_on_top([waiting_row(id, task.plan)], [task])
     e.pump_queue()
 }
 

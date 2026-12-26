@@ -387,10 +387,10 @@ test "a longer queue starts in order, and a changed limit counts at once" {
     w.send(.SetSettings(Settings { playlist_concurrency: 1, ..default_settings("/music") }))
     w.queue_list()
     let names = [r.title.clone() for r in w.e.rows]
-    assert downloads(w.jobs) == 1 && w.e.rows[0].status == .Checking
+    assert downloads(w.jobs) == 1 && w.e.rows[5].status == .Checking
     w.send(.SetSettings(Settings { playlist_concurrency: 3, ..default_settings("/music") }))
     assert downloads(w.jobs) == 3
-    assert [r.title.clone() for r in w.e.rows if is_running(r.status)] == [names[0].clone(), names[1].clone(), names[2].clone()]
+    assert [r.title.clone() for r in w.e.rows if is_running(r.status)] == [names[3].clone(), names[4].clone(), names[5].clone()]
     w.send(.SetSettings(Settings { playlist_concurrency: 1, ..default_settings("/music") }))
     w.end_job(w.job({ j => j is .Download(_) }), 0)
     w.end_job(w.job({ j => j is .Download(_) }), 0)
@@ -412,7 +412,7 @@ test "the bar of a list only goes forward, and what worked at a second try did n
         assert w.queue.active == 0 || w.queue.fraction >= last
         // The one that failed is wanted again before the others are done.
         if i == 1 {
-            w.send(.Retry { id: w.e.rows[0].id.clone() })
+            w.send(.Retry { id: w.e.rows[5].id.clone() })
             last = w.queue.fraction
         }
     }
@@ -434,13 +434,13 @@ test "a cancelled download is over at once, but its place is free only when the 
     let w = new_world()
     w.send(.SetSettings(Settings { playlist_concurrency: 1, ..default_settings("/music") }))
     w.queue_list()
-    let id = w.e.rows[0].id.clone()
+    let id = w.e.rows[5].id.clone()
     w.send(.Cancel { id: id.clone() })
-    assert w.e.rows[0].status == .Cancelled && w.stopped.contains(0) && downloads(w.jobs) == 1
+    assert w.e.rows[5].status == .Cancelled && w.stopped.contains(0) && downloads(w.jobs) == 1
     // Another try goes to the end of the line.
-    w.send(.Retry { id })
+    w.send(.Retry { id: id.clone() })
     w.end_job(w.job({ j => j is .Download(_) }), 2)
-    assert w.e.rows[0].status == .Waiting && w.e.rows[1].status == .Checking
+    assert w.e.rows[0].id == id && w.e.rows[0].status == .Waiting && w.e.rows[5].status == .Checking
     assert !w.stopped.contains(0)
 }
 

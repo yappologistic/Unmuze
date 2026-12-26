@@ -13,6 +13,8 @@ test "what did not finish comes back at the next start, in order" (seed: u64) {
             3 => if w.e.rows.len() > 0 { w.send(.Retry { id: w.e.rows[t.pick(w.e.rows.len())].id.clone() }) }
             _ => if w.jobs.len() > 0 { w.end_job(t.pick(w.jobs.len()), t.pick(2)) }
         }
+        // Who stands further down starts earlier, also after another try.
+        for i in 1..w.e.tasks.len() { assert w.e.tasks[i].order < w.e.tasks[i - 1].order }
     }
     let left = [(w.e.tasks[i].order, w.e.tasks[i].plan.clone()) for i in 0..w.e.rows.len() if !is_finished(w.e.rows[i].status)]
     left.sort_by { a, b => a.0.cmp(b.0) }
@@ -31,7 +33,8 @@ test "what did not finish comes back at the next start, in order" (seed: u64) {
     assert file.is_empty() == left.is_empty()
     if file.is_empty() { return }
     let next = world_with(read_queue(file[0])?)
-    assert [t.plan.clone() for t in next.e.tasks] == [l.1.clone() for l in left]
+    let last = left.len() - 1
+    assert [t.plan.clone() for t in next.e.tasks] == [left[last - i].1.clone() for i in 0..left.len()]
     assert next.queue.items.all { i => i.status == .Waiting } && downloads(next.jobs) == 0
     next.end_job(next.job({ j => j is .FindTools { .. } }), 0)
     assert next.fetch(next.job({ j => j is .Download(_) })).plan == left[0].1
