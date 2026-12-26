@@ -140,6 +140,10 @@ fn entry(look: &Look, beside: bool, name: El, text: El) -> El {
     entry.w_full().py(if look.compact { 6.0 } else { 8.0 })
 }
 
+fn not_opened(state: &mut State, tx: &mut Tx) {
+    state.say("The system did not open the page.", tx);
+}
+
 fn links(look: &Look) -> El {
     let ground = look.scheme.on_surface.alpha(0.0);
     let button = |key, icon, label| {
@@ -151,8 +155,14 @@ fn links(look: &Look) -> El {
     let link = |key, icon, label, address: &'static str| {
         button(key, icon, label)
             .on_press(move |state: &mut State, tx: &mut Tx| {
-                if tx.open_url(address).is_err() {
-                    state.say("The system did not open the page.", tx);
+                // Most systems only find out after this press.
+                let later = |state: &mut State, opened: Result<_, _>, tx: &mut Tx| {
+                    if opened.is_err() {
+                        not_opened(state, tx);
+                    }
+                };
+                if tx.open_url_then(address, later).is_err() {
+                    not_opened(state, tx);
                 }
             })
             .el()

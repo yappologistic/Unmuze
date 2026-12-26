@@ -5,3 +5,7 @@ allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 # Names that look like code and are not.
 doc-valid-idents = ["YouTube", "SoundCloud", "TikTok", "FFmpeg", "AppImage", ".."]
+# A press that does nothing has to say so.
+disallowed-methods = [
+    { path = "rune::Tx::open_url", reason = "it only logs that nothing opened; use open_url_then" },
+]
