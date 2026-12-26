@@ -542,7 +542,7 @@ mod live {
         let ready = first.hear(&mut Tx::default());
         let second = Rig::over(first.dir.clone(), &says);
         second.bridge.restart();
-        let Incoming::Died { message, .. } = second.hear(&mut Tx::default()) else {
+        let Incoming::Died(Dead { message, .. }) = second.hear(&mut Tx::default()) else {
             panic!("two cores in one folder");
         };
         assert!(message.contains("Close it first"), "{message}");
