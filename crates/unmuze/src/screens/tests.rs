@@ -100,7 +100,7 @@ fn everything_that_answers_has_a_name_and_a_place_in_the_window() {
                     element.rect
                 );
                 assert!(
-                    height >= 19.0 && width >= 24.0,
+                    height >= 24.0 && width >= 24.0,
                     "{scene} at {size:?}: {key} is squeezed, {:?}",
                     element.rect
                 );
