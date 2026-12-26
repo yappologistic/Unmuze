@@ -127,7 +127,7 @@ fn greeting(tools: &Tools, first: bool) -> (&str, &str) {
     )
 }
 
-/// "Install both, 88 MB": what the press costs.
+/// "Install both, 84 MB": what the press costs.
 fn label(tools: &Tools) -> String {
     let missing = || tools.items.iter().filter(|tool| !tool.ready);
     let mut names = missing().map(|tool| tool.name.as_str());
@@ -135,15 +135,15 @@ fn label(tools: &Tools) -> String {
         (Some(one), None) => one,
         _ => "both",
     };
-    match missing().map(|tool| tool.bytes).sum() {
+    match missing().map(|tool| megabytes(tool.bytes)).sum() {
         0 => format!("Install {what}"),
-        bytes => format!("Install {what}, {}", size(bytes)),
+        all => format!("Install {what}, {all} MB"),
     }
 }
 
-/// A size as people read it on the net: 1 MB is a million bytes.
-fn size(bytes: u64) -> String {
-    format!("{} MB", bytes.div_ceil(1_000_000))
+/// Counted as the core does it, which says "20 of 45 MB" while the same file comes.
+fn megabytes(bytes: u64) -> u64 {
+    bytes / 1_048_576
 }
 
 /// One tool: what it is for, how large it is, and how far it has come.
@@ -155,7 +155,11 @@ fn part(look: &Look, tools: &Tools, tool: &Tool) -> El {
     } else if tools.installing {
         progress(look, &tool.name, tool.fraction).w(96.0)
     } else if tool.bytes > 0 {
-        line(size(tool.bytes), type_scale::TEXT, quiet)
+        line(
+            format!("{} MB", megabytes(tool.bytes)),
+            type_scale::TEXT,
+            quiet,
+        )
     } else {
         rune::el()
     };
@@ -182,11 +186,19 @@ mod tests {
     #[test]
     fn the_button_says_what_is_missing_and_how_large_it_is() {
         let mut tools = scenes::tools_missing();
-        assert_eq!(label(&tools), "Install both, 88 MB");
+        assert_eq!(label(&tools), "Install both, 84 MB");
         tools.items[0].ready = true;
-        assert_eq!(label(&tools), "Install FFmpeg, 48 MB");
+        assert_eq!(label(&tools), "Install FFmpeg, 45 MB");
         tools.items[1].bytes = 0;
         assert_eq!(label(&tools), "Install FFmpeg");
+    }
+
+    /// They stand on the page one after the other.
+    #[test]
+    fn a_tool_is_as_large_before_it_comes_as_while_it_comes() {
+        let tools = scenes::tools_installing();
+        let ffmpeg = megabytes(tools.items[1].bytes);
+        assert!(tools.message.ends_with(&format!(" of {ffmpeg} MB")));
     }
 
     #[test]

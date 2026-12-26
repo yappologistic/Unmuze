@@ -301,7 +301,7 @@ fn tool(name: &str, purpose: &str, version: &str) -> Tool {
         ready,
         message: if ready { "" } else { "Not found" }.to_owned(),
         bytes: if name == "yt-dlp" {
-            39_875_976
+            41_443_808
         } else {
             47_907_608
         },
@@ -373,7 +373,7 @@ pub(crate) fn tools_installing() -> Tools {
             },
         ],
         fraction: 0.71,
-        message: "Getting FFmpeg, 20 of 48 MB".to_owned(),
+        message: "Getting FFmpeg, 20 of 45 MB".to_owned(),
         ..tools_missing()
     }
 }
