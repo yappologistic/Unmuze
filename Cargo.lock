@@ -1549,6 +1549,7 @@ name = "unmuze-host"
 version = "0.6.0"
 dependencies = [
  "base64",
+ "libc",
  "minisign-verify",
  "rcgen",
  "ring",

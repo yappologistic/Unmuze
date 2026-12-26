@@ -30,6 +30,7 @@ ring = { version = "0.17", default-features = false }
 # The update key and the format of its signatures come from the updater of 0.5, which used this.
 minisign-verify = { version = "0.2", default-features = false }
 base64 = { version = "0.23", default-features = false, features = ["std"] }
+libc = { version = "0.2", default-features = false }
 windows-sys = { version = "0.61", default-features = false }
 # Tests only.
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }

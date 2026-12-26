@@ -1,17 +1,17 @@
 use super::*;
 use crate::sign::tests::checked;
 
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("unmuze-up-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         Self(path.canonicalize().unwrap())
     }
 
-    fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
+    pub(super) fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.0.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, bytes).unwrap();
@@ -21,7 +21,7 @@ impl Folder {
     /// Another process writes the program: a file this one had open for writing could still be
     /// open in a child of another test, and then it does not start.
     #[cfg(unix)]
-    fn program(&self, name: &str, script: &str) -> PathBuf {
+    pub(super) fn program(&self, name: &str, script: &str) -> PathBuf {
         let text = self.file("text", format!("#!/bin/sh\n{script}\n").as_bytes());
         let path = self.0.join(name);
         let mut copy = Command::new("/bin/sh");
@@ -263,121 +263,6 @@ fn what_changes_while_the_password_is_typed_is_not_installed() {
     let error = run("echo evil > update.deb").unwrap_err();
     assert!(error.contains("changed"), "{error}");
     assert!(!seen.exists());
-}
-
-/// The tar of the system is there on macOS and Linux, so the swap is tested on both.
-#[cfg(unix)]
-mod bundles {
-    use super::*;
-    use std::cell::Cell;
-
-    fn bundle(folder: &Folder, at: &str, version: &str) -> PathBuf {
-        folder.file(&format!("{at}/Contents/Info.plist"), version.as_bytes());
-        folder.file(&format!("{at}/Contents/MacOS/unmuze"), version.as_bytes());
-        folder.0.join(at)
-    }
-
-    fn pack(folder: &Folder, what: &[&str]) -> PathBuf {
-        let archive = folder.0.join("update.tar.gz");
-        let status = Command::new("/usr/bin/tar")
-            .args(["-C", folder.0.join("made").to_str().unwrap(), "-czf"])
-            .arg(&archive)
-            .args(what)
-            .status();
-        assert!(status.unwrap().success());
-        archive
-    }
-
-    fn version(app: &Path) -> String {
-        fs::read_to_string(app.join("Contents/MacOS/unmuze")).unwrap()
-    }
-
-    #[test]
-    fn a_bundle_is_swapped_whole() {
-        let folder = Folder::new("swap");
-        bundle(&folder, "made/Unmuze.app", "new");
-        let archive = pack(&folder, &["Unmuze.app"]);
-        let app = bundle(&folder, "Applications/Mine.app", "old");
-        folder.file("Applications/Mine.app/Contents/Resources/left-over", b"");
-        let next = install(&checked(&archive), &Install::App(app.clone())).unwrap();
-        assert_eq!(next, Next::Restart);
-        assert_eq!(version(&app), "new");
-        assert!(!app.join("Contents/Resources").exists());
-        assert_eq!(
-            fs::read_dir(folder.0.join("Applications")).unwrap().count(),
-            1
-        );
-        assert!(!archive.exists());
-    }
-
-    #[test]
-    fn a_damaged_archive_changes_nothing() {
-        let folder = Folder::new("damaged");
-        let app = bundle(&folder, "Applications/Unmuze.app", "old");
-        bundle(&folder, "made/Unmuze.app", "new");
-        folder.file("made/Other.app/x", b"");
-        folder.file("made/plain/x", b"");
-        let cut = pack(&folder, &["Unmuze.app"]);
-        let bytes = fs::read(&cut).unwrap();
-        fs::write(&cut, bytes.get(..bytes.len() / 2).unwrap()).unwrap();
-        let check = |archive: &Path| {
-            let error = replace_bundle(archive, &app, &|a, b| fs::rename(a, b)).unwrap_err();
-            assert!(error.contains("unpacked"), "{error}");
-            assert_eq!(version(&app), "old");
-            assert_eq!(
-                fs::read_dir(folder.0.join("Applications")).unwrap().count(),
-                1
-            );
-        };
-        check(&cut);
-        check(&pack(&folder, &["Unmuze.app", "Other.app"]));
-        check(&pack(&folder, &["Other.app"]));
-        check(&pack(&folder, &["plain"]));
-    }
-
-    #[test]
-    fn the_old_bundle_comes_back_when_the_new_one_cannot_move_in() {
-        let folder = Folder::new("rollback");
-        let app = bundle(&folder, "Applications/Unmuze.app", "old");
-        bundle(&folder, "made/Unmuze.app", "new");
-        let archive = pack(&folder, &["Unmuze.app"]);
-        let moves = Cell::new(0);
-        let second_fails = |from: &Path, to: &Path| {
-            moves.set(moves.get() + 1);
-            if moves.get() == 2 {
-                Err(ErrorKind::StorageFull.into())
-            } else {
-                fs::rename(from, to)
-            }
-        };
-        let error = replace_bundle(&archive, &app, &second_fails).unwrap_err();
-        assert!(error.contains("disk is full"), "{error}");
-        assert_eq!((moves.get(), version(&app).as_str()), (3, "old"));
-        assert_eq!(
-            fs::read_dir(folder.0.join("Applications")).unwrap().count(),
-            1
-        );
-
-        // Without the right to change the folder nothing is moved, and an administrator is asked.
-        let denied = |_: &Path, _: &Path| Err(ErrorKind::PermissionDenied.into());
-        let made = folder.0.join("made/Unmuze.app");
-        assert!(matches!(swap(&made, &app, &denied), Err(Swap::Denied)));
-
-        // Even the way back can be blocked. Then the app is still there, and the words say where.
-        moves.set(0);
-        let all_fail = |from: &Path, to: &Path| {
-            moves.set(moves.get() + 1);
-            if moves.get() > 1 {
-                Err(ErrorKind::StorageFull.into())
-            } else {
-                fs::rename(from, to)
-            }
-        };
-        let error = replace_bundle(&archive, &app, &all_fail).unwrap_err();
-        let old = beside(&app, "old").unwrap();
-        assert!(error.contains(old.to_str().unwrap()), "{error}");
-        assert_eq!(version(&old), "old");
-    }
 }
 
 /// Runs the script of [`start_after_exit`] against a process that ends a moment later.
