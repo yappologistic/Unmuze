@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rune::{Color, El, Live, LiveText};
 use rusty_glass::material3::state as states;
-use unmuze_link::protocol::{Event, Queue, Status};
+use unmuze_link::protocol::{Download, Event, Queue, Status};
 
 use crate::app::{Page, State};
 use crate::icons;
@@ -34,7 +34,7 @@ enum Phase {
 #[derive(Debug)]
 pub(crate) struct Activity {
     phase: Phase,
-    /// The ids that ran since it came. The core keeps a bounded queue, and so is this.
+    /// The ids in the queue that ran since it came.
     batch: HashSet<String>,
     share: Live<f32>,
     percent: LiveText,
@@ -70,8 +70,14 @@ impl Activity {
     }
 
     fn queue(&mut self, queue: &Queue) -> Option<Duration> {
-        let active = queue.items.iter().filter(|item| is_active(item.status));
-        self.batch.extend(active.map(|item| item.id.clone()));
+        let before = std::mem::take(&mut self.batch);
+        let of_it = |item: &&Download| is_active(item.status) || before.contains(&item.id);
+        self.batch = queue
+            .items
+            .iter()
+            .filter(of_it)
+            .map(|item| item.id.clone())
+            .collect();
         if queue.active > 0 {
             self.phase = Phase::Running(queue.active);
             let runs = queue.items.iter().find(|item| is_active(item.status));
@@ -288,7 +294,7 @@ fn track(now: &Activity, look: &Look, fill: Color) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use unmuze_link::protocol::{Download, Progress};
+    use unmuze_link::protocol::Progress;
 
     fn queue(items: &[(&str, Status)]) -> Event {
         let items: Vec<Download> = items
@@ -364,6 +370,25 @@ mod tests {
         activity.on_event(&next(Status::Downloading));
         activity.on_event(&next(Status::Completed));
         assert_eq!(activity.phase, Phase::Over { failed: 0 });
+    }
+
+    /// A person can add to the queue for days without it ever being empty.
+    #[test]
+    fn it_holds_no_more_than_the_queue_does() {
+        let mut activity = Activity::default();
+        for at in 1..500 {
+            let (old, new) = (format!("d{}", at - 1), format!("d{at}"));
+            activity.on_event(&queue(&[
+                (&old, Status::Failed),
+                (&new, Status::Downloading),
+            ]));
+            assert!(activity.batch.len() <= 2, "{at}: {}", activity.batch.len());
+        }
+        activity.on_event(&queue(&[
+            ("d498", Status::Failed),
+            ("d499", Status::Failed),
+        ]));
+        assert_eq!(activity.phase, Phase::Over { failed: 2 });
     }
 
     #[test]
