@@ -14,6 +14,7 @@ Recommends: libxkbcommon-x11.so.0()(64bit)
 Recommends: libvulkan.so.1()(64bit)
 Recommends: xdg-utils
 Recommends: xdg-desktop-portal
+Recommends: ca-certificates
 Recommends: /usr/bin/pkexec
 
 %global debug_package %{nil}

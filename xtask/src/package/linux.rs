@@ -94,7 +94,7 @@ fn deb(
              Installed-Size: {size}\n\
              Depends: libc6 (>= {major}.{minor}), libgcc-s1, libxkbcommon0, libwayland-client0\n\
              Recommends: libxkbcommon-x11-0, libvulkan1, mesa-vulkan-drivers, xdg-utils, \
-             xdg-desktop-portal, pkexec | policykit-1\n\
+             xdg-desktop-portal, ca-certificates, pkexec | policykit-1\n\
              Description: Save permitted audio and video from a link\n \
              Paste the link of a public video, track or playlist, choose a format, and\n \
              keep a copy on your own computer. There is no account, no server and no\n \
@@ -104,7 +104,7 @@ fn deb(
     let out = dist.join(format!("Unmuze_{version}_amd64.deb"));
     run(cmd("dpkg-deb", root)
         .env("SOURCE_DATE_EPOCH", date)
-        .args(["--root-owner-group", "-Zxz", "--build"])
+        .args(["--root-owner-group", "-Zxz", "-z9", "--build"])
         .arg(dir)
         .arg(out))
 }
@@ -178,14 +178,18 @@ fn check_glibc(root: &Path, programs: &Programs) -> Result<(u32, u32)> {
         let headers = output(cmd("objdump", root).arg("-p").arg(program))?;
         newest = newest.max(newest_glibc(&headers));
     }
-    if newest > GLIBC_FLOOR && std::env::var_os("CI").is_some() {
-        let (major, minor) = GLIBC_FLOOR;
-        return Err(format!(
-            "the programs need glibc {}.{}, not {major}.{minor}",
-            newest.0, newest.1
-        ));
+    fits(newest, std::env::var_os("CI").is_some())
+}
+
+fn fits(newest: (u32, u32), for_all: bool) -> Result<(u32, u32)> {
+    let (major, minor) = GLIBC_FLOOR;
+    if newest <= GLIBC_FLOOR || !for_all {
+        return Ok(newest);
     }
-    Ok(newest)
+    Err(format!(
+        "the programs need glibc {}.{}, not {major}.{minor}",
+        newest.0, newest.1
+    ))
 }
 
 /// The "Version References" of a program. A program with packed relocations names a feature, not
@@ -219,7 +223,18 @@ fn link(_: &str, at: &Path) -> Result {
 
 #[cfg(test)]
 mod tests {
-    use super::newest_glibc;
+    use super::{GLIBC_FLOOR, fits, newest_glibc};
+    use crate::run::read;
+
+    #[test]
+    fn a_release_runs_where_the_readme_says() {
+        let (major, minor) = GLIBC_FLOOR;
+        let readme = read(&crate::root().join("README.md")).unwrap();
+        assert!(readme.contains(&format!("glibc {major}.{minor} or newer")));
+        assert_eq!(fits((major, minor), true), Ok((major, minor)));
+        assert_eq!(fits((major, minor + 1), false), Ok((major, minor + 1)));
+        assert!(fits((major, minor + 1), true).is_err());
+    }
 
     #[test]
     fn the_newest_symbol_counts() {
