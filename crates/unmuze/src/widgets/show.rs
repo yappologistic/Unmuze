@@ -181,8 +181,8 @@ pub(crate) fn live_progress(look: &Look, label: &str, fraction: &Live<f32>) -> E
     )
 }
 
-/// The same while nobody can say how far it is: parts of the bar pass by. With less motion they
-/// stand still.
+/// The same while nobody can say how far it is: parts of the bar pass by. With less motion the
+/// window holds them still.
 pub(crate) fn working(look: &Look, label: &str) -> El {
     // Two of the same after each other, so that the second is where the first was when it starts
     // again.
@@ -195,11 +195,12 @@ pub(crate) fn working(look: &Look, label: &str) -> El {
                 .fill(look.scheme.primary),
         )
     });
-    let mut parts = rune::row().w_frac(2.0).h(TRACK).children(parts);
-    if !look.env.reduced_motion {
-        let pass = LoopSpec::slide(2.4, [-0.5, 0.0], [0.0, 0.0]);
-        parts = parts.looping(pass.easing(Easing::Linear).fps(30.0));
-    }
+    let pass = LoopSpec::slide(2.4, [-0.5, 0.0], [0.0, 0.0]);
+    let parts = rune::row()
+        .w_frac(2.0)
+        .h(TRACK)
+        .children(parts)
+        .looping(pass.easing(Easing::Linear).fps(30.0));
     track(look, label).child(parts)
 }
 
@@ -213,13 +214,12 @@ fn track(look: &Look, label: &str) -> El {
         .label(label)
 }
 
-/// Something is going on, and nobody can say how long. With less motion it stands still.
-pub(crate) fn spinner(look: &Look, side: f32, ink: Color) -> El {
-    let ring = rune::icon(&icons::SPINNER, side).color(ink).a11y_hidden();
-    if look.env.reduced_motion {
-        return ring;
-    }
-    ring.looping(LoopSpec::rotation(0.9))
+/// Something is going on, and nobody can say how long. With less motion the window holds it still.
+pub(crate) fn spinner(side: f32, ink: Color) -> El {
+    rune::icon(&icons::SPINNER, side)
+        .color(ink)
+        .a11y_hidden()
+        .looping(LoopSpec::rotation(0.9))
 }
 
 /// The place of something that is still being looked up.

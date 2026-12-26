@@ -563,7 +563,7 @@ pub(super) fn waiting(look: &Look) -> El {
         .items_center()
         .role("status")
         .label("Looking the link up")
-        .child(spinner(look, 16.0, look.scheme.primary))
+        .child(spinner(16.0, look.scheme.primary))
         .child(line("Looking the link up", type_scale::TEXT, quiet));
     ending(look, said, "Download", false)
 }

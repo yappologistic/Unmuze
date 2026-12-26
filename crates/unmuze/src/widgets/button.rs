@@ -135,7 +135,7 @@ impl<'a> Button<'a> {
         }
         let side = if self.bare { 18.0 } else { 16.0 };
         let sign = if self.busy {
-            Some(show::spinner(look, side, ink))
+            Some(show::spinner(side, ink))
         } else {
             self.icon.map(|icon| rune::icon(icon, side).color(ink))
         };
