@@ -49,6 +49,20 @@ pub(crate) fn command(event: &KeyEvent) -> Option<Command> {
         .find_map(|(digit, page)| is(digit).then_some(Command::Go(page)))
 }
 
+/// What a key does that is written like `Ctrl K`.
+#[cfg(test)]
+pub(crate) fn written(keys: &str) -> Option<Command> {
+    let key = keys.strip_prefix("Ctrl ")?.to_lowercase().parse().ok()?;
+    let mods = rune::Mods {
+        cmd: true,
+        ..rune::Mods::default()
+    };
+    command(&KeyEvent {
+        key: Key::Command(key),
+        mods,
+    })
+}
+
 /// The most of a text that is searched for a link. A dropped page can be megabytes.
 const LONGEST: usize = 16 * 1024;
 

@@ -26,7 +26,7 @@ const SIGN: f32 = 18.0;
 const AROUND: f32 = 6.0;
 const COUNT: f32 = 5.0;
 
-fn icon(page: Page) -> &'static Icon {
+pub(crate) fn icon(page: Page) -> &'static Icon {
     match page {
         Page::Download => &icons::DOWNLOAD,
         Page::Queue => &icons::LIST,
@@ -34,6 +34,11 @@ fn icon(page: Page) -> &'static Icon {
         Page::Settings => &icons::SETTINGS,
         Page::Help => &icons::CIRCLE_QUESTION_MARK,
     }
+}
+
+/// The key of a place, at the side and at the foot.
+pub(crate) fn place_key(page: Page) -> String {
+    format!("places/{}", page as usize)
 }
 
 pub(crate) fn navigation(state: &State, look: &Look) -> El {
@@ -87,7 +92,7 @@ fn place(state: &State, look: &Look, at: usize, page: Page) -> El {
     let desk = look.desk();
     let ink = if on { ink } else { scheme.on_surface_variant };
     let place = rune::row()
-        .key(format!("places/{at}"))
+        .key(place_key(page))
         .pin(Some(x), Some(y), None, None)
         .size(width, height)
         .pl(PAD)
@@ -105,11 +110,7 @@ fn place(state: &State, look: &Look, at: usize, page: Page) -> El {
         .press_on_return()
         .on_press(move |state: &mut State| state.go(page))
         .on_hover_change(move |state: &mut State, over, tx| {
-            if over {
-                state.pointed = Some(page);
-            } else if state.pointed == Some(page) {
-                state.pointed = None;
-            }
+            state.pointed = over.then_some(page);
             // The name is there already.
             if state.look().labels {
                 tx.live_only();

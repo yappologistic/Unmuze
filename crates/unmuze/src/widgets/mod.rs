@@ -126,7 +126,7 @@ pub(crate) fn popup(look: &Look, key: &str, align: Align, width: f32, inside: El
                 .min_h(0.0)
                 .scroll(ScrollSpec::default()),
         );
-    floating(panel, look, Elevation::Level2)
+    State::tie_menu(floating(panel, look, Elevation::Level2), key)
 }
 
 /// A line of a menu, `height` points high or more.

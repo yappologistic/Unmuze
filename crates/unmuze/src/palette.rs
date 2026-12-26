@@ -7,7 +7,8 @@ use unmuze_link::protocol::{Filter, Mode, Msg, Record, Settings};
 use crate::activity;
 use crate::app::{Page, State};
 use crate::icons;
-use crate::keys;
+use crate::keys::{self, Command};
+use crate::navigation::{icon, place_key};
 use crate::screens::queue;
 use crate::screens::settings::Section;
 use crate::theme::Look;
@@ -28,21 +29,15 @@ const SEEN: f32 = 8.5;
 const AROUND: f32 = 6.0;
 const CORNER: f32 = 14.0;
 
-/// What is typed, and the row that Return takes.
+/// What is typed, what was found for it, and the row that Return takes. The rows change only with
+/// the words: were they to follow the core, another one could slip under the mark.
 #[derive(Default)]
 pub(crate) struct Palette {
     edit: TextEdit,
+    found: Vec<Entry>,
     at: usize,
-}
-
-#[cfg(any(test, feature = "snap"))]
-impl Palette {
-    pub(crate) fn typed(words: &str) -> Self {
-        Self {
-            edit: TextEdit::new(words),
-            at: 0,
-        }
-    }
+    /// Something had the keyboard before.
+    held: bool,
 }
 
 type Change = fn(&mut Settings);
@@ -163,20 +158,20 @@ fn commands(state: &State) -> Vec<Entry> {
         ));
     }
     let places = [
-        (&icons::DOWNLOAD, "Ctrl 1", "new paste link"),
-        (&icons::LIST, "Ctrl 2", "running progress"),
-        (&icons::LIBRARY, "Ctrl 3", "saved files history"),
-        (&icons::SETTINGS, "Ctrl ,", "options preferences"),
-        (
-            &icons::CIRCLE_QUESTION_MARK,
-            "Ctrl 5",
-            "keys shortcuts about version",
-        ),
+        ("Ctrl 1", "new paste link"),
+        ("Ctrl 2", "running progress"),
+        ("Ctrl 3", "saved files history"),
+        ("Ctrl ,", "options preferences"),
+        ("Ctrl 5", "keys shortcuts about version"),
     ];
-    for (page, (icon, keys, also)) in Page::ALL.into_iter().zip(places) {
+    for (page, (keys, also)) in Page::ALL.into_iter().zip(places) {
         if page != state.page {
             let name = format!("Go to {}", page.name());
-            all.push(Entry::new(icon, name, Does::Go(page)).also(also).keys(keys));
+            all.push(
+                Entry::new(icon(page), name, Does::Go(page))
+                    .also(also)
+                    .keys(keys),
+            );
         }
     }
     let queue = &state.core.queue;
@@ -307,21 +302,33 @@ fn found(state: &State, query: &str) -> Vec<Entry> {
 
 impl State {
     pub(crate) fn open_palette(&mut self, tx: &mut Tx) {
-        if self.dead.is_some() || self.ask.is_some() {
-            return;
-        }
         self.menu = None;
-        self.palette = Some(Palette::default());
+        self.search("");
+        if let Some(palette) = &mut self.palette {
+            palette.held = tx.focused().is_some();
+        }
         tx.focus_when_shown(FIELD, true);
     }
 
+    /// Opens the palette with `words` in its field.
+    pub(crate) fn search(&mut self, words: &str) {
+        self.palette = Some(Palette {
+            edit: TextEdit::new(words),
+            found: found(self, words),
+            at: 0,
+            held: false,
+        });
+    }
+
     fn take(&mut self, index: usize, tx: &mut Tx) {
-        let Some(palette) = &self.palette else {
+        let Some(palette) = &mut self.palette else {
             return;
         };
-        let Some(entry) = found(self, &palette.edit.text).into_iter().nth(index) else {
+        if index >= palette.found.len() {
             return;
-        };
+        }
+        let entry = palette.found.swap_remove(index);
+        let (held, before) = (palette.held, self.page);
         self.palette = None;
         match entry.does {
             Does::Go(page) => self.go(page),
@@ -351,37 +358,31 @@ impl State {
                 self.send(Msg::SetFilter(filter));
             }
         }
+        // What it would go back to went with the old page.
+        if held && self.page != before {
+            tx.focus(place_key(self.page), true);
+        }
     }
 
     /// A key while the palette is open. False for what belongs to its field.
     pub(crate) fn palette_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        let Some(palette) = &self.palette else {
+        let Some(palette) = &mut self.palette else {
             return false;
         };
-        let count = found(self, &palette.edit.text).len();
-        let at = palette.at;
-        let to = match event.key {
-            Key::Escape => {
-                self.palette = None;
-                return true;
+        let (count, at) = (palette.found.len(), palette.at);
+        match event.key {
+            Key::Enter => self.take(at, tx),
+            Key::Down | Key::Up if count > 0 => {
+                let step = if event.key == Key::Down { 1 } else { count - 1 };
+                palette.at = (at + step) % count;
+                tx.scroll_into_view(row_key(palette.at));
             }
-            _ if event.is_command('k') => {
-                self.palette = None;
-                return true;
-            }
-            Key::Enter => {
-                self.take(at, tx);
-                return true;
-            }
-            Key::Down if count > 0 => (at + 1) % count,
-            Key::Up if count > 0 => (at + count - 1) % count,
-            // The other places of the window are covered, and their keys rest.
-            _ => return keys::command(event).is_some(),
-        };
-        if let Some(palette) = &mut self.palette {
-            palette.at = to;
+            // The rest is for the field. What the window does by a key rests while it is covered.
+            _ => match keys::command(event) {
+                Some(Command::Close | Command::Palette) => self.palette = None,
+                _ => return false,
+            },
         }
-        tx.scroll_into_view(row_key(to));
         true
     }
 }
@@ -393,7 +394,7 @@ fn row_key(index: usize) -> String {
 /// The palette over the window, if it is open.
 pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
     let palette = state.palette.as_ref()?;
-    let entries = found(state, &palette.edit.text);
+    let entries = &palette.found;
     let width = WIDE.min(look.width - 32.0);
     let top = (look.height * 0.12).clamp(16.0, 120.0);
     #[expect(clippy::cast_precision_loss, reason = "a few rows")]
@@ -421,6 +422,8 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
                 .caret_color(look.scheme.primary)
                 .no_focus_ring()
                 .role("combobox")
+                .expanded(true)
+                .controls("palette/list")
                 .active_descendant(row_key(palette.at))
                 .min_w(0.0)
                 .grow(1.0)
@@ -428,8 +431,10 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
                     &mut state.palette.get_or_insert_with(Palette::default).edit
                 })
                 .on_input_change(|state: &mut State, tx: &mut Tx| {
-                    if let Some(palette) = &mut state.palette {
+                    if let Some(mut palette) = state.palette.take() {
+                        palette.found = found(state, &palette.edit.text);
                         palette.at = 0;
+                        state.palette = Some(palette);
                     }
                     tx.scroll_into_view(row_key(0));
                 }),
@@ -451,9 +456,9 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
     } else {
         rows.children(
             entries
-                .into_iter()
+                .iter()
                 .enumerate()
-                .map(|(index, entry)| row(state, look, index, palette.at, entry)),
+                .map(|(index, entry)| row(state, look, index, index == palette.at, entry)),
         )
     };
     let panel = rune::col()
@@ -473,11 +478,10 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
     Some(panel)
 }
 
-fn row(state: &State, look: &Look, index: usize, at: usize, entry: Entry) -> El {
+fn row(state: &State, look: &Look, index: usize, chosen: bool, entry: &Entry) -> El {
     let surface = look.raised();
     let (ink, quiet) = (look.scheme.on_surface, look.scheme.on_surface_variant);
     let fill = |share: f32| states::layer(surface, ink, share);
-    let chosen = index == at;
     let sign = match &entry.sign {
         Sign::Icon(icon) => rune::icon(icon, 18.0).color(quiet),
         Sign::Picture(url, mode) => thumbnail(state, look, url, [28.0, 28.0], *mode).radius(6.0),
@@ -501,13 +505,13 @@ fn row(state: &State, look: &Look, index: usize, at: usize, entry: Entry) -> El 
         .a11y_selected(chosen)
         .on_press(move |state: &mut State, tx: &mut Tx| state.take(index, tx))
         .child(sign)
-        .child(line(entry.name, type_scale::BODY_MEDIUM, ink).shrink());
+        .child(line(&*entry.name, type_scale::BODY_MEDIUM, ink).shrink());
     if chosen {
         row = row.fill(fill(0.09));
     }
     row = row.child(rune::row().grow(1.0));
     if !entry.detail.is_empty() {
-        row = row.child(line(entry.detail, type_scale::BODY_SMALL, quiet).max_w(200.0));
+        row = row.child(line(&*entry.detail, type_scale::BODY_SMALL, quiet).max_w(200.0));
     }
     if !entry.keys.is_empty() {
         row = row.child(keycap(look, entry.keys));
@@ -630,6 +634,21 @@ mod tests {
             theme.clone_into(&mut view.settings.theme);
             crate::scenes::put(&mut state, unmuze_link::protocol::Event::Settings(view));
             assert!(!has(&state, name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_keys_beside_a_page_go_there() {
+        for page in Page::ALL {
+            let mut state = full();
+            state.page = page;
+            for entry in commands(&state) {
+                if let Does::Go(to) = entry.does {
+                    assert_eq!(keys::written(entry.keys), Some(Command::Go(to)));
+                } else {
+                    assert_eq!(entry.keys, "", "{}", entry.name);
+                }
+            }
         }
     }
 
