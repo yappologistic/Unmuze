@@ -69,6 +69,12 @@ test "a wrong field gets its default and leaves the others alone" {
     assert other.theme == "dark" && other.default_format == .Audio && other.platform_defaults.you_tube == PlatformDefault { mode: .Audio, quality: "audio-wav" }
 }
 
+test "each switch and each platform is read by its own name" {
+    let usual = std.json.encode(default_settings(HOME))
+    let other = usual.replace("true", "?").replace("false", "true").replace("?", "false").replace("\"video\"", "\"audio\"").replace("\"best\"", "\"balanced\"")
+    assert std.json.encode(read_settings(other, "/x")?) == other && other != usual
+}
+
 test "a damaged file is noticed" {
     for text in ["", "{ not valid json", "[]", "null", "{\"theme\":\"dark\""] {
         assert (try read_settings(text, HOME)).is_err()
