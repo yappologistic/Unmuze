@@ -117,7 +117,7 @@ pub(crate) fn live_progress(look: &Look, label: &str, fraction: &Live<f32>) -> E
 pub(crate) fn working(look: &Look, label: &str) -> El {
     // Two of the same after each other, so that the second is where the first was when it starts
     // again.
-    let half = |()| {
+    let half = || {
         rune::row()
             .w_frac(0.5)
             .h(TRACK)
@@ -127,7 +127,7 @@ pub(crate) fn working(look: &Look, label: &str) -> El {
     let parts = rune::row()
         .w_frac(2.0)
         .h(TRACK)
-        .children([(), ()].map(half))
+        .children([half(), half()])
         .looping(pass.easing(Easing::Linear).fps(30.0));
     track(look, label).child(parts)
 }
