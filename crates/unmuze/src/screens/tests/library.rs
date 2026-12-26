@@ -1,5 +1,7 @@
 //! The library: its filters, its keys and what leaves it.
 
+use unmuze_link::protocol::{Library, Platform};
+
 use super::*;
 
 #[test]
@@ -330,5 +332,24 @@ fn the_library_is_only_cleared_after_a_yes() {
         let mut runtime = open("library-clear", (1120.0, 900.0));
         runtime.click(answer);
         assert_eq!(sent(&runtime), then);
+    }
+}
+
+/// Its last record can be gone, and what is not shown could not be taken back.
+#[test]
+fn a_filter_that_holds_is_shown_also_where_nothing_is_left_to_choose() {
+    for holds in [false, true] {
+        let mut runtime = open("library", (1120.0, 760.0));
+        let mut library = Library::clone(&runtime.state.core.library);
+        library.platforms.truncate(1);
+        library.from_playlists = 0;
+        library.filter.platform = holds.then_some(Platform::TikTok);
+        library.filter.playlist = holds.then_some(true);
+        hear(&mut runtime, Event::Library(library));
+        runtime.click("filter");
+        settle(&mut runtime);
+        for key in ["platform/0", "saves/0"] {
+            assert_eq!(by_key(&runtime, key).is_some(), holds, "{key}");
+        }
     }
 }

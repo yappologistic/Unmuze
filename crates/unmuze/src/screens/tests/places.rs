@@ -2,7 +2,7 @@
 
 use crate::theme::ratio;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rune::rune_json::Value;
 
@@ -499,5 +499,56 @@ fn what_floats_has_a_line_around_it() {
         });
         let line = panel.expect("a line").border_color.unwrap();
         assert!(ratio(line, look.raised()) > 1.1, "{dark}");
+    }
+}
+
+#[test]
+fn a_switch_slides_and_with_less_motion_it_does_not() {
+    for (chosen, slides) in [("full", true), ("reduced", false)] {
+        let mut runtime = open("settings", (1120.0, 2400.0));
+        *runtime.state.settings.section() = Section::Downloads;
+        let mut view = scenes::settings();
+        chosen.clone_into(&mut view.settings.appearance.motion);
+        hear(&mut runtime, Event::Settings(view));
+        settle(&mut runtime);
+        runtime.click("metadata");
+        let [left, top, _, height] = by_key(&runtime, "metadata").unwrap().rect;
+        let mut seen = BTreeSet::new();
+        for _ in 0..30 {
+            runtime.frame(1.0 / 60.0);
+            let handle = |one: &ElementInfo| {
+                let [_, y, width, _] = one.rect;
+                (width - 14.0).abs() < 0.01 && (top..top + height).contains(&y)
+            };
+            let elements = runtime.elements();
+            let [x, ..] = elements.iter().find(|one| handle(one)).unwrap().rect;
+            seen.insert(format!("{:.0}", x - left));
+        }
+        assert_eq!(seen.len() > 3, slides, "{chosen}: {seen:?}");
+        assert!(seen.contains("3"), "{chosen}: {seen:?}");
+    }
+}
+
+/// What is held in sight beside a long list, but does not fit, could never be reached.
+#[test]
+fn the_form_of_a_playlist_stays_in_sight_only_where_all_of_it_fits() {
+    for height in [560.0, 640.0, 700.0, 760.0] {
+        for more in [false, true] {
+            let mut runtime = open("playlist", (1120.0, height));
+            runtime.state.pages.further = more;
+            runtime.invalidate();
+            settle(&mut runtime);
+            let top = |runtime: &Runtime<State>| by_key(runtime, "mode").unwrap().rect[1];
+            let before = top(&runtime);
+            runtime.wheel(400.0, 400.0, -200.0);
+            settle(&mut runtime);
+            let stays = before - top(&runtime) < 40.0;
+            assert_eq!(stays, height >= 700.0 && !more, "{height}, {more}");
+            if stays {
+                let [_, y, _, own] = by_key(&runtime, "further").unwrap().rect;
+                let [_, foot, _, _] = by_key(&runtime, "act").unwrap().rect;
+                assert!(y + own <= foot, "{y} + {own} over {foot} at {height}");
+            }
+        }
     }
 }
