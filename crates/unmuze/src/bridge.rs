@@ -384,11 +384,31 @@ impl Shared {
             let shared = Arc::clone(self);
             let hand = thread::Builder::new().name("host".to_owned());
             if hand.spawn(move || shared.work()).is_err() {
-                lock(&self.work).hands -= 1;
-                lock(&self.work).stops.remove(&ticket);
-                lock(&self.work).waiting.retain(|job| job.ticket != ticket);
-                self.answer(ticket, failed("The system has no room for another task."));
+                self.lose_hand();
             }
+        }
+    }
+
+    /// A hand that was counted did not start. The others do its work; without any, what waits
+    /// would wait for good.
+    fn lose_hand(&self) {
+        let left = {
+            let mut work = lock(&self.work);
+            work.hands -= 1;
+            if work.hands > 0 {
+                return;
+            }
+            let left = std::mem::take(&mut work.waiting);
+            for job in &left {
+                work.stops.remove(&job.ticket);
+            }
+            left
+        };
+        for job in left {
+            self.answer(
+                job.ticket,
+                failed("The system has no room for another task."),
+            );
         }
     }
 

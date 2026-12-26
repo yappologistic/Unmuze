@@ -1,5 +1,6 @@
 use super::*;
-use unmuze_link::protocol::{Draft, Notice, Progress, Queue};
+use unmuze_link::State;
+use unmuze_link::protocol::{Download, Draft, Library, Notice, Progress, Queue};
 
 fn progress(id: &str, fraction: f64) -> Event {
     Event::Progress(Progress {
@@ -59,6 +60,65 @@ fn a_sleeping_window_keeps_only_the_newest() {
     let notices = left((0..100).map(notice).chain([draft("x")]));
     assert_eq!(notices.len(), MAX_NOTICES + 1);
     assert_eq!(notices[0], notice(100 - MAX_NOTICES));
+}
+
+/// Whatever the core says, a window that looks now and then knows in the end what one knows that
+/// looks every time, and what waits for it stays small.
+#[test]
+fn a_window_that_sleeps_misses_nothing() {
+    let mut seed = 0x9e37_79b9_u64;
+    let mut pick = |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        usize::try_from(seed % below).unwrap()
+    };
+    for _ in 0..500 {
+        let (mut awake, mut asleep) = (State::default(), State::default());
+        let mut inbox = Inbox::default();
+        for step in 0..60_u32 {
+            let id = ["a", "b", "c", "d"][pick(4)];
+            let event = match pick(7) {
+                0 => Event::Queue(Queue {
+                    items: ["a", "b", "c"]
+                        .into_iter()
+                        .filter(|_| pick(3) > 0)
+                        .map(|id| Download {
+                            id: id.into(),
+                            ..Download::default()
+                        })
+                        .collect(),
+                    fraction: step.into(),
+                    ..Queue::default()
+                }),
+                1 => draft(&step.to_string()),
+                2 => Event::Library(Library {
+                    total: step,
+                    ..Library::default()
+                }),
+                _ => Event::Progress(Progress {
+                    total: step.into(),
+                    ..match progress(id, step.into()) {
+                        Event::Progress(progress) => progress,
+                        _ => unreachable!("it is a step"),
+                    }
+                }),
+            };
+            awake.apply(event.clone());
+            inbox.push(Item::Incoming(Incoming::Event(event)));
+            // Three sections and a step for each of four rows.
+            assert!(inbox.items.len() <= 7);
+            if pick(20) == 0 || step == 59 {
+                for item in inbox.items.drain(..) {
+                    let Item::Incoming(Incoming::Event(event)) = item else {
+                        unreachable!("only events went in")
+                    };
+                    asleep.apply(event);
+                }
+                assert_eq!(asleep, awake);
+            }
+        }
+    }
 }
 
 #[test]
@@ -327,6 +387,37 @@ mod live {
         assert_eq!((work.hands, work.waiting.len()), (MAX_HANDS, MAX_WAITING));
         drop(work);
         assert!(rig.told(r#""id":499,"#).contains("too busy"));
+    }
+
+    #[test]
+    fn a_hand_that_does_not_start_leaves_its_job_to_the_others_or_answers() {
+        let rig = Rig::new("hands", "cat > in");
+        let round = rig.shared().round.load(Ordering::SeqCst);
+        let mut work = lock(&rig.shared().work);
+        work.hands = 2;
+        for id in [1, 2] {
+            let (ticket, cancel) = (Ticket { round, id }, Cancel::default());
+            work.stops.insert(ticket, cancel.clone());
+            work.waiting.push_back(Job {
+                ticket,
+                call: HostCall::Copy {
+                    text: String::new(),
+                },
+                cancel,
+            });
+        }
+        drop(work);
+        rig.shared().lose_hand();
+        assert_eq!(lock(&rig.shared().work).waiting.len(), 2);
+        rig.shared().lose_hand();
+        let work = lock(&rig.shared().work);
+        assert_eq!(
+            (work.hands, work.waiting.len(), work.stops.len()),
+            (0, 0, 0)
+        );
+        drop(work);
+        let heard = rig.told(r#""id":2,"#);
+        assert_eq!(heard.matches("no room").count(), 2, "{heard}");
     }
 
     #[test]
