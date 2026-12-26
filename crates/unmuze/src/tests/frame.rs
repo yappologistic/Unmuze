@@ -446,25 +446,26 @@ fn a_page_fades_away_under_the_glass_and_nowhere_else() {
 #[test]
 fn the_window_starts_with_the_look_of_a_new_installation() {
     let core = include_str!("../../../../core/settings.blood");
-    let from = core.split("fn default_appearance()").nth(1).unwrap();
-    let from = from.split("\n}").next().unwrap();
     let own = crate::theme::appearance();
+    // The usual one of some words stands first, and that of a number between its two ends.
     for (name, value) in [
-        ("glass", own.glass.to_string()),
-        ("scale", own.scale.to_string()),
-        ("labels", own.labels.to_string()),
-        ("style", format!("{:?}", own.style)),
-        ("contrast", format!("{:?}", own.contrast)),
-        ("motion", format!("{:?}", own.motion)),
-        ("density", format!("{:?}", own.density)),
-        ("start_page", format!("{:?}", own.start_page)),
-        ("backdrop", format!("{:?}", own.backdrop)),
-        ("navigation", format!("{:?}", own.navigation)),
+        ("style", own.style),
+        ("contrast", own.contrast),
+        ("motion", own.motion),
+        ("density", own.density),
+        ("startPage", own.start_page),
+        ("backdrop", own.backdrop),
+        ("navigation", own.navigation),
     ] {
-        let line = format!("\n        {name}: {value},");
-        assert!(from.contains(&line), "{line}");
+        let line = format!("one_of(look, \"{name}\", [\"{value}\"");
+        assert!(core.contains(&line), "{line}");
     }
-    assert!(core.contains(&format!("\"{}\"", own.accent)));
+    for (name, low, value) in [("glass", 0, own.glass), ("scale", 80, own.scale)] {
+        let line = format!("count_in(look, \"{name}\", {low}, {value}, ");
+        assert!(core.contains(&line), "{line}");
+    }
+    assert!(core.contains(&format!("bool_at(look, \"labels\") ?? {}", own.labels)));
+    assert!(core.contains(&format!("ACCENT: str = \"{}\"", own.accent)));
 }
 
 /// The menu of a row goes with the row. Were it still open for the window, Escape would not reach
