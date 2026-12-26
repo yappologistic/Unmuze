@@ -43,7 +43,7 @@ pub(super) fn heading(look: &Look, title: &str, count: usize, end: impl Into<Opt
 /// The font of figures: each is as wide as any other, so that they stand below each other and
 /// stay in their place while they change.
 pub(super) fn figures(font: TextStyle) -> TextStyle {
-    font.features("tnum")
+    font.features("'tnum' 1")
 }
 
 pub(super) fn number(text: impl Into<String>, ink: Color) -> El {
@@ -62,7 +62,33 @@ pub(super) fn plain(label: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use rune::{Cx, Env, Runtime};
+
     use super::*;
+
+    /// They would dance under each other while a download runs.
+    #[test]
+    fn every_figure_is_as_wide_as_any_other() {
+        fn view(font: &TextStyle, _: &mut Cx<TextStyle>) -> El {
+            let row =
+                |figure: u32| line(figure.to_string().repeat(8), figures(*font), Color::BLACK);
+            rune::col().items_start().children((0..10).map(row))
+        }
+        for font in [type_scale::SECOND, type_scale::META] {
+            let mut runtime = Runtime::new(font, view, (400.0, 400.0), Env::new(false, 1.0));
+            runtime.frame(0.0);
+            let texts = runtime
+                .elements()
+                .into_iter()
+                .filter(|element| element.text.is_some());
+            let widths: Vec<f32> = texts.map(|text| text.rect[2]).collect();
+            assert_eq!(widths.len(), 10);
+            assert!(
+                widths.iter().all(|width| (width - widths[0]).abs() < 0.01),
+                "{widths:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_column_has_no_dots() {
