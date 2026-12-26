@@ -417,3 +417,53 @@ fn a_menu_goes_with_its_row_and_the_keyboard_stays() {
     let focused = elements.iter().find(|el| el.focused);
     assert_eq!(focused.and_then(|el| el.key.as_deref()), Some("places/1"));
 }
+
+/// Seconds go by, and the window is drawn as it wants to be.
+fn wait(window: &mut Runtime<State>, seconds: u32) {
+    for _ in 0..seconds * 10 {
+        window.frame(0.1);
+    }
+}
+
+/// Nobody has to be quick to press the button on it or to read it to its end
+/// (<https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html>).
+#[test]
+fn a_message_stays_while_it_is_pointed_at_or_has_the_keyboard() {
+    for keyboard in [false, true] {
+        let mut window = window(SIZES[0], false, settings);
+        window.update(|state, tx| state.say("No.", tx));
+        rest(&mut window);
+        let [x, y, width, height] = rect(&window, "message");
+        if keyboard {
+            window.update(|_, tx| tx.focus("message/dismiss", true));
+        } else {
+            window.pointer_move(x + width * 0.3, y + height * 0.5);
+        }
+        wait(&mut window, 30);
+        assert!(window.state.notice_shown, "keyboard {keyboard}");
+        if keyboard {
+            window.update(|_, tx| tx.focus("places/0", true));
+        } else {
+            window.pointer_move(x, 10.0);
+        }
+        wait(&mut window, 6);
+        assert!(!window.state.notice_shown, "keyboard {keyboard}");
+        assert_eq!(window.next_wake(), None);
+    }
+}
+
+/// It is the only way back. When something else is changed there is none, and it goes.
+#[test]
+fn the_way_back_from_a_reset_stays_until_it_is_taken_or_gone() {
+    let after = |then: fn(&mut State)| {
+        let mut window = window(SIZES[0], false, settings);
+        window.update(|state, tx| state.reset(SettingsPart::Appearance, tx));
+        wait(&mut window, 60);
+        assert!(window.state.notice_shown && window.state.can_undo());
+        assert_eq!(window.next_wake(), None, "and nothing waits for it");
+        window.update(|state, _| then(state));
+        assert!(!window.state.notice_shown && !window.state.can_undo());
+    };
+    after(State::undo);
+    after(State::fold);
+}

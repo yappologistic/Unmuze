@@ -188,6 +188,8 @@ fn snackbar(state: &State, look: &Look) -> El {
         .raise()
         .transition(Transition::opacity().combined(Transition::offset(0.0, 16.0)))
         .motion(look.motion.fast_spatial)
+        .on_hover_change(State::hold_notice)
+        .on_focus_within_change(State::hold_notice)
         .child(
             words(text, type_scale::BODY_MEDIUM, ink)
                 .max_lines(2)

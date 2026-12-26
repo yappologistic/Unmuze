@@ -423,6 +423,8 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
                 .caret_color(look.scheme.primary)
                 .no_focus_ring()
                 .role("combobox")
+                .expanded(true)
+                .controls("palette/list")
                 .active_descendant(row_key(palette.at))
                 .min_w(0.0)
                 .grow(1.0)
