@@ -579,7 +579,9 @@ fn explain(url: &str, error: &ureq::Error) -> String {
             ErrorKind::TimedOut | ErrorKind::WouldBlock => silent(&host),
             ErrorKind::ConnectionRefused
             | ErrorKind::NetworkUnreachable
-            | ErrorKind::HostUnreachable => unreachable_host(&host),
+            | ErrorKind::NetworkDown
+            | ErrorKind::HostUnreachable
+            | ErrorKind::AddrNotAvailable => unreachable_host(&host),
             _ => broke_off(url),
         },
         _ => broke_off(url),
