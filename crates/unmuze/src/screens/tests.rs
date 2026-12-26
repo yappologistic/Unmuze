@@ -46,6 +46,12 @@ fn hear(runtime: &mut Runtime<State>, event: Event) {
     runtime.frame(1.0 / 60.0);
 }
 
+fn focused(runtime: &Runtime<State>) -> String {
+    let mut elements = runtime.elements().into_iter();
+    let focused = elements.find(|element| element.focused);
+    focused.and_then(|element| element.key).unwrap_or_default()
+}
+
 fn press(runtime: &mut Runtime<State>, key: Key) {
     let mods = Mods {
         cmd: matches!(key, Key::Command(_)),
@@ -430,12 +436,28 @@ fn the_line_below_the_head_is_there_as_soon_as_something_is_above_it() {
 
 #[test]
 fn a_link_that_is_cleared_leaves_the_keyboard_in_its_field() {
-    let mut runtime = open("download-typed", (1120.0, 760.0));
-    runtime.click("clear");
-    settle(&mut runtime);
-    assert_eq!(sent(&runtime), [Msg::ClearDraft]);
-    assert_eq!(runtime.state.pages.link.text(), "");
-    assert!(by_key(&runtime, "link").unwrap().focused);
+    for (scene, button) in [("download-video", "clear"), ("download-failed", "another")] {
+        let mut runtime = open(scene, (1120.0, 760.0));
+        runtime.update(|_, tx| tx.focus(button, true));
+        settle(&mut runtime);
+        assert_eq!(focused(&runtime), button);
+        press(&mut runtime, Key::Enter);
+        settle(&mut runtime);
+        assert_eq!(sent(&runtime), [Msg::ClearDraft]);
+        assert_eq!(runtime.state.pages.link.text(), "");
+        assert_eq!(focused(&runtime), "link", "{scene}");
+    }
+}
+
+#[test]
+fn one_download_is_not_stopped_like_many() {
+    for (active, said) in [(1, "Stop the download?"), (2, "Stop all 2 downloads?")] {
+        let mut runtime = open("queue", (1120.0, 760.0));
+        hear(&mut runtime, Event::Queue(scenes::running(active)));
+        runtime.update(|state, _| super::queue::ask_to_stop(state));
+        settle(&mut runtime);
+        assert!(texts(&runtime).contains(&said.into()), "{said}");
+    }
 }
 
 /// Its own cross does the same.

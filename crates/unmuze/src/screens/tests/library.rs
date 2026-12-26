@@ -115,12 +115,6 @@ fn what_has_no_room_beside_the_other_facts_is_left_out() {
     assert!(playlist(&line(&runtime)));
 }
 
-fn focused(runtime: &Runtime<State>) -> String {
-    let mut elements = runtime.elements().into_iter();
-    let focused = elements.find(|element| element.focused);
-    focused.and_then(|element| element.key).unwrap_or_default()
-}
-
 #[test]
 fn arrows_pick_a_record_in_a_list_and_in_tiles() {
     for (scene, keys, end) in [
