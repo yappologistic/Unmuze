@@ -47,7 +47,7 @@ pub fn read_msg(line: str) -> Option<Msg> {
             dates: named(text_of(n, "dates"), [DateRange.All, .Today, .Week, .Month])?,
             grouping: named(text_of(n, "grouping"), [Grouping.None, .Date, .Platform, .Playlist])?,
         })
-        "setSettings" => .SetSettings(settings_over(default_settings(""), n))
+        "setSettings" => .SetSettings(settings_from(n, ""))
         "resetPart" => .ResetPart(named(text_of(n, "part"), [SettingsPart.Appearance, .Downloads])?)
         "host" => .Host { id: whole_at(n, "id")?, reply: read_reply(n.get("reply")?)? }
         _ => return .None
@@ -96,59 +96,6 @@ priv fn read_reply(reply: std.json.DocNode) -> Option<HostReply> {
     })
 }
 
-/// `old`, and in place of each value the one in `n` if that is of the same kind.
-pub fn settings_over(old: Settings, n: std.json.DocNode) -> Settings {
-    let look = old.appearance.clone()
-    let each = old.platform_defaults.clone()
-    let new = Settings {
-        theme: str_at(n, "theme") ?? old.theme,
-        default_output_folder: str_at(n, "defaultOutputFolder") ?? old.default_output_folder,
-        default_format: mode_at(n, "defaultFormat") ?? old.default_format,
-        default_quality: str_at(n, "defaultQuality") ?? old.default_quality,
-        playlist_concurrency: count_at(n, "playlistConcurrency") ?? old.playlist_concurrency,
-        playlist_folder_mode: bool_at(n, "playlistFolderMode") ?? old.playlist_folder_mode,
-        keep_history: bool_at(n, "keepHistory") ?? old.keep_history,
-        auto_check: bool_at(n, "autoCheck") ?? old.auto_check,
-        file_name_pattern: str_at(n, "fileNamePattern") ?? old.file_name_pattern,
-        playlist_numbers: bool_at(n, "playlistNumbers") ?? old.playlist_numbers,
-        embed_metadata: bool_at(n, "embedMetadata") ?? old.embed_metadata,
-        embed_thumbnail: bool_at(n, "embedThumbnail") ?? old.embed_thumbnail,
-        check_updates: bool_at(n, "checkUpdates") ?? old.check_updates,
-        ..old.clone()
-    }
-    if n.get("platformDefaults") is .Some(p) {
-        new.platform_defaults = PlatformDefaults {
-            you_tube: default_over(each.you_tube, p.get("youTube")),
-            sound_cloud: default_over(each.sound_cloud, p.get("soundCloud")),
-            tik_tok: default_over(each.tik_tok, p.get("tikTok")),
-            instagram: default_over(each.instagram, p.get("instagram")),
-            twitter: default_over(each.twitter, p.get("twitter")),
-            pinterest: default_over(each.pinterest, p.get("pinterest")),
-        }
-    }
-    if n.get("appearance") is .Some(a) {
-        new.appearance = Appearance {
-            accent: str_at(a, "accent") ?? look.accent,
-            style: str_at(a, "style") ?? look.style,
-            contrast: str_at(a, "contrast") ?? look.contrast,
-            glass: count_at(a, "glass") ?? look.glass,
-            motion: str_at(a, "motion") ?? look.motion,
-            density: str_at(a, "density") ?? look.density,
-            scale: count_at(a, "scale") ?? look.scale,
-            start_page: str_at(a, "startPage") ?? look.start_page,
-            backdrop: str_at(a, "backdrop") ?? look.backdrop,
-            navigation: str_at(a, "navigation") ?? look.navigation,
-            labels: bool_at(a, "labels") ?? look.labels,
-        }
-    }
-    new
-}
-
-priv fn default_over(old: PlatformDefault, saved: Option<std.json.DocNode>) -> PlatformDefault {
-    let .Some(n) = saved else { return old.clone() }
-    PlatformDefault { mode: mode_at(n, "mode") ?? old.mode, quality: str_at(n, "quality") ?? old.quality }
-}
-
 priv fn str_at(n: std.json.DocNode, key: str) -> Option<str> { n.get(key)?.as_str() }
 
 pub fn bool_at(n: std.json.DocNode, key: str) -> Option<bool> { n.get(key)?.as_bool() }
@@ -160,10 +107,7 @@ priv fn small_at(n: std.json.DocNode, key: str) -> Option<u32> {
     if x > std.u32.MAX.to_u64() { .None } else { .Some(x.to_u32()) }
 }
 
-/// Of a file that somebody may have written by hand: out of range it becomes the nearest end.
-priv fn count_at(n: std.json.DocNode, key: str) -> Option<u32> { .Some((number_of(n, key)? + 0.5).to_u32()) }
-
-priv fn mode_at(n: std.json.DocNode, key: str) -> Option<Mode> { named(text_of(n, key), [Mode.Audio, .Video]) }
+pub fn mode_at(n: std.json.DocNode, key: str) -> Option<Mode> { named(text_of(n, key), [Mode.Audio, .Video]) }
 
 /// The one of `all` that is called `name` in the lines.
 pub fn named<T: std.Json + std.Clone>(name: str, all: [T]) -> Option<T> {

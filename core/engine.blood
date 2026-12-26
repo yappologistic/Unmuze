@@ -356,8 +356,8 @@ fn Engine.message(mut e: Engine, move m: Msg) {
         }
         .RefreshLibrary => e.look_for_files()
         .SetSettings(s) => {
-            let next = normal_settings(move s, e.hello.download_dir)
-            e.use_settings(move next)
+            if s.default_output_folder.is_empty() { s.default_output_folder = e.hello.download_dir.clone() }
+            e.use_settings(move s)
         }
         .ResetSettings => e.use_settings(default_settings(e.hello.download_dir))
         .ResetPart(part) => e.use_settings(reset_part(e.settings, part, e.hello.download_dir))

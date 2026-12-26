@@ -7,8 +7,8 @@ test "a new installation has safe settings" {
     assert s.default_format == .Audio && s.default_quality == "best" && s.keep_history && s.auto_check && s.playlist_concurrency == 2
     assert s.default_output_folder == HOME && s.platform_defaults.sound_cloud.mode == .Audio
     assert s.platform_defaults.instagram.mode == .Video && s.platform_defaults.pinterest.mode == .Video
-    // The defaults are in order themselves, and an empty file means the same.
-    assert normal_settings(s.clone(), HOME) == s && read_settings("{}", HOME)? == s
+    // An empty file means the same, and so does the written file.
+    assert read_settings("{}", HOME)? == s && read_settings(write_settings(s), "/x")? == s
 }
 
 test "settings of 0.5 are all kept" {
@@ -91,8 +91,7 @@ test "any settings survive being put in order, saved and read" (seed: u64, mut t
     wild.appearance.accent = "#${t.utf8(6)}"
     wild.appearance.scale = t.uint_span(0, 400).to_u32()
     wild.appearance.glass = t.uint_span(0, 400).to_u32()
-    let s = normal_settings(wild, HOME)
-    assert normal_settings(s.clone(), HOME) == s
+    let s = read_settings(write_settings(wild), HOME)?
     let saved = write_settings(s)
     let back = read_settings(saved, "/elsewhere")?
     assert back == s

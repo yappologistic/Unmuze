@@ -56,7 +56,7 @@ test "a saved file and an answer of any shape are read or refused" (seed: u64) {
             let l = library_view(records, Filter { platform: .None, mode: .None, playlist: .None, dates: .All, grouping: .Date, query: "" }, Set.new<str>(), 1_700_000_000_000, 60)
             assert l.shown == l.total && l.audio + l.video == l.total
         }
-        if (try read_settings(text, "/music")) is .Ok(s) { assert normal_settings(s.clone(), "/music") == s && read_settings(write_settings(s), "/x")? == s }
+        if (try read_settings(text, "/music")) is .Ok(s) { assert read_settings(write_settings(s), "/x")? == s }
         if (try read_release(text)) is .Ok(r) { assert is_newer("99.0.0", r.version) }
         for list in [false, true] {
             let link = Link { url: "https://www.youtube.com/watch?v=a", platform: .YouTube, playlist: list, video: "" }
