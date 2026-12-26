@@ -13,14 +13,13 @@ mod switch;
 
 pub(crate) use ask::ask;
 pub(crate) use button::{Button, Kind};
-pub(crate) use choice::{MENUS, Segments, Select, check};
+pub(crate) use choice::{MENUS, check, opened, segments, select};
 pub(crate) use field::{LONGEST, TextField};
 pub(crate) use page::{EDGE, Frame, HEAD};
-pub(crate) use row::{OUT, Row, list_row, part, section};
+pub(crate) use row::{OUT, Row, list_row, part};
 pub(crate) use setup::{renewal, setup};
 pub(crate) use show::{
-    COMMAND, badge, hairline, keycap, live_progress, mark, placeholder, progress, skeleton,
-    spinner, thumbnail, working,
+    COMMAND, hairline, keycap, live_progress, mark, progress, skeleton, spinner, thumbnail, working,
 };
 pub(crate) use switch::switch;
 
@@ -54,18 +53,50 @@ pub(crate) fn is_low(look: &Look) -> bool {
     look.height < 480.0
 }
 
+/// Things beside each other, `gap` points apart.
+pub(crate) fn beside(gap: f32) -> El {
+    rune::row().gap(gap).items_center()
+}
+
+/// Things below each other over the whole width, `gap` points apart.
+pub(crate) fn below(gap: f32) -> El {
+    rune::col().w_full().gap(gap)
+}
+
+/// `el` lies over all of what it is in.
+pub(crate) fn over_all(el: El) -> El {
+    el.pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+}
+
+/// `el` takes the room that the others beside it leave.
+pub(crate) fn rest(el: El) -> El {
+    el.min_w(0.0).grow(1.0)
+}
+
+/// The colour of words that hold, and the quieter one of those that do not.
+pub(crate) fn ink(look: &Look, holds: bool) -> Color {
+    if holds {
+        look.scheme.on_surface
+    } else {
+        look.scheme.on_surface_variant
+    }
+}
+
 /// Text in one colour, cut with an ellipsis when there is no room.
 pub(crate) fn line(words: impl Into<String>, font: TextStyle, color: Color) -> El {
     rune::text(words.into()).font(font).color(color).truncate()
 }
 
+/// Text in one line that is never cut, and leaves it to others to give way.
+pub(crate) fn uncut(words: impl Into<String>, font: TextStyle, color: Color) -> El {
+    let words = rune::text(words.into()).font(font).color(color);
+    words.nowrap().shrink_by(0.0)
+}
+
 /// Text that takes as many lines as it needs.
 pub(crate) fn words(words: impl Into<String>, font: TextStyle, color: Color) -> El {
-    rune::text(words.into())
-        .font(font)
-        .color(color)
-        .wrap()
-        .min_w(0.0)
+    let words = rune::text(words.into()).font(font).color(color);
+    words.wrap().min_w(0.0)
 }
 
 /// A state layer that also works on a ground that shows what it lies on. The framework's gives an
@@ -111,6 +142,7 @@ pub(crate) const AROUND: f32 = 4.0;
 /// What opens at the control `key` and is closed by a press beside it: below it, or above where
 /// there is more room. What has no room in the window scrolls.
 pub(crate) fn popup(look: &Look, key: &str, align: Align, width: f32, inside: El) -> El {
+    let inside = inside.w_full().shrink().min_h(0.0);
     let panel = rune::col()
         .key(format!("{key}/list"))
         .anchored_fit(key, Side::Bottom, align, 4.0)
@@ -119,24 +151,16 @@ pub(crate) fn popup(look: &Look, key: &str, align: Align, width: f32, inside: El
         .radius(corner::MENU)
         .raise()
         .modal(true, |state: &mut State| state.menu = None)
-        .child(
-            inside
-                .w_full()
-                .shrink()
-                .min_h(0.0)
-                .scroll(ScrollSpec::default()),
-        );
+        .child(inside.scroll(ScrollSpec::default()));
     State::tie_menu(floating(panel, look, Elevation::Level2), key)
 }
 
 /// A line of a menu, `height` points high or more.
 pub(crate) fn menu_line(look: &Look, height: f32, fill: Color, ink: Color) -> El {
-    let line = rune::row()
+    let line = beside(12.0)
         .w_full()
         .min_h(height)
         .px(8.0)
-        .gap(12.0)
-        .items_center()
         .radius(shape::inside(corner::MENU, AROUND))
         .focusable(true);
     ring_inside(states(line, look, fill, ink), look)

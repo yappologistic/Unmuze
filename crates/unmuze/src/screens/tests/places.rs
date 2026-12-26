@@ -51,7 +51,7 @@ fn what_is_said_of_a_quality_of_a_playlist_is_not_cut() {
         let elements = runtime.elements();
         let shown = elements.iter().find(|el| el.text.as_deref() == Some(words));
         let shown = shown.unwrap_or_else(|| panic!("no {words}")).rect[2];
-        let whole = widths(type_scale::SECOND, vec![words.into()])[0];
+        let whole = widths(type_scale::SECOND, &[words])[0];
         assert!(shown >= whole, "{words} is {whole} wide and has {shown}");
     }
 }

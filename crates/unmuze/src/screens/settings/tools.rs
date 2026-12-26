@@ -8,7 +8,7 @@ use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{Button, Kind, Row, line, part, progress, words};
+use crate::widgets::{Button, Kind, Row, below, beside, line, part, progress, words};
 
 /// What yt-dlp and FFmpeg are doing.
 pub(super) fn view(state: &State, look: &Look) -> Vec<El> {
@@ -26,52 +26,49 @@ fn tool_row(look: &Look, tool: &Tool) -> El {
         "system" => ("From your system", quiet),
         _ => ("Missing", scheme.error),
     };
-    let name = if tool.version.is_empty() {
-        tool.name.clone()
-    } else {
-        format!("{} {}", tool.name, tool.version)
-    };
+    let name = format!("{} {}", tool.name, tool.version);
     let fine = tool.ready && tool.update.is_empty();
     let detail = if fine || tool.message.is_empty() {
         &tool.purpose
     } else {
         &tool.message
     };
-    let sign = if tool.ready {
-        rune::icon(&icons::CIRCLE_CHECK, 20.0).color(scheme.on_surface_variant)
+    let (sign, colour) = if tool.ready {
+        (&icons::CIRCLE_CHECK, quiet)
     } else {
-        rune::icon(&icons::CIRCLE_ALERT, 20.0).color(scheme.error)
+        (&icons::CIRCLE_ALERT, scheme.error)
     };
-    Row::new(look, format!("tool/{}", tool.name), name)
-        .detail(&**detail)
-        .lines(3)
-        .lead(sign)
-        .trail(line(source, type_scale::SECOND, ink))
-        .el()
+    Row {
+        lines: 3,
+        lead: Some(rune::icon(sign, 20.0).color(colour)),
+        trail: Some(line(source, type_scale::SECOND, ink)),
+        ..Row::new(
+            look,
+            &format!("tool/{}", tool.name),
+            [name.trim_end(), detail],
+        )
+    }
+    .el()
 }
+
+const GETS: &str = "Unmuze gets fixed versions and checks them before they run.";
 
 /// What both tools are doing, and the one thing to do about them. Ready ones can be fetched anew,
 /// but not while a download is `using` them.
 fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
-    let title = match &now.problem {
-        Some(problem) => problem.message.clone(),
-        None if now.message.is_empty() => "Not looked at yet".to_owned(),
-        None => now.message.clone(),
-    };
-    let detail = match &now.problem {
-        Some(problem) => problem.suggestion.clone(),
-        None if now.ready && using => {
-            "In use. They can be replaced after the downloads.".to_owned()
+    let (title, detail) = match (&now.problem, &*now.message) {
+        (Some(problem), _) => (&*problem.message, &*problem.suggestion),
+        (None, "") => ("Not looked at yet", GETS),
+        (None, message) if now.ready && using => {
+            let detail = "In use. They can be replaced after the downloads.";
+            (message, detail)
         }
-        None => "Unmuze gets fixed versions and checks them before they run.".to_owned(),
+        (None, message) => (message, GETS),
     };
-    let mut buttons = rune::row().gap(8.0).items_center();
+    let mut buttons = beside(8.0);
     if now.installing {
-        buttons = buttons.child(
-            Button::new(look, "tools/cancel", "Cancel")
-                .kind(Kind::Outlined)
-                .on_press(|state: &mut State| state.send(Msg::CancelInstall)),
-        );
+        let cancel = Kind::Outlined.button(look, "tools/cancel", "Cancel");
+        buttons = buttons.child(cancel.sends(Msg::CancelInstall));
     } else {
         let any = |has: fn(&Tool) -> bool| now.items.iter().any(has);
         let (label, kind) = if !now.ready {
@@ -83,63 +80,48 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
         } else {
             ("Install Unmuze's own", Kind::Outlined)
         };
+        let check = Kind::Text.button(look, "tools/check", "Check again");
+        let install = kind.button(look, "tools/install", label);
+        let install = install.icon(&icons::DOWNLOAD);
+        let install = install.disabled(now.checking || (now.ready && using));
         buttons = buttons
-            .child(
-                Button::new(look, "tools/check", "Check again")
-                    .kind(Kind::Text)
-                    .busy(now.checking)
-                    .on_press(|state: &mut State| state.send(Msg::CheckTools)),
-            )
-            .child(
-                Button::new(look, "tools/install", label)
-                    .kind(kind)
-                    .icon(&icons::DOWNLOAD)
-                    .disabled(now.checking || (now.ready && using))
-                    .on_press(|state: &mut State| state.send(Msg::InstallTools)),
-            );
+            .child(check.busy(now.checking).sends(Msg::CheckTools))
+            .child(install.sends(Msg::InstallTools));
     }
-    let bar = now
-        .installing
-        .then(|| progress(look, "Installing the tools", now.fraction));
-    let row = Row::new(look, "tools/state", title).detail(detail).lines(3);
-    if form(look) >= BESIDE {
-        row.trail(buttons).below(bar).el()
+    let installing = now.installing;
+    let bar = installing.then(|| progress(look, "Installing the tools", now.fraction));
+    let (trail, under) = if form(look) >= BESIDE {
+        (Some(buttons), bar)
     } else {
-        let below = rune::col().w_full().gap(12.0).children(bar).child(buttons);
-        row.below(below).el()
+        (None, Some(below(12.0).children(bar).child(buttons)))
+    };
+    Row {
+        lines: 3,
+        trail,
+        below: under,
+        ..Row::new(look, "tools/state", [title, detail])
     }
+    .el()
 }
 
-pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
+pub(super) fn updates(state: &State, look: &Look, settings: &mut Settings) -> Vec<El> {
     let scheme = &look.scheme;
     let now = &*state.core.update;
     let running = state.core.queue.active > 0;
     let mut rows = vec![update_row(look, now, running)];
     if !now.notes.is_empty() && now.stage == UpdateStage::Available {
-        let title = line(
-            format!("New in {}", now.version),
-            type_scale::SECTION,
-            scheme.on_surface,
-        );
+        let title = format!("New in {}", now.version);
+        let title = line(title, type_scale::SECTION, scheme.on_surface);
         let notes = words(&*now.notes, type_scale::TEXT, scheme.on_surface_variant);
-        rows.push(
-            rune::col()
-                .w_full()
-                .py(12.0)
-                .gap(4.0)
-                .child(title)
-                .child(notes.max_lines(12).selectable(true)),
-        );
+        let notes = notes.max_lines(12).selectable(true);
+        rows.push(below(4.0).py(12.0).child(title).child(notes));
     }
+    let title = "Look for a new version when Unmuze starts";
     rows.push(toggle(
         look,
-        [
-            "check-updates",
-            "Look for a new version when Unmuze starts",
-            "",
-        ],
-        settings.check_updates,
-        |settings, on| settings.check_updates = on,
+        settings,
+        ["check-updates", title, ""],
+        |all| &mut all.check_updates,
     ));
     vec![part(look, "Versions of Unmuze", rows)]
 }
@@ -147,58 +129,47 @@ pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> Vec<El
 /// The version, and the one thing to do about it. The queue is not kept over a restart, which is
 /// said while something in it is `running`.
 fn update_row(look: &Look, now: &Update, running: bool) -> El {
-    let check = |label| {
-        Button::new(look, "update/check", label)
-            .busy(now.stage == UpdateStage::Checking)
-            .on_press(|state: &mut State| state.send(Msg::CheckUpdate))
-    };
+    let filled = |key, label, icon| Kind::Filled.button(look, key, label).icon(icon);
     let button = match now.stage {
-        UpdateStage::Idle | UpdateStage::Checking | UpdateStage::Current => {
-            Some(check("Check for updates"))
-        }
-        UpdateStage::Failed => Some(check("Try again")),
-        UpdateStage::Available => {
-            let (label, icon) = if now.can_install {
-                ("Install", &icons::MONITOR_DOWN)
-            } else {
-                ("Open the page", &icons::EXTERNAL_LINK)
-            };
-            Some(
-                Button::new(look, "update/install", label)
-                    .kind(Kind::Filled)
-                    .icon(icon)
-                    .on_press(|state: &mut State| state.send(Msg::InstallUpdate)),
-            )
-        }
         UpdateStage::Downloading => None,
-        UpdateStage::Installed => Some(
-            Button::new(look, "update/restart", "Restart")
-                .kind(Kind::Filled)
-                .icon(&icons::ROTATE_CCW)
-                .on_press(|state: &mut State, tx: &mut Tx| {
-                    if let Some(bridge) = &state.bridge {
-                        bridge.relaunch(tx);
-                    }
-                }),
-        ),
+        UpdateStage::Available if now.can_install => {
+            Some(filled("update/install", "Install", &icons::MONITOR_DOWN))
+        }
+        UpdateStage::Available => Some(filled(
+            "update/install",
+            "Open the page",
+            &icons::EXTERNAL_LINK,
+        )),
+        UpdateStage::Installed => Some(filled("update/restart", "Restart", &icons::ROTATE_CCW)),
+        UpdateStage::Failed => Some(Button::new(look, "update/check", "Try again")),
+        _ => {
+            let check = Button::new(look, "update/check", "Check for updates");
+            Some(check.busy(now.stage == UpdateStage::Checking))
+        }
     };
-    let current = if now.current.is_empty() {
-        env!("CARGO_PKG_VERSION")
-    } else {
-        &*now.current
+    let stage = now.stage;
+    let press = move |state: &mut State, tx: &mut Tx| match (stage, &state.bridge) {
+        (UpdateStage::Installed, Some(bridge)) => bridge.relaunch(tx),
+        (UpdateStage::Installed, None) => {}
+        (UpdateStage::Available, _) => state.send(Msg::InstallUpdate),
+        _ => state.send(Msg::CheckUpdate),
     };
-    let detail = if running && now.stage == UpdateStage::Installed {
+    let current = match &*now.current {
+        "" => env!("CARGO_PKG_VERSION"),
+        current => current,
+    };
+    let detail = if running && stage == UpdateStage::Installed {
         "The new version is in place. Restarting stops the downloads that still run."
     } else if now.message.is_empty() {
         "Updates are signed, and checked before they are installed."
     } else {
         &*now.message
     };
-    let bar = (now.stage == UpdateStage::Downloading)
-        .then(|| progress(look, "Getting the update", now.fraction));
-    Row::new(look, "update", format!("Unmuze {current}"))
-        .detail(detail)
-        .trail(button)
-        .below(bar)
-        .el()
+    let bar = stage == UpdateStage::Downloading;
+    Row {
+        trail: button.map(|button| button.on_press(press)),
+        below: bar.then(|| progress(look, "Getting the update", now.fraction)),
+        ..Row::new(look, "update", [&format!("Unmuze {current}"), detail])
+    }
+    .el()
 }

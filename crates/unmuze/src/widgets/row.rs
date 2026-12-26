@@ -2,24 +2,9 @@
 
 use rune::El;
 
-use super::{hairline, layer, line, states, words};
+use super::{below, beside, hairline, layer, line, rest, states, words};
 use crate::theme::{Look, corner};
 use crate::type_scale;
-
-/// The heading over a list, with something at its end.
-pub(crate) fn section(look: &Look, title: &str, end: impl Into<Option<El>>) -> El {
-    rune::row()
-        .w_full()
-        .min_h(28.0)
-        .gap(12.0)
-        .items_center()
-        .child(
-            line(title, type_scale::SECTION, look.scheme.on_surface)
-                .role("heading")
-                .grow(1.0),
-        )
-        .children(end.into())
-}
 
 /// Points that the fill of a row goes past its text on both sides, so that the text of every row
 /// begins where the title of the page does.
@@ -54,83 +39,51 @@ pub(crate) fn part(look: &Look, title: &str, rows: impl IntoIterator<Item = El>)
 
 /// A row of a form: words, and at the right edge what is set or known.
 pub(crate) struct Row<'a> {
-    look: &'a Look,
-    key: String,
-    title: String,
-    detail: String,
-    lead: Option<El>,
-    trail: Option<El>,
-    below: Option<El>,
-    lines: usize,
+    pub(crate) look: &'a Look,
+    pub(crate) key: String,
+    pub(crate) title: &'a str,
+    pub(crate) detail: &'a str,
+    /// How many lines the detail may take before it is cut.
+    pub(crate) lines: usize,
+    pub(crate) lead: Option<El>,
+    pub(crate) trail: Option<El>,
+    /// Something under the words, over the width of the row.
+    pub(crate) below: Option<El>,
 }
 
 impl<'a> Row<'a> {
-    pub(crate) fn new(look: &'a Look, key: impl Into<String>, title: impl Into<String>) -> Self {
+    pub(crate) fn new(look: &'a Look, key: &str, [title, detail]: [&'a str; 2]) -> Self {
         Self {
             look,
-            key: key.into(),
-            title: title.into(),
-            detail: String::new(),
+            key: key.to_owned(),
+            title,
+            detail,
+            lines: 2,
             lead: None,
             trail: None,
             below: None,
-            lines: 2,
         }
-    }
-
-    pub(crate) fn detail(mut self, words: impl Into<String>) -> Self {
-        self.detail = words.into();
-        self
-    }
-
-    /// How many lines the detail may take before it is cut: 2 without this.
-    pub(crate) fn lines(mut self, lines: usize) -> Self {
-        self.lines = lines;
-        self
-    }
-
-    pub(crate) fn lead(mut self, el: impl Into<Option<El>>) -> Self {
-        self.lead = el.into();
-        self
-    }
-
-    pub(crate) fn trail(mut self, el: impl Into<Option<El>>) -> Self {
-        self.trail = el.into();
-        self
-    }
-
-    /// Something under the words, over the width of the row.
-    pub(crate) fn below(mut self, el: impl Into<Option<El>>) -> Self {
-        self.below = el.into();
-        self
     }
 
     pub(crate) fn el(self) -> El {
-        let look = self.look;
-        let scheme = &look.scheme;
-        let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
-        let mut both = rune::col()
-            .min_w(0.0)
-            .grow(1.0)
+        let scheme = &self.look.scheme;
+        let both = rest(rune::col())
             .justify_center()
-            .child(line(self.title, type_scale::TEXT, ink));
-        if !self.detail.is_empty() {
-            both = both.child(words(self.detail, type_scale::SECOND, quiet).max_lines(self.lines));
-        }
-        let first = rune::row()
+            .child(line(self.title, type_scale::TEXT, scheme.on_surface))
+            .children((!self.detail.is_empty()).then(|| {
+                let quiet = scheme.on_surface_variant;
+                words(self.detail, type_scale::SECOND, quiet).max_lines(self.lines)
+            }));
+        let first = beside(16.0)
             .w_full()
             .min_w(0.0)
-            .gap(16.0)
-            .items_center()
             .children(self.lead)
             .child(both)
             .children(self.trail);
-        rune::col()
+        below(12.0)
             .key(self.key)
-            .w_full()
-            .min_h(look.row())
+            .min_h(self.look.row())
             .py(8.0)
-            .gap(12.0)
             .justify_center()
             .child(first)
             .children(self.below)
