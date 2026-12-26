@@ -224,15 +224,21 @@ mod tests {
         }
     }
 
-    /// A long playlist waits as thousands of rows, and every item that ends sends all of them.
+    /// A long playlist waits as thousands of rows, and every item that ends sends all of them. Four
+    /// times the rows take about four times as long, and not sixteen times.
     #[test]
     fn a_long_queue_is_taken_in_at_once() {
-        let long = queue(&vec![Status::Waiting; 40_000]);
-        let mut runs = Runs::default();
-        let start = std::time::Instant::now();
-        runs.queue(&long);
-        runs.queue(&long);
-        let took = start.elapsed();
-        assert!(took.as_secs() < 3, "{took:?}");
+        let least = |rows: usize| {
+            let long = queue(&vec![Status::Waiting; rows]);
+            let runs = (0..5).map(|_| {
+                let (mut runs, start) = (Runs::default(), std::time::Instant::now());
+                runs.queue(&long);
+                runs.queue(&long);
+                start.elapsed()
+            });
+            runs.min().unwrap()
+        };
+        let (short, long) = (least(5_000), least(20_000));
+        assert!(long < short * 9, "{short:?} and {long:?}");
     }
 }
