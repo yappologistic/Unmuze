@@ -467,6 +467,9 @@ test "without a library nothing is written down" {
     w.settle()
     assert w.e.rows[0].status == .Completed && w.e.rows[0].path is .Some(_)
     assert w.e.records.is_empty() && w.library.total == 0 && !w.disk.contains(path_in("/data", "history.json"))
+    // The queue of a run that ends in the middle is no exception.
+    w.queue_one()
+    assert w.e.unfinished().len() == 1 && (w.e.unsaved().all { f => f.0 == path_in("/data", "settings.json") })
 }
 
 test "a program that ends after its cancel changes nothing" {

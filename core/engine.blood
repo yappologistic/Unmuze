@@ -248,8 +248,9 @@ pub fn Engine.unsaved(e: Engine) -> Vec<(str, str)> {
         let s = e.save_state(file)
         if s.due != 0 || s.busy || s.lost { left.push((e.saved_path(file), e.saved_text(file))) }
     }
+    // Without a library nothing of a download is written down, and links are part of that.
     let queue = e.unfinished()
-    if !queue.is_empty() { left.push((path_in(e.hello.data_dir, "queue.json"), std.json.encode(queue))) }
+    if e.settings.keep_history && !queue.is_empty() { left.push((path_in(e.hello.data_dir, "queue.json"), std.json.encode(queue))) }
     left
 }
 
