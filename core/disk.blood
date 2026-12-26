@@ -213,9 +213,10 @@ fn move_new(from: str, to: str) -> bool needs { std.sys.Fs } fails { std.sys.IoE
     }
 }
 
-/// Work folders of a run that was killed. A day is longer than any download takes.
+/// A day is longer than any download takes.
 const STALE_NS: i64 = 86_400_000_000_000
 
+/// Removes the folders that a run left behind when it was killed.
 pub fn sweep_work(dir: str, now: std.time.Timestamp) needs { std.sys.Fs } {
     let listed = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
     for e in listed {

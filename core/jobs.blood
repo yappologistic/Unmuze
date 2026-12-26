@@ -117,7 +117,7 @@ fn do_job(move job: Job, back: std.sync.Sink<Input>, on: Launcher)
             return
         }
         .Sweep { output_dir, update_dir } => {
-            sweep_work(output_dir, std.sys.Clock.wall())
+            for dir in [output_dir, on.temp.clone()] { sweep_work(dir, std.sys.Clock.wall()) }
             let _ = try std.sys.Fs.remove_tree(update_dir)
             return
         }

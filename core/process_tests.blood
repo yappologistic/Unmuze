@@ -181,12 +181,16 @@ test "what a program unpacks goes with it, however it ends" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("unmuze")?
         defer std.r#test.TempDir.close_quiet(move t)
-        let on = Launcher { temp: path_in(t.path(), "tmp"), ..Launcher.new("") }
+        let on = Launcher { temp: t.path().clone(), ..Launcher.new("") }
         for part in ["unpack", "unpack and sit"] {
             let ran = play(part, SECOND, 1000, on)
             // It was in there, by the way each system looks for the place.
-            assert lines_of(ran.out) == ["${on.temp}-3"] && names_in(t.path()) == []
+            assert lines_of(ran.out) == [on.temp_of(3)] && names_in(t.path()) == []
         }
+        // Killed in the middle of it, a run leaves the folder to a later one.
+        std.sys.Fs.create_dir(on.temp_of(3))?
+        sweep_work(t.path(), std.time.Timestamp { ns: std.sys.Clock.wall().ns + 2 * STALE_NS })
+        assert names_in(t.path()) == []
     }
 }
 

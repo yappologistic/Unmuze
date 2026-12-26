@@ -117,6 +117,13 @@ pub struct Launcher {
     pub path: str
     pub env: Vec<str>
     pub temp: str
+    pub pid: u64
+}
+
+/// The folder for temporary files of one slot. A run that is killed leaves it, so it has a name
+/// that `sweep_work` knows.
+fn Launcher.temp_of(on: Launcher, slot: u64) -> str {
+    work_dir(on.temp, hex16(on.pid << 8 | slot))
 }
 
 const TEMP_NAMES: [str; 3] = ["TMPDIR", "TEMP", "TMP"]
@@ -126,7 +133,8 @@ pub fn Launcher.new(path: str) -> Launcher needs { std.sys.Env, std.sys.Process 
         stops: Stops.new()
         path: path.clone()
         env: ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !(TEMP_NAMES.any { n => std.text.eq_ignore_ascii_case(v.0, n) })]
-        temp: path_in(std.sys.temp_dir(), "unmuze-${std.sys.Process.pid()}")
+        temp: std.sys.temp_dir()
+        pid: std.sys.Process.pid().to_u64()
     }
 }
 
@@ -160,7 +168,7 @@ fn command_of(p: Program, on: Launcher, temp: str) -> std.sys.Command needs { st
 pub fn run_program(p: Program, on: Launcher, on_out: [u8] -> bool from { on_out }) -> Ran
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let said = std.bytes.Bytes.new()
-    let temp = "${on.temp}-${p.slot}"
+    let temp = on.temp_of(p.slot)
     defer remove_soon(temp)
     let opts = std.sys.SpawnOptions { stdin: if p.input.is_empty() { .Null } else { .Pipe }, ..std.sys.SpawnOptions.piped() }
     let started = try std.sys.spawn_io(command_of(p, on, temp), opts)
