@@ -194,8 +194,8 @@ pub fn Meter.new() -> Meter {
     Meter { streams: [], fraction: 0.0, converting: false, step: "", broken: false, file: "" }
 }
 
-/// Something of the media has arrived.
-pub fn Meter.has_begun(m: Meter) -> bool { m.fraction > 0.0 }
+/// Another run for the same download. What was reached stays, so that nothing moves back.
+pub fn Meter.begin_again(mut m: Meter) { m = Meter { fraction: m.fraction, ..Meter.new() } }
 
 /// Whether the file is there and is what was asked for, whatever yt-dlp says at the end.
 pub fn Meter.has_file(m: Meter) -> bool { !m.file.is_empty() && !m.broken }

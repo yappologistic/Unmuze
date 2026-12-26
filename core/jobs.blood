@@ -158,9 +158,11 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     let work = work_dir(dir, f.work)
     let meter = Meter.new()
     let ran = run_yt_dlp(f, work, mut meter, f.info, back, on)
-    if !f.info.is_empty() && (ran.end is .Done { code } && code != 0) && !meter.has_begun() {
-        // What the look-up found has expired, or this yt-dlp cannot use it. The link still works.
-        let _ = prepare_dirs(f.base, f.folder, f.work) catch { e => return .Failed(folder_problem(e)) }
+    let short = ran.end is .Done { code } && code != 0 && code != REJECTED && meter.file.is_empty() && !meter.broken
+    if short && !f.info.is_empty() {
+        // What the look-up found has expired, or this yt-dlp cannot use it. The link still works,
+        // and goes on with what has arrived.
+        meter.begin_again()
         ran = run_yt_dlp(f, work, mut meter, "", back, on)
     }
     match ran.end {

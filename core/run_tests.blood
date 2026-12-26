@@ -175,28 +175,28 @@ test "chapters and subtitles arrive, bad output does no harm" {
         let home = std.sys.Fs.resolve(t.path())?
         let r = open_core(home, true)?
         // One takes only what the look-up found, one only the link.
-        for kind in ["subs", "huge", "utf8", "info", "link"] {
+        for kind in ["subs", "huge", "utf8", "info", "link", "part"] {
             assert r.download(video(kind))
             assert r.expect({ e => has_status(e, .Completed) })
         }
-        assert names_in(path_in(home, "out")).len() == 7
+        assert names_in(path_in(home, "out")).len() == 8
         for kind in ["fail", "void", "raw_"] {
             assert r.download(video(kind))
             assert r.expect({ e => has_status(e, .Failed) })
             assert !r.last_queue().items[0].suggestion.is_empty()
         }
-        assert names_in(path_in(home, "out")).len() == 7
+        assert names_in(path_in(home, "out")).len() == 8
         // What is missing is no reason to throw the rest away, but it is said.
         assert r.look_up(video("bare"))
         r.send(.SetMode { mode: .Video })
         r.send(.SetSubtitles { on: true })
         r.send(.Start)
         assert r.expect({ e => has_status(e, .Completed) })
-        assert r.last_queue().items[0].message == "Saved, without subtitles" && names_in(path_in(home, "out")).len() == 8
+        assert r.last_queue().items[0].message == "Saved, without subtitles" && names_in(path_in(home, "out")).len() == 9
         assert r.download(video("live"))
         assert r.expect({ e => has_status(e, .Failed) })
         assert r.last_queue().items[0].message == live_problem().message
-        assert names_in(path_in(home, "out")).len() == 8
+        assert names_in(path_in(home, "out")).len() == 9
         let _ = close_core(move r)
         assert check_no_programs(home)
     }

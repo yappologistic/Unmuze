@@ -152,6 +152,14 @@ fn fetch(link: str, told: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.S
             let _ = try std.sys.write_text("media.$ending.part", "half")
             return 1
         }
+        // The address stops working in the middle. Only what is there already can be gone on with.
+        "part" if told => {
+            load(5, 1)
+            let _ = try std.sys.write_text("media.$ending.part", "half")
+            say("unmuze-work {\"status\":\"started\",\"postprocessor\":\"MetadataParser\"}")
+            return 1
+        }
+        "part" => { if (try std.sys.Fs.stat("media.$ending.part")).is_err() { return 1 } }
         "void" => {
             load(5, 1)
             return 0
