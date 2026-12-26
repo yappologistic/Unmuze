@@ -221,8 +221,13 @@ test "chapters and subtitles arrive, bad output does no harm" {
         assert r.download(video("hole"))
         assert r.expect({ e => has_status(e, .Completed) })
         assert r.last_queue().items[0].message == "Saved, but a part is missing at the source"
+        for kind in ["less", "once"] {
+            assert r.download(video(kind))
+            assert r.expect({ e => has_status(e, .Completed) })
+            assert r.last_queue().items[0].message == (if kind == "less" { "Saved, but the site sent less than it said" } else { "Saved" })
+        }
         let saved = names_in(path_in(home, "out")).len()
-        assert saved == 12
+        assert saved == 14
         assert r.download(video("live"))
         assert r.expect({ e => has_status(e, .Failed) })
         assert r.last_queue().items[0].message == live_problem().message
