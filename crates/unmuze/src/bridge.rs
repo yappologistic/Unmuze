@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use rune::{Tx, Waker};
 use unmuze_host::net::{Cancel, Client};
 use unmuze_host::sign::{self, Verified};
-use unmuze_host::system::System;
+use unmuze_host::system::{Hold, System};
 use unmuze_host::update::{self, Next};
 use unmuze_link::protocol::{Event, Hello, HostCall, HostReply, Msg};
 use unmuze_link::{Core, Death, Output, core_name, find_core};
@@ -27,6 +28,13 @@ const MAX_HANDS: usize = 6;
 const MAX_WAITING: usize = 256;
 /// Notices nobody has seen yet. Older ones go first.
 const MAX_NOTICES: usize = 32;
+/// How long the start waits for an Unmuze that is about to end. Its core gets three seconds.
+const PATIENCE: Duration = Duration::from_secs(5);
+const IN_USE: &str = "Another Unmuze is open and works with the same library. Close it first. If you \
+    cannot see it, sign out of the computer and in again.";
+
+/// The data folder, from the moment the program knows that it is the first one until its core starts.
+static HOLD: Mutex<Option<Hold>> = Mutex::new(None);
 
 /// What the window hears.
 #[expect(
@@ -54,6 +62,8 @@ pub(crate) struct Bridge {
 
 struct Live {
     shared: Arc<Shared>,
+    /// No core starts without it.
+    hold: RefCell<Option<Hold>>,
     version: String,
     thumbs: RefCell<Thumbs>,
 }
@@ -120,7 +130,13 @@ impl Bridge {
             let folder = system.data_dir.as_os_str().as_encoded_bytes();
             let [a, b, c, d, ..] = unmuze_host::sha256(folder);
             let name = u32::from_be_bytes([a, b, c, d]);
-            rune::single_instance(&format!("unmuze-{name:08x}"))
+            // It calls the other window, and lets a program pass when that one does not answer.
+            // The folder is what counts then: without it the window says why nothing works.
+            let first = rune::single_instance(&format!("unmuze-{name:08x}"));
+            if first {
+                *lock(&HOLD) = system.hold(PATIENCE);
+            }
+            first
         })
     }
 
@@ -232,6 +248,7 @@ impl Live {
     fn new(system: Result<System, String>, version: &str, wake: Waker) -> Self {
         let client = Client::new();
         let thumbs = RefCell::new(Thumbs::new(client.clone(), Arc::clone(&wake)));
+        let hold = RefCell::new(lock(&HOLD).take());
         let shared = Arc::new(Shared {
             wake,
             inbox: Mutex::default(),
@@ -244,6 +261,7 @@ impl Live {
         });
         Self {
             shared,
+            hold,
             version: version.to_owned(),
             thumbs,
         }
@@ -269,6 +287,10 @@ impl Live {
                 core_name()
             )
         })?;
+        let mut hold = self.hold.borrow_mut();
+        if hold.is_none() {
+            *hold = Some(system.hold(Duration::ZERO).ok_or(IN_USE)?);
+        }
         let shared = Arc::clone(&self.shared);
         Core::start(
             &path,

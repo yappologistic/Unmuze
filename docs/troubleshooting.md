@@ -33,9 +33,9 @@ unmuze --self-test                                              # deb, rpm
 /Applications/Unmuze.app/Contents/MacOS/unmuze --self-test
 ```
 
-It starts everything without a window and says what is wrong. On Linux the window needs a Vulkan
-driver to be fast (`mesa-vulkan-drivers` on Debian and Ubuntu, `vulkan-loader` and
-`mesa-vulkan-drivers` on Fedora). An AppImage needs FUSE; without it, start it with
+Close Unmuze first. This starts everything without a window and says what is wrong. On Linux the
+window needs a Vulkan driver to be fast (`mesa-vulkan-drivers` on Debian and Ubuntu, `vulkan-loader`
+and `mesa-vulkan-drivers` on Fedora). An AppImage needs FUSE; without it, start it with
 `--appimage-extract-and-run`.
 
 **An update does not install.** A deb or rpm asks for an administrator through `pkexec`. The AppImage

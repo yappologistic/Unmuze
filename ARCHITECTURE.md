@@ -91,7 +91,9 @@ person can choose more colour in the settings.
 If the core dies, the window says so, shows its last words and offers to start it again.
 
 There is one window for each data folder: a second start brings the first window to the front. When
-the window closes it hides at once, and ends when its core has written everything.
+the window closes it hides at once, and ends when its core has written everything. No core starts
+without the lock on the file `in-use` in that folder. When the first window hangs, the second one says
+that the folder is taken, and can try again.
 
 ## Files
 

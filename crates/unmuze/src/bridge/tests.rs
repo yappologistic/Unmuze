@@ -534,4 +534,25 @@ mod live {
             "{message}"
         );
     }
+
+    #[test]
+    fn a_second_core_waits_until_the_first_is_gone() {
+        let says = says(&[r#"{"ready":{"version":"9"}}"#.into()]);
+        let first = Rig::new("one-core", &says);
+        let ready = first.hear(&mut Tx::default());
+        let second = Rig::over(first.dir.clone(), &says);
+        second.bridge.restart();
+        let Incoming::Died { message, .. } = second.hear(&mut Tx::default()) else {
+            panic!("two cores in one folder");
+        };
+        assert!(message.contains("Close it first"), "{message}");
+        // The first may start its own again, and the folder is free when its window has closed.
+        first.bridge.restart();
+        assert_eq!(first.hear(&mut Tx::default()), ready);
+        let Bridge { live, .. } = &first.bridge;
+        first.shared().leave();
+        drop(live.as_ref().unwrap().hold.take());
+        second.bridge.restart();
+        assert_eq!(second.hear(&mut Tx::default()), ready);
+    }
 }
