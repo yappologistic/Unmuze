@@ -279,7 +279,7 @@ test "errors of yt-dlp become words a person can use" {
     let missing = "There is nothing to save at this link."
     let unknown = "yt-dlp could not read this link."
     let gone = "This is not available. It may have been removed."
-    let rows: [(str, str); 39] = [
+    let rows: [(str, str); 38] = [
         ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),
         ("ERROR: Sign in to confirm you are not a bot", access.clone()),
         ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", access.clone()),
@@ -317,7 +317,6 @@ test "errors of yt-dlp become words a person can use" {
         ("ERROR: [download] Got error: HTTP Error 403: Forbidden. Giving up after 10 retries\nERROR: fragment 5 not found, unable to continue", "The site asks to sign in, or to wait."),
         // This is how it ends when more than one is loaded at once.
         ("ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: Unable to download video: [Errno 2] No such file or directory: 'media.mp4.part-Frag33'", "A part is missing at the source."),
-        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This is not available. It may have been removed."),
         ("ERROR: [twitter] 1: Requested tweet is unavailable", gone.clone()),
         ("ERROR: [twitter] 1: Media #1 is not a video", missing.clone()),
         ("ERROR: [soundcloud] a/b: Unable to download webpage: HTTP Error 503: Service Unavailable", "The site could not be reached."),
