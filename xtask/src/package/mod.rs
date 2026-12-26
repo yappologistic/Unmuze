@@ -41,10 +41,19 @@ fn build(root: &Path) -> Result<Programs> {
     core::build(root, true)?;
     let mut cargo = cmd("cargo", root);
     cargo
-        .args(["build", "--release", "--locked", "--package", "unmuze"])
+        .args(["rustc", "--release", "--locked", "--package", "unmuze"])
         .arg("--no-default-features")
-        .env("CARGO_ENCODED_RUSTFLAGS", flags()?.join("\u{1f}"))
+        .env("CARGO_ENCODED_RUSTFLAGS", short_paths()?.join("\u{1f}"))
         .env("MACOSX_DEPLOYMENT_TARGET", MACOS_FLOOR);
+    if cfg!(target_os = "linux") {
+        // One copy of functions that came out the same, which the other two linkers do unasked,
+        // and no tables for unwinding. Windows needs those, and on a Mac, AppKit's errors pass
+        // through our code.
+        let script = root.join("packaging/linux/no-unwind.ld");
+        cargo.args(["--", "-Clink-arg=-Wl,--icf=all"]);
+        cargo.arg("-Clink-arg=-Wl,--no-eh-frame-hdr");
+        cargo.arg(format!("-Clink-arg=-Wl,-T,{}", script.display()));
+    }
     run(&mut cargo)?;
     let release = core::target(root).join("release");
     Ok(Programs {
@@ -57,33 +66,22 @@ fn build(root: &Path) -> Result<Programs> {
     })
 }
 
-/// What a release asks of the compiler beyond `profile.release`. It is said here and not in
-/// `.cargo/config.toml`, which would reach every `cargo run` as well.
-fn flags() -> Result<Vec<String>> {
-    let mut flags = Vec::new();
-    if cfg!(target_os = "linux") {
-        flags.extend([
-            // One copy of functions that came out the same. The other two linkers do it unasked.
-            "-Clink-arg=-Wl,--icf=all".to_owned(),
-            // A tenth of the program would say how to unwind a panic, and a panic ends it at once.
-            // Windows needs these tables, and on a Mac, errors of AppKit pass through our code.
-            "-Cforce-unwind-tables=no".to_owned(),
-        ]);
-    }
-    // A panic names its place in the source. Without this it would also name the folders of the
-    // computer that built the app, some two thousand times.
+/// A panic names its place in the source. Without these flags it would also name the folders of
+/// the computer that built the app, some two thousand times.
+fn short_paths() -> Result<Vec<String>> {
     let cargo = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .or_else(|| Some(std::env::home_dir()?.join(".cargo")))
         .ok_or("there is no home folder")?;
-    for sources in ["registry/src", "git/checkouts"] {
-        let folder = cargo.join(sources);
-        let folder = folder
-            .to_str()
-            .ok_or("Cargo's folder has a name that is not text")?;
-        flags.push(format!("--remap-path-prefix={folder}="));
-    }
-    Ok(flags)
+    let sources = ["registry/src", "git/checkouts"];
+    let flag = |folder| {
+        Some(format!(
+            "--remap-path-prefix={}=",
+            cargo.join(folder).to_str()?
+        ))
+    };
+    let flags = sources.into_iter().map(flag).collect::<Option<_>>();
+    flags.ok_or_else(|| "Cargo's folder has a name that is not text".into())
 }
 
 struct Programs {
@@ -127,7 +125,7 @@ mod tests {
 
     #[test]
     fn a_release_does_not_name_the_folders_of_its_builder() {
-        let flags = flags().unwrap();
+        let flags = short_paths().unwrap();
         let folders: Vec<_> = flags
             .iter()
             .filter_map(|flag| flag.strip_prefix("--remap-path-prefix="))
