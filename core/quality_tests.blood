@@ -22,7 +22,7 @@ test "a preset says what it would fetch" {
         "1080p · MP4 · about 51 MB", "720p · MP4 · 22 MB", "1080p · MP4 · about 51 MB", "1080p · MP4 · about 51 MB", "720p · MP4 · 22 MB",
     ]
     assert details(.Audio, STREAMS, .Some(200))? == [
-        "About 240 kbps · MP3 · 5.7 MB", "About 240 kbps · M4A · 5.7 MB", "About 240 kbps · MP3 · 5.7 MB",
+        "About 240 kbps · MP3 · 5.7 MB", "128 kbps · M4A · 3.1 MB", "About 240 kbps · MP3 · 5.7 MB",
         "About 360 kbps · M4A · 8.6 MB", "160 kbps · Opus · 3.3 MB", "Uncompressed · about 37 MB",
     ]
 }
@@ -31,6 +31,9 @@ test "sound in the right codec is not converted, so two presets fetch the same" 
     let one = "[{\"ext\":\"m4a\",\"vcodec\":\"none\",\"acodec\":\"mp4a.40.2\",\"abr\":96,\"filesize_approx\":1718471}]"
     let rows = details(.Audio, one, .Some(143))?
     assert rows[1] == "96 kbps · M4A · about 1.6 MB" && rows[3] == rows[1]
+    // Without AAC the small file is made from what there is.
+    let opus = "[{\"ext\":\"webm\",\"vcodec\":\"none\",\"acodec\":\"opus\",\"abr\":130}]"
+    assert details(.Audio, opus, .Some(200))?[1] == "About 240 kbps · M4A · 5.7 MB"
     let both = "[{\"ext\":\"mp4\",\"vcodec\":\"avc1\",\"acodec\":\"mp4a.40.2\",\"height\":720}]"
     assert details(.Audio, both, .None)?[1] == "M4A, unchanged from the source"
     assert details(.Audio, both, .None)?[5] == "Uncompressed"

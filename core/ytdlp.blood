@@ -114,7 +114,14 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
     let format = if r.format is .Some(id) { clean_format_id(id) } else { Option<str>.None }
     match r.mode {
         .Audio => {
-            let source = if format is .Some(id) { "$id/bestaudio/best" } else { "bestaudio/best" }
+            // The small file takes sound that is AAC already. Made from another, it would be larger.
+            let source = if format is .Some(id) {
+                "$id/bestaudio/best"
+            } else if r.preset == "balanced" {
+                "ba[acodec^=aac]/ba[acodec^=mp4a.40.]/bestaudio/best"
+            } else {
+                "bestaudio/best"
+            }
             let quality = if r.preset == "balanced" { "5" } else { "0" }
             add(mut args, ["-f", source, "-x", "--audio-format", preset_extension(r.preset, r.mode), "--audio-quality", quality])
         }

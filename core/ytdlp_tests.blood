@@ -30,7 +30,7 @@ test "each audio preset has its format and quality" {
     for r in rows {
         let args = download_args(recipe(.Audio, r.0), "", "2026.12.12")
         assert args.contains("-x") && has_pair(args, "--audio-format", r.1) && has_pair(args, "--audio-quality", r.2)
-        assert has_pair(args, "-f", "bestaudio/best") && !args.contains("--ffmpeg-location")
+        assert has_pair(args, "-f", if r.0 == "balanced" { "ba[acodec^=aac]/ba[acodec^=mp4a.40.]/bestaudio/best" } else { "bestaudio/best" }) && !args.contains("--ffmpeg-location")
     }
 }
 
