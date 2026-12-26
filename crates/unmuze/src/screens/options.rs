@@ -3,16 +3,18 @@
 
 use std::f32::consts::PI;
 
-use rune::{Align, El, TextStyle, Transition, Tx};
-use rusty_glass::material3::state;
+use rune::{Align, El, Transition, Tx};
 use unmuze_link::protocol::{Choice, Draft, Mode, Msg, Options};
 
+use super::Pages;
+use super::table::{self, number};
 use crate::app::State;
 use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
-    Button, Kind, RING, Select, TextField, hairline, line, list_row, spinner, switch, words,
+    Button, Kind, Select, TextField, hairline, line, list_row, radio, radios, ring_inside, spinner,
+    states, switch, words,
 };
 
 /// Languages of subtitles, as the core writes them, and their names.
@@ -27,23 +29,17 @@ const LANGUAGES: [(&str, &str); 8] = [
     ("all", "All available"),
 ];
 
-/// Numbers that stand below each other.
-pub(super) const NUMBERS: TextStyle = TextStyle {
-    features: "'tnum' 1",
-    ..type_scale::SECOND
-};
 /// The columns of the form and of the qualities.
 pub(super) const LABEL: f32 = 72.0;
 const NAME: f32 = 92.0;
+/// The same beside a few general words, which need more room than figures.
+const SHORT: f32 = 76.0;
 const KIND: f32 = 48.0;
-const SIZE: f32 = 88.0;
+pub(super) const SIZE: f32 = 96.0;
 
 /// A row of the page that is pressed.
 pub(super) fn pressed(look: &Look, height: f32, on: bool) -> El {
-    list_row(look, height, on)
-        .focus_ring(RING[0], -RING[0], look.scheme.primary)
-        .focusable(true)
-        .press_on_return()
+    ring_inside(list_row(look, height, on), look).focusable(true)
 }
 
 /// Audio or video as tabs over the qualities, or the name of the one there is. Both take the same
@@ -57,10 +53,7 @@ fn modes(look: &Look, options: &Options) -> El {
         .gap(20.0);
     let alone = options.modes.len() < 2;
     if !alone {
-        tabs = tabs
-            .role("radiogroup")
-            .label("Audio or video")
-            .focus_group();
+        tabs = radios(tabs, "Audio or video");
     }
     for (index, mode) in options.modes.iter().copied().enumerate() {
         let on = mode == options.mode;
@@ -81,15 +74,8 @@ fn modes(look: &Look, options: &Options) -> El {
             .child(rune::icon(icon, 18.0).color(ink))
             .child(line(name, type_scale::LABEL, ink).nowrap());
         if !alone {
-            tab = tab
-                .role("radio")
-                .label(name)
-                .checked(on)
+            tab = radio(tab, name, on)
                 .radius(6.0)
-                .focus_ring(RING[0], RING[1], scheme.primary)
-                .focus_selected(on)
-                .focusable(true)
-                .press_on_return()
                 .on_press(move |state: &mut State| state.send(Msg::SetMode { mode }));
             if on {
                 // It lies on the hairline below.
@@ -127,15 +113,16 @@ pub(super) fn offered(options: &Options) -> (Vec<Choice>, String) {
 pub(super) fn format(look: &Look, options: &Options) -> El {
     let exact = options.format.is_some();
     let (rows, now) = offered(options);
-    let list = rune::col()
+    let measured = rows
+        .iter()
+        .any(|preset| facts(&preset.detail).size.is_some());
+    let name = if measured { NAME } else { SHORT };
+    let list = radios(rune::col(), "Quality")
         .key("presets")
         .w_full()
-        .role("radiogroup")
-        .label("Quality")
-        .focus_group()
         .children(rows.iter().map(|preset| {
             let on = !exact && preset.value == now;
-            quality(look, preset, on)
+            quality(look, preset, on, name)
         }));
     rune::col()
         .w_full()
@@ -179,7 +166,7 @@ fn facts(detail: &str) -> Facts<'_> {
 }
 
 /// One quality: its name and what one gets for it.
-fn quality(look: &Look, choice: &Choice, on: bool) -> El {
+fn quality(look: &Look, choice: &Choice, on: bool, name: f32) -> El {
     let scheme = &look.scheme;
     let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
     let value = choice.value.clone();
@@ -194,18 +181,15 @@ fn quality(look: &Look, choice: &Choice, on: bool) -> El {
     if on {
         dot = dot.fill(scheme.on_primary);
     }
-    pressed(look, look.row_line(), on)
+    let label = format!("{} {}", choice.label, choice.detail);
+    radio(pressed(look, look.row_line(), on), &label, on)
         .key(format!("preset/{}", choice.value))
-        .role("radio")
-        .label(format!("{} {}", choice.label, choice.detail))
-        .checked(on)
-        .focus_selected(on)
         .on_press(move |state: &mut State| {
             let preset = value.clone();
             state.send(Msg::SetPreset { preset });
         })
         .child(dot)
-        .child(line(&*choice.label, type_scale::TEXT, ink).w(NAME))
+        .child(line(&*choice.label, type_scale::TEXT, ink).w(name))
         .child(
             line(good, type_scale::SECOND, quiet)
                 .min_w(0.0)
@@ -213,7 +197,7 @@ fn quality(look: &Look, choice: &Choice, on: bool) -> El {
                 .help_when_truncated(good),
         )
         .children((!kind.is_empty()).then(|| line(kind, type_scale::SECOND, quiet).w(KIND)))
-        .children(size.map(|size| line(size, NUMBERS, quiet).w(SIZE).align(Align::End)))
+        .children(size.map(|size| table::ending(number(size, quiet), SIZE)))
 }
 
 /// The name of a control in the first column, and the control in the second.
@@ -233,7 +217,6 @@ pub(super) fn name(state: &State, look: &Look, options: &Options) -> El {
     let control = TextField::new(look, "file-name", edit, "File name")
         .placeholder("Named by its title")
         .suffix(&*options.extension)
-        .height(look.control())
         .el(
             |state: &mut State| &mut state.pages.file_name.edit,
             |state: &mut State, _| {
@@ -252,7 +235,7 @@ pub(super) fn name(state: &State, look: &Look, options: &Options) -> El {
 }
 
 /// The last part of a path, which is what people call a folder.
-fn folder_name(path: &str) -> &str {
+pub(super) fn folder_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
         .next()
@@ -285,22 +268,18 @@ pub(super) fn folder(look: &Look, options: &Options, room: bool) -> El {
         format!("{name} {shown} {change} the folder")
     };
     let from = now.clone();
-    let control = rune::row()
+    let control = states(rune::row(), look, fill, scheme.on_surface);
+    let control = ring_inside(control, look)
         .key("folder")
         .h(look.control())
         .px(12.0)
         .gap(8.0)
         .items_center()
         .radius(corner::CONTROL)
-        .fill(fill)
-        .hover_fill(state::layer(fill, scheme.on_surface, state::HOVER))
-        .press_fill(state::layer(fill, scheme.on_surface, state::PRESSED))
-        .focus_ring(RING[0], -RING[0], scheme.primary)
         .role("button")
         .label(label)
         .help(now.clone())
         .focusable(true)
-        .press_on_return()
         .on_press(move |_: &mut State, tx: &mut Tx| {
             State::pick_folder(tx, "Save to", &from, |state, dir, _| {
                 state.send(Msg::SetOutputDir { dir });
@@ -317,38 +296,50 @@ pub(super) fn folder(look: &Look, options: &Options, room: bool) -> El {
     field(look, "Folder", control)
 }
 
-/// What the extras are, or which of them are on.
+/// Which of the extras are on, or what there is to choose while none is.
 fn hint(options: &Options) -> String {
-    let set = [
-        options.format.is_some().then_some("exact format"),
-        options.split_chapters.then_some("chapters"),
-        (options.subtitles && options.subtitles_available).then_some("subtitles"),
+    let subtitles = options.subtitles_available;
+    let extras = [
+        (
+            "exact format",
+            !options.formats.is_empty(),
+            options.format.is_some(),
+        ),
+        ("chapters", true, options.split_chapters),
+        ("subtitles", subtitles, options.subtitles),
     ];
-    let set: Vec<&str> = set.into_iter().flatten().collect();
-    if !set.is_empty() {
-        return format!("On: {}", set.join(", "));
+    let there = extras.iter().filter(|(_, there, _)| *there);
+    let on: Vec<&str> = there
+        .clone()
+        .filter(|(.., on)| *on)
+        .map(|(name, ..)| *name)
+        .collect();
+    if !on.is_empty() {
+        return format!("On: {}", on.join(", "));
     }
-    if options.subtitles_available {
-        "Chapters, subtitles".to_owned()
-    } else {
-        "Chapters, exact format".to_owned()
-    }
+    let all = there.map(|(name, ..)| *name).collect::<Vec<_>>().join(", ");
+    let mut letters = all.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
 }
 
-/// What few people change, folded away until it is asked for. It is the end of the form, so that
-/// nothing moves when it opens, and stays open for the next link.
-pub(super) fn further(state: &State, look: &Look, options: &Options) -> El {
-    let scheme = &look.scheme;
-    let quiet = scheme.on_surface_variant;
-    let open = state.pages.further;
-    let detail = hint(options);
+/// A part of the form behind a row with its name and `detail`, which `turn` opens and closes.
+pub(super) fn folded(
+    look: &Look,
+    [key, title, detail]: [&str; 3],
+    open: bool,
+    turn: fn(&mut Pages),
+    inside: impl FnOnce() -> El,
+) -> El {
+    let quiet = look.scheme.on_surface_variant;
+    let turned = if open { PI } else { 0.0 };
     let head = pressed(look, look.row_line(), false)
-        .key("further")
+        .key(key)
         .role("button")
-        .label(format!("More options {detail}"))
+        .label(format!("{title} {detail}"))
         .expanded(open)
-        .on_press(|state: &mut State| state.pages.further = !state.pages.further)
-        .child(line("More options", type_scale::SECTION, scheme.on_surface).nowrap())
+        .on_press(move |state: &mut State| turn(&mut state.pages))
+        .child(line(title, type_scale::SECTION, look.scheme.on_surface).nowrap())
         .child(
             line(detail, type_scale::SECOND, quiet)
                 .min_w(0.0)
@@ -358,14 +349,22 @@ pub(super) fn further(state: &State, look: &Look, options: &Options) -> El {
         .child(
             rune::icon(&icons::CHEVRON_DOWN, 20.0)
                 .color(quiet)
-                .icon_rotation(if open { PI } else { 0.0 }),
+                .icon_rotation(turned),
         );
-    let extras = open.then(|| {
-        extras(state, look, options)
-            .key("extras")
-            .transition(Transition::opacity())
-    });
-    rune::col().w_full().gap(4.0).child(head).children(extras)
+    let inside = open.then(|| inside().transition(Transition::opacity()));
+    rune::col().w_full().gap(4.0).child(head).children(inside)
+}
+
+/// What few people change, folded away until it is asked for. It is the end of the form, so that
+/// nothing moves when it opens, and stays open for the next link.
+pub(super) fn further(state: &State, look: &Look, options: &Options) -> El {
+    folded(
+        look,
+        ["further", "More options", &hint(options)],
+        state.pages.further,
+        |pages| pages.further = !pages.further,
+        || extras(state, look, options).key("extras"),
+    )
 }
 
 /// One exact format of the source, for those who want it.
@@ -385,7 +384,8 @@ fn exact(state: &State, look: &Look, options: &Options) -> Option<El> {
     Some(field(look, "Format", menu).min_h(look.row_line() + 8.0))
 }
 
-fn plain(value: &str, label: &str) -> Choice {
+/// A choice about which there is nothing more to say.
+pub(super) fn plain(value: &str, label: &str) -> Choice {
     Choice {
         value: value.to_owned(),
         label: label.to_owned(),
@@ -484,7 +484,7 @@ fn start(state: &mut State) {
 }
 
 /// What comes out, as people say it: "2160p MP4, 512 MB".
-fn result(options: &Options) -> String {
+pub(super) fn result(options: &Options) -> String {
     let kind = options.extension.trim_start_matches('.').to_uppercase();
     let of = |choices: &[Choice], value: &str| -> Option<Choice> {
         let mut choices = choices.iter();
@@ -563,7 +563,7 @@ pub(super) fn waiting(look: &Look) -> El {
         .items_center()
         .role("status")
         .label("Looking the link up")
-        .child(spinner(look, 16.0, look.scheme.primary))
+        .child(spinner(16.0, look.scheme.primary))
         .child(line("Looking the link up", type_scale::TEXT, quiet));
     ending(look, said, "Download", false)
 }
@@ -574,7 +574,6 @@ fn ending(look: &Look, said: El, label: &str, ready: bool) -> El {
         .icon(&icons::DOWNLOAD)
         .disabled(!ready)
         .on_press(start)
-        .el()
         .h(look.field());
     rune::row()
         .key("act")
@@ -622,18 +621,31 @@ mod tests {
 
     #[test]
     fn the_hint_beside_more_options_names_no_extra_that_is_not_there() {
-        for at in 0..16 {
+        for at in 0..32 {
             let on = |bit: u32| at & (1 << bit) != 0;
+            // One can only be chosen where there are some.
+            if on(0) && !on(4) {
+                continue;
+            }
             let options = Options {
                 format: on(0).then(|| "137".to_owned()),
                 split_chapters: on(1),
                 subtitles: on(2),
                 subtitles_available: on(3),
+                formats: on(4).then(|| plain("137", "1080p")).into_iter().collect(),
                 ..Options::default()
             };
             let hint = hint(&options);
-            assert!(on(3) || !hint.contains("subtitles"), "{hint}");
-            assert_eq!(hint.starts_with("On: "), on(0) || on(1) || on(2) && on(3));
+            let any = on(0) || on(1) || on(2) && on(3);
+            assert_eq!(hint.starts_with("On: "), any, "{hint}");
+            let named = |name: &str| hint.to_lowercase().contains(name);
+            assert_eq!(
+                named("exact format"),
+                if any { on(0) } else { on(4) },
+                "{hint}"
+            );
+            assert_eq!(named("chapters"), !any || on(1), "{hint}");
+            assert_eq!(named("subtitles"), on(3) && (!any || on(2)), "{hint}");
         }
     }
 

@@ -1,16 +1,13 @@
 //! The rarer things to do with one row, behind a button with three dots.
 
-use rune::{Align, Color, El, Icon, IntoPressHandler, Key, KeyEvent, Side, Tx, TxHandler};
-use rusty_glass::material3::{Elevation, shape, state};
+use rune::{Align, El, Icon, IntoPressHandler, Tx, TxHandler};
 
 use crate::app::State;
 use crate::icons;
-use crate::theme::{Look, corner};
+use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{IconButton, RING, floating, line};
+use crate::widgets::{Button, MENUS, line, menu_line, popup};
 
-/// Points between the edge of the menu and its lines.
-const AROUND: f32 = 4.0;
 const WIDTH: f32 = 224.0;
 
 /// One line of the menu.
@@ -42,41 +39,6 @@ impl Action {
     }
 }
 
-/// The ground of a button with this ink that shows what it lies on, for a row that changes its
-/// colour under the pointer.
-pub(super) fn see_through(ink: Color) -> Color {
-    ink.alpha(0.0)
-}
-
-/// A button that is seen while the pointer or the keyboard is on its row. What it does stands in
-/// the row's menu too, which is always there.
-pub(super) fn on_hover(button: El) -> El {
-    button.group_opacity(0.0, 1.0)
-}
-
-/// Makes the row or tile `key` do `act` with a double click or with Return, and say so.
-pub(super) fn opens(
-    row: El,
-    key: &str,
-    says: &str,
-    act: impl Fn(&mut State) + Clone + 'static,
-) -> El {
-    let (clicked, own) = (act.clone(), key.to_owned());
-    row.key(key)
-        .hover_group()
-        .focusable(true)
-        .description(says)
-        .on_double_press(move |state: &mut State| clicked(state))
-        .on_key(move |state: &mut State, event: &KeyEvent, tx: &mut Tx| {
-            // The buttons in the row have a Return of their own.
-            let opens = event.key == Key::Enter && tx.focused() == Some(&*own);
-            if opens {
-                act(state);
-            }
-            opens
-        })
-}
-
 /// The button, and its menu while that is open. `name` is what the row is about, and `tab` the
 /// place of the button in the order of Tab.
 pub(super) fn more(
@@ -89,16 +51,14 @@ pub(super) fn more(
 ) -> El {
     let open = state.menu.as_deref() == Some(key);
     let toggled = key.to_owned();
-    let button = IconButton::new(look, key, &icons::ELLIPSIS, format!("More for {name}"))
-        .ground(see_through(look.scheme.on_surface_variant))
+    let button = Button::sign(look, key, &icons::ELLIPSIS, format!("More for {name}"))
         .expanded(open)
         .on_press(move |state: &mut State| state.toggle_menu(&toggled))
-        .el()
         .tab_index(tab)
         .help("More");
     let whole = rune::row().child(button);
     if open {
-        whole.child(menu(look, key, actions))
+        whole.portal(MENUS, menu(look, key, actions))
     } else {
         whole
     }
@@ -106,49 +66,22 @@ pub(super) fn more(
 
 fn menu(look: &Look, key: &str, actions: Vec<Action>) -> El {
     let scheme = &look.scheme;
-    let surface = look.raised();
-    let list = rune::col()
-        .key(format!("{key}/list"))
-        .anchored(key, Side::Bottom, Align::End, 4.0)
-        .w(WIDTH)
-        .padding(AROUND)
-        .radius(corner::MENU)
-        .fill(surface)
-        .raise()
-        .role("menu")
-        .focus_group()
-        .modal(true, |state: &mut State| state.menu = None);
-    let mut list = floating(list, look, Elevation::Level2);
-    for (index, action) in actions.into_iter().enumerate() {
+    let lines = actions.into_iter().enumerate().map(|(index, action)| {
         let (ink, sign) = if action.danger {
             (scheme.error, scheme.error)
         } else {
             (scheme.on_surface, scheme.on_surface_variant)
         };
-        let mut row = rune::row()
+        menu_line(look, look.control(), look.raised(), ink)
             .key(format!("{key}/{index}"))
-            .w_full()
-            .h(look.control())
-            .px(8.0)
-            .gap(12.0)
-            .items_center()
-            .radius(shape::inside(corner::MENU, AROUND))
-            .fill(surface)
-            .hover_fill(state::layer(surface, ink, state::HOVER))
-            .press_fill(state::layer(surface, ink, state::PRESSED))
-            .focus_ring(RING[0], -RING[0], scheme.primary)
             .role("menuitem")
             .label(action.label)
-            .focusable(true)
-            .press_on_return()
             .on_press(|state: &mut State, _: &mut Tx| state.menu = None)
             .chain_on_press(action.press)
             .child(rune::icon(action.icon, 18.0).color(sign))
-            .child(line(action.label, type_scale::TEXT, ink).grow(1.0));
-        if index == 0 {
-            row = row.autofocus();
-        }
-        list = list.child(row);
-    }
-    list
+            .child(line(action.label, type_scale::TEXT, ink).grow(1.0))
+    });
+    popup(look, key, Align::End, WIDTH, rune::col().children(lines))
+        .role("menu")
+        .focus_group()
 }

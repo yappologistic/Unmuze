@@ -1,22 +1,21 @@
 //! Everything that was saved, to find it again.
 
-use std::rc::Rc;
-
-use rune::{Color, Cx, El, GridTrack, GrowthSpec, Key, KeyEvent, Tx};
+use rune::{Cx, El, GridTrack, Key, KeyEvent, Tx};
 use rusty_glass::material3::state;
 use unmuze_link::protocol::{Library, Msg, Record};
 
+use super::deeds::{Deeds, opens};
 use super::download::over;
-use super::more::{Action, more, on_hover, opens, see_through};
+use super::more::{Action, more};
 use super::names::{facts, name};
-use super::table::{COLUMNS, FORMAT, GAP, MORE, WIDEST, ending, heading, number, picture, plain};
+use super::table::{
+    COLUMNS, FORMAT, GAP, MORE, WIDEST, above, ending, heading, number, picture, plain, rows,
+};
 use crate::app::{Ask, Page, State};
 use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
-use crate::widgets::{
-    Button, Frame, IconButton, Kind, RING, layer, line, list_row, placeholder, thumbnail,
-};
+use crate::widgets::{Button, Frame, Kind, RING, layer, line, list_row, placeholder, thumbnail};
 
 mod bar;
 pub(super) mod pick;
@@ -90,8 +89,7 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
         let action = Button::new(look, "to-download", "Add a link")
             .kind(Kind::Filled)
             .icon(&icons::PLUS)
-            .on_press(|state: &mut State| state.go(Page::Download))
-            .el();
+            .on_press(|state: &mut State| state.go(Page::Download));
         return frame.centred().el(placeholder(
             look,
             "Nothing saved yet",
@@ -106,8 +104,7 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     if library.shown == 0 {
         let action = Button::new(look, "reset-all", "Reset filters")
             .icon(&icons::LIST_X)
-            .on_press(bar::reset)
-            .el();
+            .on_press(bar::reset);
         return frame.centred().el(placeholder(
             look,
             "No match",
@@ -143,61 +140,43 @@ fn columns(look: &Look) -> El {
 fn list(state: &State, look: &Look, library: &Library) -> El {
     let tiles = state.pages.tiles;
     let across = if tiles { across(look).0 } else { 1 };
-    let slots: Rc<[Slot]> = slots(library, across).into();
-    let (keys, rows) = (Rc::clone(&slots), Rc::clone(&slots));
     // Rows and tiles have other heights, and must not remember each other's.
     let (key, height) = if tiles {
         ("tiles", 200.0)
     } else {
         ("records", look.row())
     };
-    rune::col()
+    let list = rune::col()
         .key(key)
-        .w_full()
         .role("list")
         .label("Saved downloads")
         .on_key(move |state: &mut State, event: &KeyEvent, tx: &mut Tx| {
             walk(state, event, across, tx)
-        })
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            slots.len(),
-            height,
-            move |state: &State, nth| {
-                let library = &state.core.library;
-                match keys.get(nth) {
-                    Some(Slot::Head(group)) => format!("group/{group}").into(),
-                    Some(Slot::Rows { group, from, count }) => {
-                        records(library, *group, *from, *count)
-                            .first()
-                            .map_or_default(|record| line_key(tiles, &record.id))
-                            .into()
-                    }
-                    None => "".into(),
+        });
+    rows(
+        list,
+        slots(library, across),
+        height,
+        move |state, slot| match *slot {
+            Slot::Head(group) => Some(format!("group/{group}")),
+            Slot::Rows { group, from, count } => {
+                let first = records(&state.core.library, group, from, count).first();
+                first.map(|record| line_key(tiles, &record.id))
+            }
+        },
+        move |state, look, nth, slot| match *slot {
+            Slot::Head(at) => state.core.library.groups.get(at).map(|group| {
+                let count = group.records.len();
+                heading(look, &group.title, count, None).mt(above(look, nth))
+            }),
+            Slot::Rows { group, from, count } => {
+                match records(&state.core.library, group, from, count) {
+                    records if tiles => Some(line_of_tiles(state, look, records)),
+                    records => records.first().map(|record| saved(state, look, record)),
                 }
-            },
-            move |state: &State, nth| {
-                let look = state.look();
-                let library = &state.core.library;
-                match rows.get(nth).copied() {
-                    Some(Slot::Head(at)) => library.groups.get(at).map_or_else(rune::el, |group| {
-                        let mt = if nth == 0 { 0.0 } else { look.gap() };
-                        heading(&look, &group.title, group.records.len(), None).mt(mt)
-                    }),
-                    Some(Slot::Rows { group, from, count }) => {
-                        let records = records(library, group, from, count);
-                        if tiles {
-                            line_of_tiles(state, &look, records)
-                        } else {
-                            records
-                                .first()
-                                .map_or_else(rune::el, |record| saved(state, &look, record))
-                        }
-                    }
-                    None => rune::el(),
-                }
-            },
-        )
+            }
+        },
+    )
 }
 
 /// What the key of a record begins with.
@@ -287,13 +266,13 @@ fn about<'a>(look: &Look, record: &'a Record, parts: impl IntoIterator<Item = &'
 
 /// The columns of the length and of when it was saved. The second also has room for what can be
 /// done, which takes the place of the date under the pointer.
-const LENGTH: f32 = 56.0;
-const SAVED: f32 = 128.0;
+pub(super) const LENGTH: f32 = 60.0;
+pub(super) const SAVED: f32 = 128.0;
 
 fn saved(state: &State, look: &Look, record: &Record) -> El {
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
-    let deeds = Deeds::new(state, look, record);
+    let deeds = deeds(state, look, record);
     let columns = look.room(WIDEST) >= COLUMNS;
     let format = plain(&record.format_label);
     let mut parts = vec![&*record.creator];
@@ -307,7 +286,7 @@ fn saved(state: &State, look: &Look, record: &Record) -> El {
         .child(name(&record.title, type_scale::TEXT, scheme.on_surface))
         .child(about(look, record, parts));
     let small = thumbnail(state, look, &record.thumbnail, picture(look), record.mode);
-    let mut whole = list_row(look, look.row(), state.pages.picked.is(&record.id))
+    let mut row = list_row(look, look.row(), state.pages.picked.is(&record.id))
         .h(look.row())
         .child(if record.missing {
             small.opacity(GONE)
@@ -319,7 +298,7 @@ fn saved(state: &State, look: &Look, record: &Record) -> El {
         let date = number(&*record.saved_label, quiet);
         let end = rune::row().w(SAVED).h_full().items_center().justify_end();
         let end = if record.missing {
-            end.children(deeds.again(Kind::Text))
+            end.children(again(&deeds, record, Kind::Text))
         } else {
             end.gap(4.0)
                 .child(
@@ -330,10 +309,9 @@ fn saved(state: &State, look: &Look, record: &Record) -> El {
                         .group_opacity(1.0, 0.0)
                         .child(date),
                 )
-                .child(on_hover(deeds.open(see_through(scheme.on_surface))))
-                .child(on_hover(deeds.folder(see_through(quiet))))
+                .children(deeds.buttons(Kind::Text))
         };
-        whole = whole.child(
+        row = row.child(
             rune::row()
                 .ml(MORE)
                 .h_full()
@@ -344,9 +322,13 @@ fn saved(state: &State, look: &Look, record: &Record) -> El {
                 .child(end),
         );
     } else if record.missing {
-        whole = whole.children(deeds.again(Kind::Text));
+        row = row.children(again(&deeds, record, Kind::Text));
     }
-    deeds.whole(whole.child(deeds.more(state).ml(4.0 - MORE)))
+    whole(
+        row.child(menu(state, look, &deeds, record).ml(4.0 - MORE)),
+        &deeds,
+        record,
+    )
 }
 
 /// How much is seen of the picture of a file that is gone.
@@ -369,7 +351,7 @@ const PICKED: f32 = 0.10;
 
 /// The picture with the length on it, and below it what it is.
 fn tile(state: &State, look: &Look, record: &Record, width: f32) -> El {
-    let deeds = Deeds::new(state, look, record);
+    let deeds = deeds(state, look, record);
     let size = [width, (width * 9.0 / 16.0).round()];
     let picture = thumbnail(state, look, &record.thumbnail, size, record.mode).radius(0.0);
     let mut cover = rune::el()
@@ -385,16 +367,12 @@ fn tile(state: &State, look: &Look, record: &Record, width: f32) -> El {
         cover = cover.child(over(&record.duration).pin(None, None, Some(8.0), Some(8.0)));
     }
     // These lie on the picture, which can have any colour.
-    let ground = look.scheme.surface_container_highest;
     let at_top = |row: El| row.pin(None, Some(8.0), Some(8.0), None);
     if record.missing {
-        cover = cover.children(deeds.again(Kind::Tonal).map(at_top));
+        cover = cover.children(again(&deeds, record, Kind::Tonal).map(at_top));
     } else {
         cover = cover.child(at_top(
-            rune::row()
-                .gap(4.0)
-                .child(on_hover(deeds.open(ground)))
-                .child(on_hover(deeds.folder(ground))),
+            rune::row().gap(4.0).children(deeds.buttons(Kind::Tonal)),
         ));
     }
     let format = plain(&record.format_label);
@@ -437,149 +415,75 @@ fn tile(state: &State, look: &Look, record: &Record, width: f32) -> El {
                 .gap(4.0)
                 .items_center()
                 .child(said)
-                .child(deeds.more(state)),
+                .child(menu(state, look, &deeds, record)),
         );
-    deeds.whole(tile)
+    whole(tile, &deeds, record)
 }
 
-/// Everything that can be done with one record.
-struct Deeds<'a> {
-    look: &'a Look,
-    record: &'a Record,
-    /// Tab stops at it and at its buttons. It does at one record of the list alone, and the
-    /// arrows go to the others.
-    stop: bool,
+/// What can be done with a record. Tab stops at one record of the list alone and at its buttons,
+/// and the arrows go to the others.
+fn deeds<'a>(state: &State, look: &'a Look, record: &'a Record) -> Deeds<'a> {
+    let stops = state.pages.picked.stops(&state.core.library, &record.id);
+    Deeds::new(look, &record.id, if stops { 0 } else { -1 })
 }
 
-impl<'a> Deeds<'a> {
-    fn new(state: &State, look: &'a Look, record: &'a Record) -> Self {
-        let stop = state.pages.picked.stops(&state.core.library, &record.id);
-        Self { look, record, stop }
+/// Takes the link of a record to the page for links.
+fn use_again(record: &Record) -> impl Fn(&mut State) + Clone + 'static {
+    let id = record.id.clone();
+    move |state: &mut State| {
+        state.send(Msg::UseRecord { id: id.clone() });
+        state.go(Page::Download);
     }
+}
 
-    fn key(&self, name: &str) -> String {
-        format!("{name}/{}", self.record.id)
+/// For a file that is gone, if one knows where it came from.
+fn again(deeds: &Deeds<'_>, record: &Record, kind: Kind) -> Option<El> {
+    record
+        .has_source
+        .then(|| deeds.button("again", "Get it again", kind, use_again(record)))
+}
+
+fn menu(state: &State, look: &Look, deeds: &Deeds<'_>, record: &Record) -> El {
+    let mut lines = if record.missing {
+        Vec::new()
+    } else {
+        deeds.lines()
+    };
+    lines.push(deeds.copy_path());
+    if record.has_source {
+        let again = Action::new(&icons::ROTATE_CCW, "Get it again", use_again(record));
+        lines.extend([deeds.copy_link(), again]);
     }
+    lines.push(deeds.remove(|id| Msg::RemoveRecord { id }));
+    more(
+        state,
+        look,
+        &deeds.key("more"),
+        &record.title,
+        deeds.tab,
+        lines,
+    )
+}
 
-    fn send(&self, msg: fn(String) -> Msg) -> impl Fn(&mut State) + Clone + 'static {
-        let id = self.record.id.clone();
-        move |state: &mut State| state.send(msg(id.clone()))
-    }
-
-    fn use_again(&self) -> impl Fn(&mut State) + Clone + 'static {
-        let id = self.record.id.clone();
-        move |state: &mut State| {
-            state.send(Msg::UseRecord { id: id.clone() });
-            state.go(Page::Download);
-        }
-    }
-
-    fn tab(&self) -> i32 {
-        if self.stop { 0 } else { -1 }
-    }
-
-    fn open(&self, ground: Color) -> El {
-        Button::new(self.look, self.key("open"), "Open")
-            .kind(Kind::Text)
-            .ground(ground)
-            .on_press(self.send(|id| Msg::OpenFile { id }))
-            .el()
-            .tab_index(self.tab())
-    }
-
-    fn folder(&self, ground: Color) -> El {
-        IconButton::new(
-            self.look,
-            self.key("folder"),
-            &icons::FOLDER_OPEN,
-            "Show in folder",
-        )
-        .ground(ground)
-        .on_press(self.send(|id| Msg::OpenFolder { id }))
-        .el()
-        .tab_index(self.tab())
-    }
-
-    /// For a file that is gone, if one knows where it came from.
-    fn again(&self, kind: Kind) -> Option<El> {
-        self.record.has_source.then(|| {
-            Button::new(self.look, self.key("again"), "Get it again")
-                .kind(kind)
-                .ground(see_through(self.look.scheme.on_surface))
-                .on_press(self.use_again())
-                .el()
-                .tab_index(self.tab())
-        })
-    }
-
-    fn more(&self, state: &State) -> El {
-        let mut actions = Vec::new();
-        if !self.record.missing {
-            actions.push(Action::new(
-                &icons::EXTERNAL_LINK,
-                "Open",
-                self.send(|id| Msg::OpenFile { id }),
-            ));
-            actions.push(Action::new(
-                &icons::FOLDER_OPEN,
-                "Show in folder",
-                self.send(|id| Msg::OpenFolder { id }),
-            ));
-        }
-        actions.push(Action::new(
-            &icons::COPY,
-            "Copy path",
-            self.send(|id| Msg::CopyPath { id }),
-        ));
-        if self.record.has_source {
-            actions.push(Action::new(
-                &icons::LINK,
-                "Copy link",
-                self.send(|id| Msg::CopySource { id }),
-            ));
-            actions.push(Action::new(
-                &icons::ROTATE_CCW,
-                "Use the link again",
-                self.use_again(),
-            ));
-        }
-        actions.push(Action::new(
-            &icons::X,
-            "Remove from list",
-            self.send(|id| Msg::RemoveRecord { id }),
-        ));
-        more(
-            state,
-            self.look,
-            &self.key("more"),
-            &self.record.title,
-            self.tab(),
-            actions,
-        )
-    }
-
-    /// What a row and a tile have in common: a press picks it, and a second one or Return opens
-    /// it.
-    fn whole(&self, el: El) -> El {
-        let id = self.record.id.clone();
-        let el = el
-            .role("listitem")
-            .label(self.record.title.clone())
-            .tab_index(self.tab())
-            .on_press(move |state: &mut State| {
-                let library = std::sync::Arc::clone(&state.core.library);
-                state.pages.picked.set(&library, &id);
-            });
-        let key = key_of(&self.record.id);
-        if !self.record.missing {
-            let open = self.send(|id| Msg::OpenFile { id });
-            opens(el, &key, "Return opens the file", open)
-        } else if self.record.has_source {
-            let again = self.use_again();
-            opens(el, &key, "Return gets it again", again)
-        } else {
-            opens(el, &key, "The file is gone", |_| {})
-        }
+/// What a row and a tile have in common: a press picks it, and a second one or Return opens it.
+fn whole(el: El, deeds: &Deeds<'_>, record: &Record) -> El {
+    let id = record.id.clone();
+    let el = el
+        .role("listitem")
+        .label(record.title.clone())
+        .tab_index(deeds.tab)
+        .on_press(move |state: &mut State| {
+            let library = std::sync::Arc::clone(&state.core.library);
+            state.pages.picked.set(&library, &id);
+        });
+    let key = key_of(&record.id);
+    if !record.missing {
+        let open = deeds.send(|id| Msg::OpenFile { id });
+        opens(el, &key, "Return opens the file", open)
+    } else if record.has_source {
+        opens(el, &key, "Return gets it again", use_again(record))
+    } else {
+        opens(el, &key, "The file is gone", |_| {})
     }
 }
 

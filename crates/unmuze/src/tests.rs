@@ -67,7 +67,7 @@ fn reset(window: &mut Runtime<State>, nth: usize) {
 #[test]
 fn every_scene_is_drawn_and_can_be_read_out() {
     let mut wrong = std::collections::BTreeSet::new();
-    for (name, scene) in scenes::ALL {
+    for (name, scene) in scenes::ALL.iter().copied() {
         for size in SIZES {
             for dark in [false, true] {
                 let mut window = window(size, dark, scene);
@@ -106,7 +106,7 @@ fn rest_or_spin(window: &mut Runtime<State>) {
 
 #[test]
 fn nothing_is_wider_than_the_window() {
-    for (name, scene) in scenes::ALL {
+    for (name, scene) in scenes::ALL.iter().copied() {
         for size in SIZES {
             let mut window = window(size, false, scene);
             rest_or_spin(&mut window);

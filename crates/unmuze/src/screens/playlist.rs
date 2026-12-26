@@ -1,16 +1,17 @@
 //! The items of a playlist, and which of them are wanted.
 
-use rune::{Align, El, GrowthSpec, KeyEvent, Tx};
+use rune::{Align, El, KeyEvent, Tx};
 use unmuze_link::protocol::{Draft, Entry, Msg, Options, Playlist};
 
-use super::download::{APART, SMALL, is_wide, known, narrower, page, small};
+use super::download::{APART, is_wide, known, narrower, page};
 use super::names::{name, title};
-use super::options::{folder, foot, format, further, pressed, toggle};
+use super::options::{folded, folder, folder_name, foot, format, further, pressed, result, toggle};
 use super::pick::Share;
+use super::table::{figures, picture, rows};
 use crate::app::State;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{check, hairline, line, thumbnail};
+use crate::widgets::{OUT, check, hairline, line, thumbnail};
 
 /// From this height of the window on, all choices fit beside the list.
 const TALL: f32 = 700.0;
@@ -29,28 +30,30 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
         ("Length", &*playlist.duration),
         ("Source", &*draft.platform_label),
     ];
-    let form = rune::col()
-        .key("choices")
-        .gap(16.0)
-        .child(
-            rune::col()
-                .w_full()
-                .children((!wide).then(|| heading(look, playlist, 2)))
-                .child(known(look, &playlist.creator, &facts)),
-        )
-        .child(format(look, options))
-        .child(hairline(look))
-        .child(place(look, options))
-        .child(hairline(look))
-        .child(further(state, look, options).mt(-8.0));
+    let known = known(look, &playlist.creator, &facts);
+    let form = || {
+        rune::col()
+            .key("choices")
+            .gap(16.0)
+            .child(format(look, options))
+            .child(hairline(look))
+            .child(place(look, options))
+            .child(hairline(look))
+            .child(further(state, look, options).mt(-8.0))
+    };
     let list = list(look, playlist);
-    // Over the list, and always in sight where the list begins at the head of the page.
+    // Over the list, and always in sight.
     let picks = || all(look, playlist);
     let content = if wide {
         // They stay in sight beside a long list, if all of them fit into the window.
         let stays = !state.pages.further && look.height >= TALL;
         // Close to the name, which stands in the row above.
-        let form = form.w(narrower(look)).mt(-8.0);
+        let form = rune::col()
+            .w(narrower(look))
+            .mt(-8.0)
+            .gap(16.0)
+            .child(known)
+            .child(form().w_full());
         rune::row()
             .w_full()
             .gap(APART)
@@ -58,11 +61,34 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
             .child(list.min_w(0.0).grow(1.0))
             .child(if stays { form.sticky_top(0.0) } else { form })
     } else {
+        // The items are what the page is about, and would begin below the window. Without a folder
+        // nothing can start, and then the choices are open.
+        let open = state.pages.choices || options.output_dir.is_empty();
+        let now = match folder_name(&options.output_dir) {
+            "" => result(options),
+            folder => format!("{} to {folder}", result(options)),
+        };
+        let choices = folded(
+            look,
+            ["form", "Format and folder", &now],
+            open,
+            |pages| pages.choices = !pages.choices,
+            || form().w_full().pt(4.0).pb(8.0),
+        );
+        // As wide as the fill of a row under the pointer, which goes below it.
+        let picks = rune::row()
+            .mx(-OUT)
+            .px(OUT)
+            .fill(look.sheet())
+            .sticky_top(0.0)
+            .child(picks());
         rune::col()
             .w_full()
-            .gap(24.0)
-            .child(form.w_full())
-            .child(rune::col().w_full().gap(8.0).child(picks()).child(list))
+            .gap(12.0)
+            .child(heading(look, playlist, 2))
+            .child(known.mt(-12.0))
+            .child(choices)
+            .child(rune::col().w_full().gap(8.0).child(picks).child(list))
     };
     page(
         state,
@@ -95,26 +121,18 @@ fn place(look: &Look, options: &Options) -> El {
 
 fn list(look: &Look, playlist: &Playlist) -> El {
     let entries = playlist.entries.len();
-    let rows = rune::col()
+    let list = rune::col()
         .key(LIST)
-        .w_full()
         .role("listbox")
         .label("Items of the playlist")
-        .focus_group()
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            entries,
-            look.row(),
-            |state: &State, at| {
-                entry_at(state, at)
-                    .map_or_default(|entry| key(entry.index))
-                    .into()
-            },
-            |state: &State, at| {
-                let look = state.look();
-                entry_at(state, at).map_or_else(rune::el, |entry| row(state, &look, entry))
-            },
-        );
+        .focus_group();
+    let rows = rows(
+        list,
+        Vec::from_iter(0..entries),
+        look.row(),
+        |state, at| entry_at(state, *at).map(|entry| key(entry.index)),
+        |state, look, _, at| entry_at(state, *at).map(|entry| row(state, look, entry)),
+    );
     rune::col()
         .on_key(|state: &mut State, event: &KeyEvent, _: &mut Tx| {
             let all = event.is_command('a');
@@ -231,7 +249,7 @@ fn row(state: &State, look: &Look, entry: &Entry) -> El {
         })
         .child(check(look, Some(entry.selected)))
         .child(
-            line(index.to_string(), SMALL, quiet)
+            line(index.to_string(), figures(type_scale::META), quiet)
                 .w(28.0)
                 .align(Align::End),
         )
@@ -239,9 +257,9 @@ fn row(state: &State, look: &Look, entry: &Entry) -> El {
             state,
             look,
             &entry.thumbnail,
-            small(look),
+            picture(look),
             state.core.draft.options.mode,
         ))
         .child(said)
-        .child(line(&*entry.duration, SMALL, quiet).nowrap())
+        .child(line(&*entry.duration, figures(type_scale::META), quiet).nowrap())
 }

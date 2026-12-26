@@ -8,6 +8,7 @@ use crate::activity;
 use crate::app::{Page, State};
 use crate::icons;
 use crate::keys;
+use crate::screens::queue;
 use crate::screens::settings::Section;
 use crate::theme::Look;
 use crate::type_scale;
@@ -328,6 +329,7 @@ impl State {
             Does::Send(msg) => {
                 match *msg {
                     Msg::Start => self.go(Page::Queue),
+                    Msg::CancelAll => return queue::ask_to_stop(self),
                     Msg::UseRecord { .. } => self.go(Page::Download),
                     Msg::CheckUpdate => {
                         self.go(Page::Settings);

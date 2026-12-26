@@ -1,16 +1,17 @@
 //! What of the library is shown, and how.
 
-use rune::{Align, El, ScrollSpec, Side};
-use rusty_glass::material3::{Elevation, state};
+use rune::{Align, El};
 use unmuze_link::protocol::{DateRange, Filter, Grouping, Library, Mode, Msg, Platform};
 
-use super::super::more::{Action, more, see_through};
+use super::super::more::{Action, more};
 use super::super::table::WIDEST;
 use crate::app::{Ask, State};
 use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
-use crate::widgets::{Button, IconButton, Kind, RING, Segments, TextField, floating, layer, line};
+use crate::widgets::{
+    AROUND, Button, Kind, MENUS, Segments, TextField, layer, line, popup, radio, radios, states,
+};
 
 /// The key of the search field.
 pub(crate) const SEARCH: &str = "search";
@@ -80,13 +81,10 @@ const BESIDE: f32 = 760.0;
 
 /// How the records are laid out, and what is done with all of them.
 pub(super) fn whole(state: &State, look: &Look, library: &Library) -> El {
-    let ground = see_through(look.scheme.on_surface_variant);
     let view = |key: &'static str, icon, label: &'static str, tiles: bool| {
-        IconButton::new(look, key, icon, label)
-            .ground(ground)
+        Button::sign(look, key, icon, label)
             .checked(state.pages.tiles == tiles)
             .on_press(move |state: &mut State| state.pages.tiles = tiles)
-            .el()
     };
     let whole = vec![
         Action::new(
@@ -112,18 +110,16 @@ pub(super) fn whole(state: &State, look: &Look, library: &Library) -> El {
 /// The kind, the search, and what else is asked for.
 pub(super) fn find(state: &State, look: &Look, library: &Library) -> El {
     let clear = (!state.pages.search.text().is_empty()).then(|| {
-        IconButton::new(look, "clear-search", &icons::X, "Clear the search")
-            .ground(see_through(look.scheme.on_surface_variant))
-            .on_press(|state: &mut State| {
+        Button::sign(look, "clear-search", &icons::X, "Clear the search").on_press(
+            |state: &mut State| {
                 state.pages.search.put("");
                 filter(state, |_| {});
-            })
-            .el()
+            },
+        )
     });
     let field = TextField::new(look, SEARCH, &state.pages.search.edit, "Search the library")
         .placeholder("Search")
         .icon(&icons::SEARCH)
-        .height(look.control())
         .trailing(clear)
         .el(
             |state: &mut State| &mut state.pages.search.edit,
@@ -228,28 +224,27 @@ fn menu(state: &State, look: &Look, library: &Library) -> El {
     let open = state.menu.as_deref() == Some(MENU);
     let toggle = |state: &mut State| state.toggle_menu(MENU);
     let button = if look.room(WIDEST) < NARROW {
-        IconButton::new(look, MENU, &icons::SLIDERS_HORIZONTAL, "Filter")
+        Button::sign(look, MENU, &icons::SLIDERS_HORIZONTAL, "Filter")
             .kind(Kind::Outlined)
             .expanded(open)
             .on_press(toggle)
-            .el()
     } else {
         Button::new(look, MENU, "Filter")
             .kind(Kind::Outlined)
-            .ground(see_through(look.scheme.on_surface))
             .icon(&icons::SLIDERS_HORIZONTAL)
             .on_press(toggle)
-            .el()
             .expanded(open)
     };
-    rune::row()
-        .child(button)
-        .children(open.then(|| panel(look, library)))
+    let whole = rune::row().child(button);
+    if open {
+        whole.portal(MENUS, panel(look, library))
+    } else {
+        whole
+    }
 }
 
 fn panel(look: &Look, library: &Library) -> El {
     let now = &library.filter;
-    let surface = look.raised();
     let mut parts = Vec::new();
     if library.platforms.len() > 1 || now.platform.is_some() {
         let some = PLATFORMS
@@ -263,9 +258,8 @@ fn panel(look: &Look, library: &Library) -> El {
             })
             .map(|(platform, _)| (Some(*platform), platform_label(library, *platform)));
         let all = std::iter::once((None, "Any")).chain(some).collect();
-        let first = parts.is_empty();
         parts.push(choices(
-            (look, first),
+            look,
             ["platform", "Source"],
             all,
             now.platform,
@@ -273,107 +267,74 @@ fn panel(look: &Look, library: &Library) -> El {
         ));
     }
     if library.from_playlists > 0 || now.playlist.is_some() {
-        let first = parts.is_empty();
         parts.push(choices(
-            (look, first),
+            look,
             ["saves", "Kind"],
             SAVES.to_vec(),
             now.playlist,
             |filter, playlist| filter.playlist = playlist,
         ));
     }
-    let first = parts.is_empty();
     parts.push(choices(
-        (look, first),
+        look,
         ["dates", "When"],
         DATES.to_vec(),
         now.dates,
         |filter, dates| filter.dates = dates,
     ));
     parts.push(choices(
-        (look, false),
+        look,
         ["grouping", "Group by"],
         GROUPS.to_vec(),
         now.grouping,
         |filter, grouping| filter.grouping = grouping,
     ));
-    let panel = rune::col()
-        .key("filter/panel")
-        .anchored(MENU, Side::Bottom, Align::End, 4.0)
-        .w((look.width - 32.0).min(376.0))
-        .max_h((look.height - 144.0).max(160.0))
-        .radius(corner::MENU)
-        .fill(surface)
-        .raise()
+    let inside = rune::col().padding(16.0 - AROUND).gap(16.0).children(parts);
+    let width = (look.width - 32.0).min(376.0);
+    popup(look, MENU, Align::End, width, inside)
         .role("dialog")
         .label("Filter")
-        .modal(true, |state: &mut State| state.menu = None)
-        .child(
-            rune::col()
-                .w_full()
-                .shrink()
-                .min_h(0.0)
-                .padding(16.0)
-                .gap(16.0)
-                .scroll(ScrollSpec::default())
-                .children(parts),
-        );
-    floating(panel, look, Elevation::Level2)
 }
 
 /// One of a few, all of them in sight. The panel stays open, because what is asked for can be more
-/// than one thing. The keyboard begins in the `first`.
+/// than one thing.
 fn choices<T: Copy + PartialEq + 'static>(
-    (look, first): (&Look, bool),
+    look: &Look,
     [key, title]: [&'static str; 2],
     all: Vec<(T, &str)>,
     now: T,
     set: fn(&mut Filter, T),
 ) -> El {
     let scheme = &look.scheme;
-    let surface = look.raised();
+    let (surface, ink) = (look.raised(), scheme.on_surface);
     let all = all.into_iter().enumerate().map(|(index, (value, label))| {
         let on = value == now;
-        let (fill, ink) = if on {
-            (layer(surface, scheme.on_surface, 0.10), scheme.on_surface)
+        let fill = if on {
+            layer(surface, ink, 0.10)
         } else {
-            (surface, scheme.on_surface)
+            surface
         };
         let outline = if on { fill } else { scheme.outline_variant };
-        let chip = rune::row()
+        radio(states(rune::row(), look, fill, ink), label, on)
             .key(format!("{key}/{index}"))
             .h(28.0)
             .px(12.0)
             .items_center()
             .radius(corner::CONTROL)
             .border(1.0, outline)
-            .fill(fill)
-            .hover_fill(state::layer(fill, ink, state::HOVER))
-            .press_fill(state::layer(fill, ink, state::PRESSED))
-            .focus_ring(RING[0], RING[1], scheme.primary)
-            .role("radio")
-            .label(label)
-            .checked(on)
-            .focus_selected(on)
-            .focusable(true)
-            .press_on_return()
             .on_press(move |state: &mut State| filter(state, |filter| set(filter, value)))
-            .child(line(label, type_scale::SECOND, ink));
-        if on && first { chip.autofocus() } else { chip }
+            .child(line(label, type_scale::SECOND, ink))
     });
     rune::col()
         .w_full()
         .gap(8.0)
         .child(line(title, type_scale::SECOND, scheme.on_surface_variant))
         .child(
-            rune::row()
+            radios(rune::row(), title)
                 .key(key)
                 .w_full()
                 .flex_wrap()
                 .gaps(8.0, 8.0)
-                .role("radiogroup")
-                .label(title)
-                .focus_group()
                 .children(all),
         )
 }
@@ -401,9 +362,7 @@ fn chips(look: &Look, library: &Library) -> Option<El> {
     let all = (chips.len() > 1).then(|| {
         Button::new(look, "reset-all", "Reset all")
             .kind(Kind::Text)
-            .ground(see_through(look.scheme.on_surface))
             .on_press(reset)
-            .el()
     });
     (!chips.is_empty()).then(|| {
         rune::row()
@@ -426,7 +385,7 @@ pub(super) fn chips_below(look: &Look, library: &Library) -> Option<El> {
 
 fn chip(look: &Look, key: &str, label: &str, clear: fn(&mut Filter)) -> El {
     let (fill, ink) = look.marked();
-    rune::row()
+    states(rune::row(), look, fill, ink)
         .key(format!("active/{key}"))
         .h(28.0)
         .pl(10.0)
@@ -434,14 +393,9 @@ fn chip(look: &Look, key: &str, label: &str, clear: fn(&mut Filter)) -> El {
         .gap(4.0)
         .items_center()
         .radius(corner::CONTROL)
-        .fill(fill)
-        .hover_fill(state::layer(fill, ink, state::HOVER))
-        .press_fill(state::layer(fill, ink, state::PRESSED))
-        .focus_ring(RING[0], RING[1], look.scheme.primary)
         .role("button")
         .label(format!("Remove the filter {label}"))
         .focusable(true)
-        .press_on_return()
         .on_press(move |state: &mut State| filter(state, clear))
         .child(line(label, type_scale::SECOND, ink))
         .child(rune::icon(&icons::X, 16.0).color(ink))

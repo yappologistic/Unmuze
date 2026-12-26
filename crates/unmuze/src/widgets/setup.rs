@@ -43,7 +43,7 @@ pub(crate) fn setup(state: &State, look: &Look) -> Option<El> {
         .items_center()
         .gap(24.0)
         .child(words(promise, type_scale::META, quiet).grow(1.0))
-        .child(button.el());
+        .child(button);
     let parts = tools.items.iter().flat_map(|tool| {
         let part = part(look, tools, tool);
         [part, hairline(look)]
@@ -90,7 +90,7 @@ pub(crate) fn renewal(state: &State, look: &Look) -> Option<El> {
         .gap(16.0)
         .items_center()
         .child(words(said, type_scale::TEXT, scheme.on_surface_variant).grow(1.0))
-        .child(button.el());
+        .child(button);
     let bar = tools
         .installing
         .then(|| progress(look, "Getting the new version", tools.fraction));
@@ -110,6 +110,10 @@ fn greeting(tools: &Tools, first: bool) -> (&str, &str) {
     if tools.installing {
         return ("Getting ready", &tools.message);
     }
+    // There is only one after an install that did not work, also for someone who is new here.
+    if let Some(problem) = &tools.problem {
+        return (&problem.message, &problem.suggestion);
+    }
     if first {
         return (
             "Welcome to Unmuze",
@@ -117,16 +121,13 @@ fn greeting(tools: &Tools, first: bool) -> (&str, &str) {
              the real ones.",
         );
     }
-    match &tools.problem {
-        Some(problem) => (&problem.message, &problem.suggestion),
-        None => (
-            "The tools are missing",
-            "Unmuze needs yt-dlp and FFmpeg to save anything.",
-        ),
-    }
+    (
+        &tools.message,
+        "Nothing can be saved without them. Unmuze gets them and checks that they are the real ones.",
+    )
 }
 
-/// "Install both, 88 MB": what the press costs.
+/// "Install both, 84 MB": what the press costs.
 fn label(tools: &Tools) -> String {
     let missing = || tools.items.iter().filter(|tool| !tool.ready);
     let mut names = missing().map(|tool| tool.name.as_str());
@@ -134,15 +135,15 @@ fn label(tools: &Tools) -> String {
         (Some(one), None) => one,
         _ => "both",
     };
-    match missing().map(|tool| tool.bytes).sum() {
+    match missing().map(|tool| megabytes(tool.bytes)).sum() {
         0 => format!("Install {what}"),
-        bytes => format!("Install {what}, {}", size(bytes)),
+        all => format!("Install {what}, {all} MB"),
     }
 }
 
-/// A size as people read it on the net: 1 MB is a million bytes.
-fn size(bytes: u64) -> String {
-    format!("{} MB", bytes.div_ceil(1_000_000))
+/// Counted as the core does it, which says "20 of 45 MB" while the same file comes.
+fn megabytes(bytes: u64) -> u64 {
+    bytes / 1_048_576
 }
 
 /// One tool: what it is for, how large it is, and how far it has come.
@@ -154,7 +155,11 @@ fn part(look: &Look, tools: &Tools, tool: &Tool) -> El {
     } else if tools.installing {
         progress(look, &tool.name, tool.fraction).w(96.0)
     } else if tool.bytes > 0 {
-        line(size(tool.bytes), type_scale::TEXT, quiet)
+        line(
+            format!("{} MB", megabytes(tool.bytes)),
+            type_scale::TEXT,
+            quiet,
+        )
     } else {
         rune::el()
     };
@@ -181,17 +186,35 @@ mod tests {
     #[test]
     fn the_button_says_what_is_missing_and_how_large_it_is() {
         let mut tools = scenes::tools_missing();
-        assert_eq!(label(&tools), "Install both, 88 MB");
+        assert_eq!(label(&tools), "Install both, 84 MB");
         tools.items[0].ready = true;
-        assert_eq!(label(&tools), "Install FFmpeg, 48 MB");
+        assert_eq!(label(&tools), "Install FFmpeg, 45 MB");
         tools.items[1].bytes = 0;
         assert_eq!(label(&tools), "Install FFmpeg");
+    }
+
+    /// They stand on the page one after the other.
+    #[test]
+    fn a_tool_is_as_large_before_it_comes_as_while_it_comes() {
+        let tools = scenes::tools_installing();
+        let ffmpeg = megabytes(tools.items[1].bytes);
+        assert!(tools.message.ends_with(&format!(" of {ffmpeg} MB")));
     }
 
     #[test]
     fn someone_with_a_library_is_not_welcomed_again() {
         let tools = scenes::tools_missing();
         assert_eq!(greeting(&tools, true).0, "Welcome to Unmuze");
-        assert_eq!(greeting(&tools, false).0, "yt-dlp and FFmpeg are missing.");
+        assert_eq!(greeting(&tools, false).0, "yt-dlp and FFmpeg are missing");
+    }
+
+    #[test]
+    fn an_install_that_failed_says_why_also_the_first_time() {
+        let tools = scenes::tools_failed();
+        for first in [true, false] {
+            let (title, detail) = greeting(&tools, first);
+            assert_eq!(title, "The managed tool could not be downloaded.");
+            assert!(detail.starts_with("Check your internet connection"));
+        }
     }
 }

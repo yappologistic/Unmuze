@@ -23,7 +23,7 @@ pub(crate) fn section(look: &Look, title: &str, end: impl Into<Option<El>>) -> E
 
 /// Points that the fill of a row goes past its text on both sides, so that the text of every row
 /// begins where the title of the page does.
-const OUT: f32 = 12.0;
+pub(crate) const OUT: f32 = 12.0;
 
 /// A row that answers in a list on the page, at least `height` points high. It has no fill of its
 /// own until the pointer is on it or it is chosen. Its text begins where the page's does.

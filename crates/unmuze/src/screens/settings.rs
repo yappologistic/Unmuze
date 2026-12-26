@@ -12,7 +12,7 @@ use crate::app::{Ask, State};
 use crate::icons;
 use crate::theme::{self, Look, MARGIN, corner};
 use crate::type_scale;
-use crate::widgets::{Frame, RING, Row, Segments, line, switch};
+use crate::widgets::{Frame, Row, Segments, line, radio, ring_inside, switch};
 
 mod appearance;
 mod downloads;
@@ -144,7 +144,7 @@ fn sections(look: &Look, open: Section, beside: bool) -> El {
             } else {
                 (share(0.0), share(states::HOVER), scheme.on_surface_variant)
             };
-            let name = rune::row()
+            let name = radio(ring_inside(rune::row(), look), section.name(), on)
                 .key(format!("sections/{index}"))
                 .h(look.control())
                 .px(12.0)
@@ -152,13 +152,7 @@ fn sections(look: &Look, open: Section, beside: bool) -> El {
                 .radius(corner::CONTROL)
                 .fill(fill)
                 .hover_fill(over)
-                .focus_ring(RING[0], -RING[0], scheme.primary)
                 .role("tab")
-                .label(section.name())
-                .checked(on)
-                .focus_selected(on)
-                .focusable(true)
-                .press_on_return()
                 .on_press(move |state: &mut State, tx: &mut Tx| state.settings.open(section, tx))
                 .child(line(section.name(), type_scale::LABEL, ink));
             if beside { name.w_full() } else { name }
@@ -244,11 +238,10 @@ fn toggle(
 /// Some values of a setting with the words for them.
 type Values = [(&'static str, &'static str)];
 
-/// Segments for a setting that is one of `values`.
+/// A row that is one of `values`.
 fn one_of(
     look: &Look,
-    key: &str,
-    label: &str,
+    [key, title, detail]: [&str; 3],
     values: &'static Values,
     now: &str,
     set: fn(&mut Settings, String),
@@ -257,15 +250,16 @@ fn one_of(
         .iter()
         .position(|(value, _)| *value == now)
         .unwrap_or_default();
-    let mut segments = Segments::new(look, key, label, selected);
+    let mut segments = Segments::new(look, key, title, selected);
     for (_, name) in values {
         segments = segments.item(*name);
     }
-    segments.on_choose(move |state: &mut State, index, _| {
+    let control = segments.on_choose(move |state: &mut State, index, _| {
         if let Some((value, _)) = values.get(index) {
             state.change(|settings| set(settings, (*value).to_owned()));
         }
-    })
+    });
+    setting(look, key, title, detail, control)
 }
 
 #[cfg(test)]
@@ -279,6 +273,17 @@ mod tests {
         let mut view = scenes::settings();
         local.on_settings(&view);
         assert_eq!(local.accent.text, view.settings.appearance.accent);
+
+        // The same colour without its sign is left as it was written.
+        let short = view
+            .settings
+            .appearance
+            .accent
+            .trim_start_matches('#')
+            .to_owned();
+        local.accent = TextEdit::new(short.clone());
+        local.on_settings(&view);
+        assert_eq!(local.accent.text, short);
 
         "#12".clone_into(&mut local.accent.text);
         local.accent.focused = true;

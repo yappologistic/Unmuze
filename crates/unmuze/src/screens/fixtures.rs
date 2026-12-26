@@ -2,12 +2,12 @@
 //! from right to left, missing pictures, one row and thousands.
 
 use unmuze_link::protocol::{
-    Appearance, Choice, DateRange, Download, Draft, DraftStage, Entry, Event, Filter, Group,
-    Grouping, Library, Media, Mode, Options, Platform, Playlist, Problem, Queue, Record, Status,
+    Choice, DateRange, Download, Draft, DraftStage, Entry, Event, Filter, Group, Grouping, Library,
+    Media, Mode, Options, Platform, Playlist, Problem, Queue, Record, Status,
 };
 
 use crate::app::{Page, State};
-use crate::scenes;
+use crate::scenes::{self, look};
 
 /// A title, who made it, and how long it is.
 const WORKS: [(&str, &str, &str); 12] = [
@@ -527,12 +527,6 @@ fn saved(state: &mut State, library: Library) {
     show(state, Page::Library, Event::Library(library));
 }
 
-fn look(state: &mut State, change: fn(&mut Appearance)) {
-    let mut view = scenes::settings();
-    change(&mut view.settings.appearance);
-    scenes::put(state, Event::Settings(view));
-}
-
 /// Less room around everything, as the settings offer it.
 fn compact(state: &mut State) {
     look(state, |look| "compact".clone_into(&mut look.density));
@@ -682,6 +676,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("playlist-more", |state| {
         draft(state, draft_playlist(12, 4));
+        state.pages.choices = true;
         state.pages.further = true;
     }),
     ("playlist-compact", |state| {

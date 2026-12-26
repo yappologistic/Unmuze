@@ -117,10 +117,16 @@ impl<'a> Frame<'a> {
                 .items_center()
         };
         let head = match self.head {
-            Some(own) => Some(across().key("head").h(HEAD).child(own)),
+            Some(own) => Some([Some(own), None]),
             None if self.title.is_empty() => None,
-            None => Some(head(look, self.title, self.detail, self.actions)),
+            None => Some(titled(look, self.title, self.detail, self.actions)),
         };
+        let head = head.map(|parts| {
+            across()
+                .key("head")
+                .h(HEAD)
+                .children(parts.into_iter().flatten())
+        });
         let bar = self
             .bar
             .map(|bar| across().key("controls").h(CONTROLS).child(bar));
@@ -218,27 +224,17 @@ fn under_glass(look: &Look) -> El {
         .radius(corner::SHEET)
 }
 
-/// The head of every page, always at the same place: what it is, a few words beside it, and what
-/// can be done with all of it.
-fn head(look: &Look, title: String, detail: String, actions: Option<El>) -> El {
+/// What a page is, a few words beside it, and what can be done with all of it.
+fn titled(look: &Look, title: String, detail: String, actions: Option<El>) -> [Option<El>; 2] {
     let scheme = &look.scheme;
     let detail = (!detail.is_empty())
         .then(|| line(detail, type_scale::SECOND, scheme.on_surface_variant).min_w(0.0));
-    rune::row()
-        .key("head")
-        .w_full()
-        .h(HEAD)
-        .px(MARGIN)
-        .gap(look.gap())
-        .items_center()
-        .child(
-            rune::row()
-                .min_w(0.0)
-                .grow(1.0)
-                .gap(12.0)
-                .items_baseline()
-                .child(line(title, type_scale::TITLE, scheme.on_surface).role("heading"))
-                .children(detail),
-        )
-        .children(actions)
+    let words = rune::row()
+        .min_w(0.0)
+        .grow(1.0)
+        .gap(12.0)
+        .items_baseline()
+        .child(line(title, type_scale::TITLE, scheme.on_surface).role("heading"))
+        .children(detail);
+    [Some(words), actions]
 }
