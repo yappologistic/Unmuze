@@ -165,6 +165,9 @@ fn World.check(w: World) {
     // The counts of one list never reach the next.
     assert w.queue.active > 0 || (w.e.tally.ended() == 0 && w.queue.fraction == 0.0)
     assert (w.e.rows.count { r => is_running(r.status) }) <= downloads(w.jobs)
+    // A tool is put in place once, and while no program runs.
+    let swaps = w.jobs.count { j => j is .SetUpTool { .. } }
+    assert swaps == 0 || (swaps == 1 && !(w.jobs.any { j => j is .Inspect { .. } | .Download(_) }))
     assert (w.e.draft.stage is .Checking(_)) == (w.e.look is .Some(_))
     assert w.calls.len() <= MAX_CALLS + 4
 }

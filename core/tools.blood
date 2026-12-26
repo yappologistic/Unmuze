@@ -103,9 +103,9 @@ pub enum Getting {
     /// Its folder is being made.
     Folder
     Fetch { call: u64, temp: str, received: u64, total: u64 }
-    /// The right file has arrived. No program is started from now on, and it waits for the last one.
+    /// The right file has arrived. No program is started from now on, and when the last one has
+    /// ended, the file is taken into use.
     Checked { temp: str }
-    SettingUp
 }
 
 /// Getting the tools, one after the other.
@@ -143,7 +143,7 @@ pub fn ToolState.new() -> ToolState {
 
 /// Downloads and lookups wait until it is known which program to start.
 fn ToolState.is_settled(t: ToolState) -> bool {
-    if t.install is .Some(i) && i.now is .Checked { .. } | .SettingUp { return false }
+    if t.install is .Some(i) && i.now is .Checked { .. } { return false }
     t.view.checked && (t.view.ready || !(t.install is .Some(_) || t.view.checking))
 }
 
@@ -285,13 +285,13 @@ fn Engine.tool_reply(mut e: Engine, reply: HostReply) {
     }
 }
 
-/// Windows does not replace a program that runs, so a look at a link may end first.
+/// Windows does not replace a program that runs, so a look at a link may end first. No other one
+/// begins until this is over, so the job runs once.
 fn Engine.pump_install(mut e: Engine) {
     let .Some(i) = e.tools.install.clone() else { return }
     let .Checked { temp } = i.now.clone() else { return }
     if e.look_run != 0 { return }
     let asset = i.todo[i.at].clone()
-    e.tools.install = .Some(Install { now: .SettingUp, ..i })
     let tools_dir = e.tools_dir()
     e.run(.SetUpTool { asset, tools_dir, temp })
 }
@@ -350,7 +350,7 @@ fn Engine.tools_view(mut e: Engine) -> Tools {
         let (received, total) = match i.now {
             .Folder => (0u64, 0u64)
             .Fetch { received, total, .. } => (received, total)
-            .Checked { .. } | .SettingUp => (size, size)
+            .Checked { .. } => (size, size)
         }
         let part = if total == 0 { 0.0 } else { std.num.min(received.to_f64() / total.to_f64(), 1.0) }
         e.tools.view.fraction = (i.at.to_f64() + part) / i.todo.len().to_f64()
