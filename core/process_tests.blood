@@ -25,11 +25,11 @@ test "a program's output and its end are kept" {
     provide { std.sys.Host } {
         let on = Launcher.new("")
         let good = play("talk", FIVE_SECONDS, 100, on)
-        assert good.end == .Done { ok: true }
+        assert good.end == .Done { code: 0 }
         assert lines_of(good.out) == ["a", "b"]
         assert good.err.trim() == "why"
         let bad = play("bad", FIVE_SECONDS, 100, on)
-        assert bad.end == .Done { ok: false }
+        assert bad.end == .Done { code: 3 }
         assert capture_program(Program { path: "build/no-such-program", args: [], limit_ns: FIVE_SECONDS, slot: 3 }, 100, on).end == .NotStarted
     }
 }
@@ -142,7 +142,7 @@ test "output has a limit and stderr keeps its end" {
         let on = Launcher.new("")
         assert play("endless", FIVE_SECONDS, 10_000, on).end == .TooLarge
         let loud = play("loud", FIVE_SECONDS * 4, 100, on)
-        assert loud.end == .Done { ok: true }
+        assert loud.end == .Done { code: 0 }
         assert loud.err.trim().ends_with("last")
         assert loud.err.len() <= STDERR_KEEP * 2
     }
@@ -170,8 +170,8 @@ test "a program gets all of its input, and may leave it" {
         // More than fits a pipe, to a program that takes its time.
         let long = "0123456789".repeat(100_000)
         let echo = play_with("echo", long, FIVE_SECONDS, 2_000_000, on)
-        assert echo.end == .Done { ok: true } && std.text.from_utf8_lossy(echo.out.view_of()) == long
-        assert play_with("talk", long, FIVE_SECONDS, 100, on).end == .Done { ok: true }
+        assert echo.end == .Done { code: 0 } && std.text.from_utf8_lossy(echo.out.view_of()) == long
+        assert play_with("talk", long, FIVE_SECONDS, 100, on).end == .Done { code: 0 }
         // One that never reads can still be stopped.
         assert play_with("family", long, SECOND, 1000, on).end == .TimedOut
     }
@@ -206,7 +206,7 @@ test "a child that outlives its parent does not keep the job open" {
         let on = Launcher.new("")
         let from = std.sys.Clock.now()
         let ran = play("orphan", FIVE_SECONDS * 4, 1000, on)
-        assert ran.end == .Done { ok: true }
+        assert ran.end == .Done { code: 0 }
         assert std.sys.Clock.now() - from < FIVE_SECONDS
         let pids = lines_of(ran.out)
         assert pids.len() == 2
@@ -218,11 +218,11 @@ test "a stop flag ends its own job only" {
     provide { std.sys.Host } {
         let on = Launcher.new("")
         on.stops.set(2)
-        assert play("nothing", FIVE_SECONDS, 10, on).end == .Done { ok: true }
+        assert play("nothing", FIVE_SECONDS, 10, on).end == .Done { code: 0 }
         on.stops.set(3)
         assert play("family", FIVE_SECONDS, 1000, on).end == .Stopped
         on.stops.clear(3)
-        assert play("nothing", FIVE_SECONDS, 10, on).end == .Done { ok: true }
+        assert play("nothing", FIVE_SECONDS, 10, on).end == .Done { code: 0 }
         assert on.stops.is_set(2)
     }
 }

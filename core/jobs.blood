@@ -140,8 +140,8 @@ fn inspect(program: str, args: Vec<str>, link: Link, on: Launcher) -> InspectEnd
         .NotStarted => .Failed(missing_program_problem())
         .TimedOut => .Failed(problem("The site took too long to answer.", "Check your connection and try again."))
         .TooLarge => .Failed(problem("This playlist is too large to list.", "Paste the link of a smaller playlist or of one item."))
-        .Done { ok: false } => .Failed(failure_from(ran.err))
-        .Done { ok: true } => {
+        .Done { code } if code != 0 => .Failed(failure_from(ran.err))
+        .Done { .. } => {
             let text = std.text.from_utf8_lossy(ran.out.view_of())
             let what = read_inspection(text, link)
             let alone = if what is .Single(item) { item.alone } else { false }
@@ -157,7 +157,7 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     let work = work_dir(dir, f.work)
     let meter = Meter.new()
     let ran = run_yt_dlp(f, work, mut meter, f.info, back, on)
-    if !f.info.is_empty() && (ran.end is .Done { ok: false }) && !meter.has_begun() {
+    if !f.info.is_empty() && (ran.end is .Done { code } && code != 0) && !meter.has_begun() {
         // What the look-up found has expired, or this yt-dlp cannot use it. The link still works.
         let _ = prepare_dirs(f.base, f.folder, f.work) catch { e => return .Failed(folder_problem(e)) }
         ran = run_yt_dlp(f, work, mut meter, "", back, on)
@@ -166,7 +166,7 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
         .Stopped => return .Stopped
         .NotStarted => return .Failed(missing_program_problem())
         .TimedOut | .TooLarge => return .Failed(problem("The download took too long.", "Check your connection and try again."))
-        .Done { ok } => if !ok { return .Failed(failure_from(ran.err)) }
+        .Done { code } => if code != 0 { return .Failed(if code == REJECTED { live_problem() } else { failure_from(ran.err) }) }
     }
     if on.stops.is_set(f.slot) { return .Stopped }
     let path = place_files(work, dir, f.name, meter.file) catch {

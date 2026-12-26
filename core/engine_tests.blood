@@ -674,6 +674,9 @@ test "an update is installed only after its signature was checked" {
         assert w.update.fraction == 0.1
         w.pass(STEP_NS)
         assert w.update.fraction == 0.5
+        w.pass(STEP_NS)
+        w.answer(0, .Progress { received: 11, total: 10 })
+        assert w.update.fraction == 1.0
         w.answer(0, .File { bytes: 1, sha256: "" })
         assert w.calls[0].1 is .Verify { .. }
         w.answer(0, if bad { .Failed("no") } else { .Done })

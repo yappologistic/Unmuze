@@ -20,7 +20,7 @@ fn version_of(path: str, on: Launcher) -> str needs { std.sys.Fs, std.sys.Proces
     for flag in version_args() {
         let p = Program { path: path.clone(), args: [flag.clone()], limit_ns: VERSION_LIMIT, slot: TOOLS_SLOT }
         let ran = capture_program(p, VERSION_OUTPUT, on)
-        if ran.end == RunEnd.Done(true) {
+        if ran.end == RunEnd.Done(0) {
             let version = read_version(std.text.from_utf8_lossy(ran.out.view_of()))
             if !version.is_empty() { return version }
         }

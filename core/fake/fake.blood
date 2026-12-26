@@ -146,6 +146,7 @@ fn fetch(link: str, told: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.S
             let _ = try std.sys.Stdio.write_out(b"unmuze-load \xff\xfe {\n\xc3\n\x00\n")
             load(5, 1)
         }
+        "live" => return 101
         "info" if !told => return 1
         "link" if told => {
             let _ = try std.sys.write_text("media.$ending.part", "half")

@@ -185,6 +185,9 @@ test "chapters and subtitles arrive, bad output does no harm" {
             assert r.expect({ e => has_status(e, .Failed) })
             assert !r.last_queue().items[0].suggestion.is_empty()
         }
+        assert r.download(video("live"))
+        assert r.expect({ e => has_status(e, .Failed) })
+        assert r.last_queue().items[0].message == live_problem().message
         assert names_in(path_in(home, "out")).len() == 7
         let _ = close_core(move r)
         assert check_no_programs(home)

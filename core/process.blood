@@ -18,7 +18,8 @@ const LINE_LIMIT: u64 = 65_536
 
 @derive(Copy, Eq, Show)
 pub enum RunEnd {
-    Done { ok: bool }
+    /// `code` is -1 when a signal ended it, or nobody knows.
+    Done { code: i64 }
     Stopped
     TimedOut
     TooLarge
@@ -184,6 +185,10 @@ fn feed(mut child: std.sys.IoChild, input: str, mut fed: u64) -> bool needs { st
     true
 }
 
+fn done(exit: std.sys.Exit) -> RunEnd {
+    .Done { code: if exit is .Code(n) { n.to_i64() } else { -1 } }
+}
+
 fn follow(
     mut child: std.sys.IoChild,
     p: Program,
@@ -203,8 +208,8 @@ fn follow(
         if stops.is_set(p.slot) { return .Stopped }
         if std.sys.Clock.now() >= deadline { return .TimedOut }
         if !out_open && !err_open {
-            let over = child.wait_within(LOOK_NS) catch { std.sys.IoError { .. } => return .Done { ok: false } }
-            if over is .Some(code) { return .Done { ok: code == std.sys.Exit.Code(0) } }
+            let over = child.wait_within(LOOK_NS) catch { std.sys.IoError { .. } => return .Done { code: -1 } }
+            if over is .Some(code) { return done(code) }
             continue
         }
         if hungry { hungry = !feed(mut child, p.input, mut fed) }
@@ -233,7 +238,7 @@ fn follow(
         if exit is .None { exit = child.try_wait() catch { std.sys.IoError { .. } => .None } }
         if exit is .Some(code) {
             looks += 1
-            if looks >= LINGER_LOOKS { return .Done { ok: code == std.sys.Exit.Code(0) } }
+            if looks >= LINGER_LOOKS { return done(code) }
         }
     }
 }

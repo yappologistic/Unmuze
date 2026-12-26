@@ -78,6 +78,9 @@ pub fn inspect_args(link: Link, ffmpeg: str, version: str) -> Vec<str> {
 /// That saves asking the site a second time.
 pub const INFO_ARGS: [str; 2] = ["--load-info-json", "-"]
 
+/// How yt-dlp ends when `--break-match-filters` refuses the item.
+pub const REJECTED: i64 = 101
+
 /// The link, after all other arguments. Whatever it is, it is never read as an option.
 pub fn link_args(url: str) -> [str; 2] { ["--", url.clone()] }
 
@@ -89,6 +92,8 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
     // `--print` alone would send half of the lines to standard error.
     add(mut args, ["--ignore-config", "--no-quiet", "--no-warnings", "--newline", "--progress", "--progress-delta", "0.1"])
     add(mut args, ["--no-playlist", "--playlist-items", "1", "--no-overwrites"])
+    // A look-up at one link refuses what is live, but an entry of a list is not known to be.
+    add(mut args, ["--break-match-filters", "!is_live"])
     // Without a pause ten tries are over in a moment, and a connection that is away for some seconds
     // ends the download, or leaves pieces of a stream out.
     add(mut args, ["--retry-sleep", "exp=1:5", "--concurrent-fragments", "4"])
