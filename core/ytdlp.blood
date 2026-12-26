@@ -43,9 +43,17 @@ pub struct Meter {
     streams: Vec<Stream>
     fraction: f64
     converting: bool
+    /// The step after loading that has not said it is done.
+    step: str
+    /// A step failed without which the file is not what was asked for.
+    pub broken: bool
     /// The name of the finished file, empty until yt-dlp has put it in place.
     pub file: str
 }
+
+/// Without these steps the media is still the one that was wanted. A picture in a format that has no
+/// place for it is no reason to throw a download away.
+priv const EXTRA_STEPS: [str; 4] = ["ThumbnailsConvertor", "EmbedThumbnail", "Metadata", "SubtitlesConvertor"]
 
 /// The part of the bar for loading. The rest is for converting, which has no numbers.
 priv const LOADING_SHARE: f64 = 0.95
@@ -92,6 +100,9 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
     // `--print` alone would send half of the lines to standard error.
     add(mut args, ["--ignore-config", "--no-quiet", "--no-warnings", "--newline", "--progress", "--progress-delta", "0.1"])
     add(mut args, ["--no-playlist", "--playlist-items", "1", "--no-overwrites"])
+    // Subtitles that cannot be had, or a picture that does not fit, do not end the download. `Meter`
+    // tells which step failed.
+    add(mut args, ["--ignore-errors"])
     // A look-up at one link refuses what is live, but an entry of a list is not known to be.
     add(mut args, ["--break-match-filters", "!is_live"])
     // Without a pause ten tries are over in a moment, and a connection that is away for some seconds
@@ -180,11 +191,14 @@ pub fn clean_language(text: str) -> str {
 }
 
 pub fn Meter.new() -> Meter {
-    Meter { streams: [], fraction: 0.0, converting: false, file: "" }
+    Meter { streams: [], fraction: 0.0, converting: false, step: "", broken: false, file: "" }
 }
 
 /// Something of the media has arrived.
 pub fn Meter.has_begun(m: Meter) -> bool { m.fraction > 0.0 }
+
+/// Whether the file is there and is what was asked for, whatever yt-dlp says at the end.
+pub fn Meter.has_file(m: Meter) -> bool { !m.file.is_empty() && !m.broken }
 
 /// Reads one line of standard output. Most lines change nothing.
 pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
@@ -199,7 +213,7 @@ pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
             .None
         }
         "unmuze-load" => load_step(mut m, doc.root())
-        "unmuze-work" => work_step(mut m, text_of(doc.root(), "postprocessor"))
+        "unmuze-work" => work_step(mut m, text_of(doc.root(), "postprocessor"), text_of(doc.root(), "status") == "finished")
         "unmuze-file" => {
             m.file = file_name(doc.root().as_str() ?? "")
             .None
@@ -285,7 +299,10 @@ priv fn load_step(mut m: Meter, line: std.json.DocNode) -> Option<Step> {
     })
 }
 
-priv fn work_step(mut m: Meter, name: str) -> Option<Step> {
+priv fn work_step(mut m: Meter, name: str, done: bool) -> Option<Step> {
+    // The next step begins although this one never ended.
+    if !m.step.is_empty() && m.step != name && !has_any(m.step, EXTRA_STEPS) { m.broken = true }
+    m.step = if done { "" } else { name.clone() }
     // Those that run before the download, or that only move the file, are not worth a word.
     let message = match name {
         "Merger" => "Joining picture and sound"
@@ -329,8 +346,8 @@ priv fn errors_in(stderr: str) -> str {
 }
 
 /// Why yt-dlp failed, from its error output. The first reason that fits counts: a disk that is full
-/// also breaks the conversion.
-pub fn failure_from(stderr: str) -> Problem {
+/// also breaks the conversion. `broken` is that of a `Meter`.
+pub fn failure_from(stderr: str, broken: bool) -> Problem {
     let text = errors_in(stderr)
     if has_any(text, ["no space left", "not enough space", "disk full"]) {
         return problem("The disk is full.", "Free some space or choose another folder, then try again.")
@@ -366,7 +383,7 @@ pub fn failure_from(stderr: str) -> Problem {
     if has_any(text, ["ffmpeg not found", "ffmpeg is not installed", "ffprobe not found", "ffmpeg could not be found"]) {
         return missing_ffmpeg_problem()
     }
-    if has_any(text, ["postprocessing:", "conversion failed"]) {
+    if broken {
         return problem("The file was downloaded but could not be converted.", "Try another preset, or refresh managed media tools in Settings.")
     }
     if has_any(text, [

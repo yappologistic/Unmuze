@@ -172,11 +172,12 @@ fn Engine.downloaded(mut e: Engine, run: u64, end: DownloadEnd) {
         let running = is_running(e.rows[at].status)
         e.tasks[at].run = 0
         match end {
-            .Placed(path) => {
+            .Placed { path, note } => {
                 e.rows[at].path = .Some(path.clone())
                 e.rows[at].fraction = 1.0
                 e.record(e.tasks[at].plan.clone(), e.rows[at].id.clone(), path)
                 e.finish_row(at, .Completed, .None)
+                if !note.is_empty() { e.rows[at].message = note.clone() }
             }
             .Failed(why) if running => {
                 e.finish_row(at, .Failed, .Some(why.clone()))
@@ -190,7 +191,7 @@ fn Engine.downloaded(mut e: Engine, run: u64, end: DownloadEnd) {
     if e.dropped.find_index({ d => d.run == run }) is .Some(at) {
         let d = e.dropped[at].clone()
         let _ = try e.dropped.remove(at)
-        if end is .Placed(path) { e.record(d.plan, d.id, path) }
+        if end is .Placed { path, .. } { e.record(d.plan, d.id, path) }
     }
     e.pump_queue()
 }

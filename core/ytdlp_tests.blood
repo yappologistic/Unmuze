@@ -72,7 +72,7 @@ test "every download reports on one stream and stays in its folder" {
     for mode in [Mode.Audio, Mode.Video] {
         let args = download_args(recipe(mode, "best"), "", "2026.12.12")
         // Without the second one, the lines about converting go to standard error and are lost.
-        for flag in ["--ignore-config", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
+        for flag in ["--ignore-config", "--ignore-errors", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
         assert has_pair(args, "--retry-sleep", "exp=1:5") && has_pair(args, "--concurrent-fragments", "4") && has_pair(args, "--break-match-filters", "!is_live")
         assert has_pair(args, "-o", "media.%(ext)s") && has_pair(args, "--playlist-items", "1")
         for word in ["before_dl:unmuze-plan ", "download:unmuze-load ", "postprocess:unmuze-work ", "after_move:unmuze-file "] {
@@ -193,6 +193,22 @@ test "a report after converting began does not turn the state back" {
     assert m.read(VIDEO_RUN[9]) is .None
 }
 
+test "a picture or a title that failed leaves the file good, a conversion does not" {
+    // The step that fails, and whether what is left is what was asked for.
+    for r in [("EmbedThumbnail", true), ("ThumbnailsConvertor", true), ("Metadata", true), ("SubtitlesConvertor", true), ("Merger", false), ("ExtractAudio", false), ("SplitChapters", false)] {
+        let m = Meter.new()
+        for name in ["ThumbnailsConvertor", "SubtitlesConvertor", "Merger", "ExtractAudio", "Metadata", "EmbedThumbnail", "SplitChapters", "MoveFiles"] {
+            for status in ["started", "finished"] {
+                if name == r.0 && status == "finished" { continue }
+                let _ = m.read("unmuze-work {\"status\": \"$status\", \"postprocessor\": \"$name\"}")
+            }
+        }
+        assert !m.has_file()
+        let _ = m.read("unmuze-file \"media.mp4\"")
+        assert m.has_file() == r.1 && m.broken != r.1
+    }
+}
+
 test "only the name of the finished file counts" {
     for line in ["unmuze-file \"/a/b/media.mp3\"", "unmuze-file \"C:\\\\a b\\\\media.mp3\"", "unmuze-file \"media.mp3\""] {
         let m = Meter.new()
@@ -238,8 +254,8 @@ test "errors of yt-dlp become words a person can use" {
         ("", unknown.clone()),
         ("WARNING: login may be needed\nERROR: Unsupported URL: x", unknown.clone()),
         ("ERROR: unable to write data: [Errno 28] No space left on device", "The disk is full."),
-        ("ERROR: Postprocessing: ffprobe and ffmpeg not found. Please install", "FFmpeg is missing or unavailable."),
-        ("ERROR: Postprocessing: Conversion failed!", "The file was downloaded but could not be converted."),
+        ("ERROR: ffprobe and ffmpeg not found. Please install", "FFmpeg is missing or unavailable."),
+        ("ERROR: Conversion failed!", "The file was downloaded but could not be converted."),
         ("ERROR: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>", "The site could not be reached."),
         ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This media is not available. It may have been removed."),
         ("ERROR: [youtube] x: Video unavailable", "This media is not available. It may have been removed."),
@@ -260,7 +276,7 @@ test "errors of yt-dlp become words a person can use" {
         ("ERROR: [soundcloud] a/b: Unable to download webpage: HTTP Error 503: Service Unavailable", "The site could not be reached."),
         ("ERROR: Unable to download webpage: HTTPSConnection(host='x'): Failed to establish a new connection: [WinError 10061] No connection could be made", "The site could not be reached."),
     ]
-    for r in rows { assert failure_from(r.0).message == r.1 && !failure_from(r.0).suggestion.is_empty() }
+    for r in rows { assert failure_from(r.0, r.0.contains("Conversion")).message == r.1 && !failure_from(r.0, false).suggestion.is_empty() }
 }
 
 test "every JavaScript program is offered to a yt-dlp that knows how" {

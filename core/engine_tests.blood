@@ -186,7 +186,7 @@ fn World.end_job(mut w: World, at: u64, how: u64) {
         }
         .Download(f) => {
             let Fetch { run, slot, name, .. } = f
-            let end: DownloadEnd = if how == 0 { .Placed("/music/$name-$run.mp3") } else if w.stopped.contains(slot) { .Stopped } else { .Failed(why) }
+            let end: DownloadEnd = if how == 0 { .Placed { path: "/music/$name-$run.mp3", note: "" } } else if w.stopped.contains(slot) { .Stopped } else { .Failed(why) }
             w.report(.Downloaded { run, end })
             // Whatever became of its row, a saved file has a record.
             let path = "/music/$name-$run.mp3"
@@ -567,7 +567,7 @@ test "a row that was kept for its program goes with it, however that ends" {
         let runs: Vec<u64> = []
         for j in w.jobs { if j is .Download(f) { runs.push(f.run) } }
         assert !runs.is_empty() && w.e.rows.len() == MAX_FINISHED + runs.len()
-        for run in runs { w.report(.Downloaded { run, end: if saved { .Placed("/d/a.mp3") } else { .Stopped } }) }
+        for run in runs { w.report(.Downloaded { run, end: if saved { .Placed { path: "/d/a.mp3", note: "" } } else { .Stopped } }) }
         assert w.e.rows.len() == MAX_FINISHED
     }
 }

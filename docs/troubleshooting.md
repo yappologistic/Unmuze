@@ -15,11 +15,12 @@ thrown away. Try again later. A proxy or a virus scanner that changes files has 
 
 **Some YouTube formats are missing.** YouTube hides them from a yt-dlp that cannot run JavaScript.
 Install [Deno](https://deno.com), Node.js, QuickJS or Bun and look the link up again. Unmuze finds it
-on the `PATH`. A yt-dlp of your own must be 2025.11.12 or newer.
+on the `PATH`. A yt-dlp of your own must be 2025.11.12 or newer for this, and 2024.04.09 or newer at all.
 
 **"Sign in" or "private" in a message.** The source is not public. Unmuze cannot save it.
 
-**No chapters or subtitles were saved.** The source has none.
+**No chapters or subtitles were saved.** The source has none, or did not hand the subtitles out: the
+queue says "Saved, without subtitles" then, and a second try later may get them.
 
 **The app does not start.** Ask it why, in a terminal:
 

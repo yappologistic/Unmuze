@@ -156,6 +156,21 @@ fn fetch(link: str, told: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.S
             load(5, 1)
             return 0
         }
+        // The picture did not fit, and the subtitles were refused.
+        "bare" => {
+            load(5, 1)
+            say("unmuze-work {\"status\":\"started\",\"postprocessor\":\"EmbedThumbnail\"}")
+            std.sys.Stdio.eprintln("ERROR: module mutagen was not found")
+            finish(ending)
+            return 1
+        }
+        // Nothing was converted, and yt-dlp went on.
+        "raw_" => {
+            load(5, 1)
+            say("unmuze-work {\"status\":\"started\",\"postprocessor\":\"Merger\"}")
+            finish(ending)
+            return 1
+        }
         "subs" => {
             load(5, 1)
             let _ = try std.sys.write_text("media.en.srt", "words")

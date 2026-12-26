@@ -73,7 +73,8 @@ pub enum InspectEnd {
 }
 
 pub enum DownloadEnd {
-    Placed(str)
+    /// `note` says what was asked for and is not there, or is empty.
+    Placed { path: str, note: str }
     Failed(Problem)
     Stopped
 }
@@ -140,7 +141,7 @@ fn inspect(program: str, args: Vec<str>, link: Link, on: Launcher) -> InspectEnd
         .NotStarted => .Failed(missing_program_problem())
         .TimedOut => .Failed(problem("The site took too long to answer.", "Check your connection and try again."))
         .TooLarge => .Failed(problem("This playlist is too large to list.", "Paste the link of a smaller playlist or of one item."))
-        .Done { code } if code != 0 => .Failed(failure_from(ran.err))
+        .Done { code } if code != 0 => .Failed(failure_from(ran.err, false))
         .Done { .. } => {
             let text = std.text.from_utf8_lossy(ran.out.view_of())
             let what = read_inspection(text, link)
@@ -166,14 +167,18 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
         .Stopped => return .Stopped
         .NotStarted => return .Failed(missing_program_problem())
         .TimedOut | .TooLarge => return .Failed(problem("The download took too long.", "Check your connection and try again."))
-        .Done { code } => if code != 0 { return .Failed(if code == REJECTED { live_problem() } else { failure_from(ran.err) }) }
+        .Done { code } => {
+            if code == REJECTED { return .Failed(live_problem()) }
+            if code != 0 && !meter.has_file() { return .Failed(failure_from(ran.err, meter.broken)) }
+        }
     }
     if on.stops.is_set(f.slot) { return .Stopped }
+    let bare = f.args.contains("--write-subs") && !(names_in(work).any { n => subtitle_name("", n) is .Some(_) })
     let path = place_files(work, dir, f.name, meter.file) catch {
         PlaceError.Nothing => return .Failed(problem("The download ended without a file.", "Try again, or choose another format."))
         PlaceError.Refused => return .Failed(problem("The file could not be saved.", "Check the free space and your rights in the output folder."))
     }
-    .Placed(path)
+    .Placed { path, note: if bare { "Saved, without subtitles" } else { "" } }
 }
 
 /// Runs yt-dlp once in the work folder, from `info` or, without it, from the link.
