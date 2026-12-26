@@ -33,11 +33,8 @@ fn build(root: &Path) -> Result<Programs> {
     let mut cargo = cmd("cargo", root);
     cargo
         .args(["build", "--release", "--locked", "--package", "unmuze"])
+        .env("CARGO_ENCODED_RUSTFLAGS", flags()?.join("\u{1f}"))
         .env("MACOSX_DEPLOYMENT_TARGET", MACOS_FLOOR);
-    if cfg!(target_os = "linux") {
-        // One copy of functions that came out the same. The other two linkers do it unasked.
-        cargo.env("RUSTFLAGS", "-Clink-arg=-Wl,--icf=all");
-    }
     run(&mut cargo)?;
     let release = core::target(root).join("release");
     Ok(Programs {
@@ -48,6 +45,35 @@ fn build(root: &Path) -> Result<Programs> {
         }),
         core: release.join(core::PROGRAM),
     })
+}
+
+/// What a release asks of the compiler beyond `profile.release`. It is said here and not in
+/// `.cargo/config.toml`, which would reach every `cargo run` as well.
+fn flags() -> Result<Vec<String>> {
+    let mut flags = Vec::new();
+    if cfg!(target_os = "linux") {
+        flags.extend([
+            // One copy of functions that came out the same. The other two linkers do it unasked.
+            "-Clink-arg=-Wl,--icf=all".to_owned(),
+            // A tenth of the program would say how to unwind a panic, and a panic ends it at once.
+            // Windows needs these tables, and on a Mac, errors of AppKit pass through our code.
+            "-Cforce-unwind-tables=no".to_owned(),
+        ]);
+    }
+    // A panic names its place in the source. Without this it would also name the folders of the
+    // computer that built the app, some two thousand times.
+    let cargo = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(std::env::home_dir()?.join(".cargo")))
+        .ok_or("there is no home folder")?;
+    for sources in ["registry/src", "git/checkouts"] {
+        let folder = cargo.join(sources);
+        let folder = folder
+            .to_str()
+            .ok_or("Cargo's folder has a name that is not text")?;
+        flags.push(format!("--remap-path-prefix={folder}="));
+    }
+    Ok(flags)
 }
 
 struct Programs {
@@ -63,4 +89,47 @@ fn install_programs(programs: &Programs, dir: &Path, kind: &str) -> Result {
     let marker = dir.join("install-kind");
     write(&marker, format!("{kind}\n"))?;
     crate::run::set_mode(&marker, 0o644)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run::{Folder, read};
+
+    #[test]
+    fn a_package_tells_the_updater_what_it_is() {
+        let folder = Folder::new("programs");
+        let programs = Programs {
+            app: folder.0.join("app"),
+            core: folder.0.join("core"),
+        };
+        write(&programs.app, "window").unwrap();
+        write(&programs.core, "rules").unwrap();
+        let installed = folder.0.join("installed");
+        for kind in ["deb", "rpm"] {
+            install_programs(&programs, &installed, kind).unwrap();
+            let text = |name: &str| read(&installed.join(name)).unwrap();
+            assert_eq!(text("unmuze"), "window");
+            assert_eq!(text("unmuze-core"), "rules");
+            assert_eq!(text("install-kind"), format!("{kind}\n"));
+        }
+    }
+
+    #[test]
+    fn a_release_does_not_name_the_folders_of_its_builder() {
+        let flags = flags().unwrap();
+        let folders: Vec<_> = flags
+            .iter()
+            .filter_map(|flag| flag.strip_prefix("--remap-path-prefix="))
+            .collect();
+        assert_eq!(folders.len(), 2);
+        for folder in folders {
+            let folder = Path::new(folder.strip_suffix('=').unwrap());
+            assert!(
+                folder.is_dir(),
+                "{} is not where Cargo is",
+                folder.display()
+            );
+        }
+    }
 }
