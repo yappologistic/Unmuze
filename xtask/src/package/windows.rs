@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{build, dist};
+use super::{build, dist, source_date};
 use crate::Result;
 use crate::run::{cmd, fresh_dir, install, output, run, write};
 use crate::tidy::version;
@@ -47,19 +47,27 @@ pub(crate) fn installers(root: &Path, programs: &Path) -> Result {
     let files = dist.join("work");
     let icon = root.join("assets/icon/unmuze.ico");
     fresh_dir(&dist)?;
-    for program in ["unmuze.exe", "unmuze-core.exe", RUNTIME] {
+    let built = ["unmuze.exe", "unmuze-core.exe", RUNTIME];
+    let texts = ["LICENSE", "THIRD_PARTY_NOTICES.md"];
+    for program in built {
         install(&programs.join(program), &files.join(program), 0o755)?;
     }
-    for text in ["LICENSE", "THIRD_PARTY_NOTICES.md"] {
+    for text in texts {
         install(&root.join(text), &files.join(text), 0o644)?;
     }
+
+    // The ZIP and the setup keep the time of each file.
+    let date = format!("--date=@{}", source_date(root)?);
+    run(cmd("touch", &files).arg(date).args(built).args(texts))?;
 
     // No `install-kind` in here: a copy without one never updates itself.
     let portable = dist.join(format!("Unmuze_{version}_x64-portable.zip"));
     run(cmd("zip", &files)
-        .args(["-q", "-X", "-9", "-r"])
+        .env("TZ", "UTC")
+        .args(["-q", "-X", "-9"])
         .arg(portable)
-        .arg("."))?;
+        .args(built)
+        .args(texts))?;
 
     let setup = dist.join(format!("Unmuze_{version}_x64-setup.exe"));
     run(cmd("makensis", root)

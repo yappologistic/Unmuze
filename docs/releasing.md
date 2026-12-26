@@ -9,7 +9,8 @@
 6. Tag that commit `v<version>` and push the tag.
 
 The [release workflow](../.github/workflows/release.yml) then builds on all systems, puts the packages
-together, signs them, installs them on real systems over 0.5.3, and publishes when all of it worked.
+together, signs them, installs them on real systems over 0.5.3 and 0.6.0, and publishes when all of it
+worked.
 Started by hand from the Actions page it does the same without publishing: a rehearsal.
 
 ## The key

@@ -19,10 +19,10 @@ test "finished files get the title, and steps on the way are left behind" {
         defer std.r#test.TempDir.close_quiet(move t)
         let dir = prepare_dirs(t.path(), "", "00ff00ff00ff00ff")?
         let work = work_dir(dir, "00ff00ff00ff00ff")
-        for leaf in ["media.mp4", "media.en.srt", "part 001 Intro.mp4", "media.webp", "media.f137.mp4.part", "media.temp.mp4"] { put(work, leaf, "new")? }
+        for leaf in ["media.mp4", "media.en.srt", "part 001 Intro.mp4", "part 002 Room.temp.check.mp4", "part 003 Take.part-2.mp4", "media.webp", "media.f137.mp4.part", "media.temp.mp4"] { put(work, leaf, "new")? }
         assert place_files(work, dir, "Song", "media.mp4")? == path_in(dir, "Song.mp4")
         drop_work(dir, dir, "00ff00ff00ff00ff")
-        assert read_all(dir)? == ["Song - 01 - Intro.mp4=new", "Song.en.srt=new", "Song.mp4=new"]
+        assert read_all(dir)? == ["Song - 01 - Intro.mp4=new", "Song - 02 - Room.temp.check.mp4=new", "Song - 03 - Take.part-2.mp4=new", "Song.en.srt=new", "Song.mp4=new"]
     }
 }
 
@@ -73,9 +73,10 @@ test "the main file is the one that was named, or else the largest" {
         put("/w", "media.m4a", "tiny")?
         put("/w", "media.webm", "much larger")?
         assert place_files("/w", "/out", "A", "media.m4a")? == path_in("/out", "A.m4a")
+        assert read_all("/out")? == ["A.m4a=tiny"]
         put("/w", "media.m4a", "tiny")?
-        put("/w", "media.webm", "much larger")?
         assert place_files("/w", "/out", "B", "")? == path_in("/out", "B.webm")
+        assert read_all("/out")? == ["A.m4a=tiny", "B.webm=much larger"]
         std.sys.Fs.make_dir_all("/empty")?
         put("/empty", "media.mp4.part", "half")?
         assert (try place_files("/empty", "/out", "C", "media.mp4")) == .Err(PlaceError.Nothing)
@@ -108,6 +109,54 @@ test "a playlist folder goes again when nothing was saved to it" {
     }
 }
 
+test "a chapter that finds no place is told of" {
+    provide { std.sys.MemFs } {
+        for dir in ["/w", "/out"] { std.sys.Fs.make_dir_all(dir)? }
+        for leaf in ["media.mp4", "part 001 Intro.mp4", "media.webp"] { put("/w", leaf, "new")? }
+        assert left_behind("/w")
+        let _ = place_files("/w", "/out", "Song", "media.mp4")?
+        assert !left_behind("/w")
+        // Both would be "Song - 01 - Intro.mp4".
+        for leaf in ["media.mp4", "part 001 Intro.mp4", "part 001 Intro .mp4"] { put("/w", leaf, "new")? }
+        let _ = place_files("/w", "/out", "Song", "media.mp4")?
+        assert left_behind("/w")
+    }
+}
+
+test "the chosen folder stays, also when it is empty after a failed download" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = t.join("Music")?
+        std.sys.Fs.make_dir_all(base)?
+        drop_work(prepare_dirs(base, "", "1")?, base, "1")
+        assert is_dir(base) && read_all(base)?.is_empty()
+    }
+}
+
+/// How often of 300 times an item finds no place in the folder that another one tidies up.
+fn turned_away(base: str, id: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let lost: u64 = 0
+    for _ in 0..300u64 {
+        let made = try prepare_dirs(base, "Trip", id)
+        let dir = path_in(base, "Trip")
+        if made.is_err() || !is_dir(work_dir(dir, id)) { lost += 1 }
+        drop_work(dir, base, id)
+    }
+    lost
+}
+
+test "items of one playlist do not take the folder from each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = t.path().clone()
+        let (a, b, c) = all { turned_away(base, "1"), turned_away(base, "2"), turned_away(base, "3") }
+        assert a + b + c == 0
+        assert read_all(base)?.is_empty()
+    }
+}
+
 test "a damaged file is put aside whole, and a missing one is no trouble" {
     provide { std.sys.MemFs } {
         assert read_saved("/d/settings.json") == .Missing
@@ -119,6 +168,9 @@ test "a damaged file is put aside whole, and a missing one is no trouble" {
         assert read_all("/d")? == ["settings.json.invalid-5.bak={oops", "settings.json.invalid-6.bak=again"]
         std.sys.Fs.write("/d/history.json", b"\xff\xfe")?
         assert read_saved("/d/history.json") == .Damaged
+        // More than any library of ours holds is not read into memory.
+        assert save_text("/d/history.json", " ".repeat(16_777_217))
+        assert read_saved("/d/history.json") == .Damaged
     }
 }
 
@@ -126,14 +178,14 @@ test "only old work folders of ours are swept" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("unmuze")?
         defer std.r#test.TempDir.close_quiet(move t)
-        for leaf in [".unmuze-0123456789abcdef", ".unmuze-mine", ".unmuze-0123456789ABCDEE", "Music"] { std.sys.Fs.make_dir_all(t.join(leaf)?)? }
+        for leaf in [".unmuze-0123456789abcdef", ".unmuze-mine", ".unmuze-0123456789ABCDEE", ".unmuze-0123456789abcdef0", "000000000123456789abcdef", "Music"] { std.sys.Fs.make_dir_all(t.join(leaf)?)? }
         put(t.path(), ".unmuze-fedcba9876543210", "a file")?
         let now = std.sys.Clock.wall()
         sweep_work(t.path(), now)
-        assert std.sys.Fs.list(t.path())?.len() == 5
+        assert std.sys.Fs.list(t.path())?.len() == 7
         sweep_work(t.path(), std.time.Timestamp { ns: now.ns + 2 * STALE_NS })
         assert !std.sys.Fs.exists(t.join(".unmuze-0123456789abcdef")?)?
-        assert std.sys.Fs.list(t.path())?.len() == 4
+        assert std.sys.Fs.list(t.path())?.len() == 6
     }
 }
 

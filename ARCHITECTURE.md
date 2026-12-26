@@ -40,6 +40,7 @@ with a fixed set of arguments.
 | `crates/unmuze/` | the window: pages, widgets, theme, keys |
 | `crates/unmuze-link/` | the protocol's types, and the core as a child process |
 | `crates/unmuze-host/` | what only the window may do: HTTPS, signatures, updates, the system |
+| `crates/rune/` | the list of what the app uses of Rune, the framework under the window |
 | `xtask/` | the repository's own tasks: checks, packages, releases |
 | `packaging/` | what the packages are made from, and tests that install them |
 
@@ -67,6 +68,10 @@ one for files, one for looking up links, three for downloads and one for tools. 
 flag that each job looks at many times a second; the program it runs is ended with everything it
 started.
 
+A download of one item starts from what its look-up found, which yt-dlp reads from its input, so the
+site is asked once. When that has expired, it starts from the link. Each program gets a folder of its
+own for temporary files, which goes with it.
+
 The other files are rules without side effects: `links`, `formats`, `names`, `media`, `ytdlp`,
 `settings`, `history`, `queue_rules`, `tool_rules` and `update_rules`, each with its tests beside it.
 
@@ -93,6 +98,8 @@ the window closes it hides at once, and ends when its core has written everythin
 Everything is in one folder, whose place [depends on the system](docs/troubleshooting.md#the-data-folder).
 Files are written beside the old one and then moved over it, so a crash leaves one or the other, never
 half of both. A damaged file is set aside, and a missing or strange value gets its default.
+`queue.json`, the downloads that did not finish, is written on the way out and removed before the next
+run starts the first of them.
 
 Downloads are made in a hidden folder inside the target folder and moved out when they are complete. A
 name that is taken gets a number.

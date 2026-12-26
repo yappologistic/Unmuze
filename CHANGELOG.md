@@ -2,6 +2,12 @@
 
 What changed for the people who use Unmuze. The newest version comes first.
 
+## 0.6.1
+
+- The dialog that chooses a folder for your downloads opens. In 0.6.0 there was only a message that
+  the system did not open it.
+- The app and its downloads are smaller, by about a sixth on Linux.
+
 ## 0.6.0
 
 Unmuze is written anew: a native app instead of a web page in a window.

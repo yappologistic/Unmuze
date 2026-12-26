@@ -115,6 +115,17 @@ test "a record without a date is shown last and only without a range" {
     assert library_view(records, Filter { dates: .Month, ..everything() }, Set.new<str>(), NOW, 0).shown == 1
 }
 
+test "a date nobody could mean stops nothing" {
+    for text in ["9999-12-31T23:59:59Z", "0001-01-01T00:00:00Z", "0000-00-00T00:00:00Z", "2262-04-12T00:00:00Z", "1677-09-20T00:00:00Z", "2026-06-18T06:41:60+23:59", "-1"] {
+        let r = saved("a", "x", 0)
+        r.completed_at = text.clone()
+        for offset in [0i32, 840, -720] {
+            let l = library_view([r.clone()], Filter { grouping: .Date, ..everything() }, Set.new<str>(), NOW, offset)
+            assert l.shown == 1
+        }
+    }
+}
+
 test "search finds every word, wherever it is" {
     let trip = saved_from(test_plan("Été", "Road trip"), "a", "/music/x.mp3", NOW)
     let records: Vec<Saved> = [trip, saved("b", "Other", HOUR)]

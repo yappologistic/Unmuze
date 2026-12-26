@@ -43,15 +43,13 @@ test "formats are told apart, best first, with labels" {
     assert f.video[0].label == "720p · MP4"
 }
 
-test "a source with too many formats keeps the best 120" {
-    let list = "["
-    for i in 0..500 {
-        if i > 0 { list.push(",") }
-        list.push("{\"format_id\":\"f$i\",\"vcodec\":\"avc1\"}")
-    }
+test "a source with too many formats keeps the best 120 of each kind" {
+    let list = "[{\"format_id\":\"sound\",\"acodec\":\"opus\"}"
+    for i in 0..500 { list.push(",{\"format_id\":\"f$i\",\"vcodec\":\"avc1\"}") }
     list.push("]")
     let f = formats_of(list)?
     assert f.video.len() == 120 && f.video[0].value == "f499" && f.video[119].value == "f380"
+    assert f.audio.len() == 1
     assert formats_of("{}")?.video.is_empty() && formats_of("null")?.audio.is_empty()
 }
 

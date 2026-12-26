@@ -13,9 +13,27 @@ const VERSION_LIMIT: u64 = 30 * SECOND
 const VERSION_OUTPUT: u64 = 65_536
 /// Some thousand playlist entries take a few megabytes.
 const INSPECT_OUTPUT: u64 = 67_108_864
+/// What a look-up found is kept for its download up to this size.
+const INFO_LIMIT: u64 = 4_194_304
 
 @derive(Eq, Show, Copy)
 pub enum SavedFile { Settings, History }
+
+/// One download, from the program to the name of its file.
+@derive(Eq, Show)
+pub struct Fetch {
+    run: u64
+    slot: u64
+    program: str
+    args: Vec<str>
+    url: str
+    /// What yt-dlp said about `url` a moment ago, or empty.
+    info: str
+    base: str
+    folder: str
+    name: str
+    work: str
+}
 
 /// Work that takes time: disks, programs. The state loop never does it itself.
 pub enum Job {
@@ -25,10 +43,11 @@ pub enum Job {
     /// See if a file is there before the window opens it.
     Aim { path: str, reveal: bool }
     Forget { path: str }
-    Sweep { output_dir: str, update_dir: str }
+    Sweep { dirs: Vec<str>, update_dir: str }
     Inspect { run: u64, program: str, args: Vec<str>, link: Link }
-    Download { run: u64, slot: u64, program: str, args: Vec<str>, base: str, folder: str, name: str, work: str }
-    FindTools { tools_dir: str, os: str, arch: str }
+    Download(Fetch)
+    /// `sure` starts even the ones that need no proof.
+    FindTools { tools_dir: str, os: str, arch: str, sure: bool }
     ToolFolder { dir: str }
     SetUpTool { asset: Asset, tools_dir: str, temp: str }
     UpdateFolder { dir: str }
@@ -41,31 +60,23 @@ pub fn Job.lane(j: Job) -> Lane {
     match j {
         .Save { .. } | .Look { .. } | .Aim { .. } | .Forget { .. } | .Sweep { .. } | .UpdateFolder { .. } => .Disk
         .Inspect { .. } => .Inspect
-        .Download { .. } => .Download
+        .Download(_) => .Download
         .FindTools { .. } | .ToolFolder { .. } | .SetUpTool { .. } => .Tools
     }
 }
 
 pub enum InspectEnd {
-    Found(Inspection)
+    /// `info` is the whole answer, or empty when that is too long to keep.
+    Found { what: Inspection, info: str }
     Failed(Problem)
     Stopped
 }
 
 pub enum DownloadEnd {
-    Placed(str)
+    /// `note` says what was asked for and is not there, or is empty.
+    Placed { path: str, note: str }
     Failed(Problem)
     Stopped
-}
-
-pub struct FoundTool {
-    pub id: ToolId
-    /// The program to start, or empty.
-    pub path: str
-    pub managed: str
-    /// Ours is not the pinned version but one that an earlier Unmuze put there.
-    pub old: bool
-    pub system: str
 }
 
 /// What came of a job.
@@ -83,16 +94,16 @@ pub enum Report {
 }
 
 /// One lane works through its jobs in order, until the channel is closed.
-pub fn work_lane(jobs: std.sync.Channel<Job>, back: std.sync.Sink<Input>, stops: Stops, path_env: str)
+pub fn work_lane(jobs: std.sync.Channel<Job>, back: std.sync.Sink<Input>, on: Launcher)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed { .. } => break }
-        do_job(move job, back, stops, path_env)
+        do_job(move job, back, on)
     }
     let _ = back.send(.LaneClosed)
 }
 
-fn do_job(move job: Job, back: std.sync.Sink<Input>, stops: Stops, path_env: str)
+fn do_job(move job: Job, back: std.sync.Sink<Input>, on: Launcher)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let report: Report = match move job {
         .Save { file, path, text } => .SavedTo { file, ok: save_text(path, text) }
@@ -106,89 +117,119 @@ fn do_job(move job: Job, back: std.sync.Sink<Input>, stops: Stops, path_env: str
             let _ = try std.sys.Fs.remove(path)
             return
         }
-        .Sweep { output_dir, update_dir } => {
-            sweep_work(output_dir, std.sys.Clock.wall())
+        .Sweep { dirs, update_dir } => {
+            for dir in dirs { sweep_work(dir, std.sys.Clock.wall()) }
+            sweep_work(on.temp, std.sys.Clock.wall())
             let _ = try std.sys.Fs.remove_tree(update_dir)
             return
         }
         .UpdateFolder { dir } => .UpdateFolderMade { ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
-        .Inspect { run, program, args, link } => .Inspected { run, end: inspect(program, args, link, stops) }
-        .Download { run, slot, program, args, base, folder, name, work } => {
-            let end = download(run, slot, program, args, base, folder, name, work, back, stops)
-            .Downloaded { run, end }
-        }
-        .FindTools { tools_dir, os, arch } => .ToolsFound { tools: find_tools(tools_dir, os, arch, path_env, stops) }
+        .Inspect { run, program, args, link } => .Inspected { run, end: inspect(program, args, link, on) }
+        .Download(f) => .Downloaded { run: f.run, end: download(f, back, on) }
+        .FindTools { tools_dir, os, arch, sure } => .ToolsFound { tools: find_tools(tools_dir, os, arch, sure, on) }
         .ToolFolder { dir } => .ToolFolderMade { ok: (try std.sys.Fs.make_dir_all(dir)).is_ok() }
-        .SetUpTool { asset, tools_dir, temp } => .ToolSetUp { problem: set_up_tool(asset, tools_dir, temp, stops) }
+        .SetUpTool { asset, tools_dir, temp } => .ToolSetUp { problem: set_up_tool(asset, tools_dir, temp, on) }
     }
     let _ = back.send(.Report(move report))
 }
 
-fn inspect(program: str, args: Vec<str>, link: Link, stops: Stops) -> InspectEnd
-    needs { std.sys.Process, std.sys.Clock } {
-    let ran = capture_program(program, args, INSPECT_LIMIT, INSPECT_OUTPUT, stops, INSPECT_SLOT)
+fn inspect(program: str, args: Vec<str>, link: Link, on: Launcher) -> InspectEnd
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let p = Program { path: program.clone(), args: args.clone(), limit_ns: INSPECT_LIMIT, slot: INSPECT_SLOT }
+    let ran = capture_program(p, INSPECT_OUTPUT, on)
     match ran.end {
         .Stopped => .Stopped
         .NotStarted => .Failed(missing_program_problem())
         .TimedOut => .Failed(problem("The site took too long to answer.", "Check your connection and try again."))
         .TooLarge => .Failed(problem("This playlist is too large to list.", "Paste the link of a smaller playlist or of one item."))
-        .Done { ok } => if ok {
-            .Found(read_inspection(std.text.from_utf8_lossy(ran.out.view_of()), link))
-        } else {
-            .Failed(failure_from(ran.err))
+        .Done { code } if code != 0 => .Failed(failure_from(ran.err, false))
+        .Done { .. } => {
+            let text = std.text.from_utf8_lossy(ran.out.view_of())
+            .Found { what: read_inspection(text, link), info: if text.len() <= INFO_LIMIT { text } else { "" } }
         }
     }
 }
 
-fn download(
-    run: u64,
-    slot: u64,
-    program: str,
-    args: Vec<str>,
-    base: str,
-    folder: str,
-    name: str,
-    work: str,
-    back: std.sync.Sink<Input>,
-    stops: Stops,
-) -> DownloadEnd needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let dir = prepare_dirs(base, folder, work) catch { e => return .Failed(folder_problem(e)) }
-    defer drop_work(dir, base, work)
-    let lines = Lines.new()
+fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let dir = prepare_dirs(f.base, f.folder, f.work) catch { e => return .Failed(folder_problem(e)) }
+    defer drop_work(dir, f.base, f.work)
+    let work = work_dir(dir, f.work)
     let meter = Meter.new()
-    let ran = run_program(program, args, work_dir(dir, work), DOWNLOAD_LIMIT, stops, slot) { piece =>
+    let ran = run_yt_dlp(f, work, mut meter, f.info, back, on)
+    let short = ran.end is .Done { code } && code != 0 && code != REJECTED && meter.file.is_empty() && !meter.broken
+    let why = failure_from(ran.err, false)
+    let gaps = why == missing_part_problem()
+    if short && (gaps || (!f.info.is_empty() && why != unreachable_problem() && why != short_problem())) {
+        // What the look-up found has expired, or this yt-dlp cannot use it. The link still works,
+        // but it may lead to another file by now, so nothing of the first try is kept. What a site
+        // has lost for good is left out, and the queue says so.
+        remove_soon(work)
+        let _ = prepare_dirs(f.base, f.folder, f.work) catch { e => return .Failed(folder_problem(e)) }
+        meter.begin_again()
+        let again = f.clone()
+        if gaps { again.args.push(WITH_GAPS.clone()) }
+        ran = run_yt_dlp(again, work, mut meter, "", back, on)
+    }
+    match ran.end {
+        .Stopped => return .Stopped
+        .NotStarted => return .Failed(missing_program_problem())
+        // Only `offline` ends the reading.
+        .TooLarge => return .Failed(unreachable_problem())
+        .TimedOut => return .Failed(problem("The download took too long.", "Check your connection and try again."))
+        .Done { code } => {
+            if code == REJECTED { return .Failed(live_problem()) }
+            if code != 0 && !meter.has_file() { return .Failed(failure_from(ran.err, meter.broken)) }
+        }
+    }
+    if on.stops.is_set(f.slot) { return .Stopped }
+    let bare = f.args.contains("--write-subs") && !(names_in(work).any { n => subtitle_name("", n) is .Some(_) })
+    let path = place_files(work, dir, f.name, meter.file) catch {
+        PlaceError.Nothing => return .Failed(problem("The download ended without a file.", "Try again, or choose another format."))
+        PlaceError.Refused => return .Failed(problem("The file could not be saved.", "Check the free space and your rights in that folder."))
+    }
+    let note = if meter.gaps {
+        "Saved, but a part is missing at the source"
+    } else if left_behind(work) {
+        "Saved, but some chapters or subtitles could not be"
+    } else if bare {
+        "Saved, without subtitles"
+    } else {
+        ""
+    }
+    .Placed { path, note }
+}
+
+/// Runs yt-dlp once in the work folder, from `info` or, without it, from the link.
+fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.Sink<Input>, on: Launcher) -> Ran
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let args = f.args.clone()
+    for a in if info.is_empty() { link_args(f.url) } else { INFO_ARGS } { args.push(a.clone()) }
+    let p = Program { path: f.program.clone(), args, cwd: work.clone(), input: info.clone(), limit_ns: DOWNLOAD_LIMIT, slot: f.slot }
+    let lines = Lines.new()
+    let ran = run_program(p, on) { piece =>
         // One read can hold many lines. Only a change of status and the last one matter.
         let last: Option<Step> = .None
         lines.feed(piece, LINE_LIMIT) { line =>
             if meter.read(line) is .Some(step) {
                 if last is .Some(old) && old.status != step.status {
-                    let _ = back.send(.Report(.Moved { run, step: old.clone() }))
+                    let _ = back.send(.Report(.Moved { run: f.run, step: old.clone() }))
                 }
                 last = .Some(step.clone())
             }
         }
-        if last is .Some(step) { let _ = back.send(.Report(.Moved { run, step: step.clone() })) }
-        true
-    }
-    match ran.end {
-        .Stopped => return .Stopped
-        .NotStarted => return .Failed(missing_program_problem())
-        .TimedOut | .TooLarge => return .Failed(problem("The download took too long.", "Check your connection and try again."))
-        .Done { ok } => if !ok { return .Failed(failure_from(ran.err)) }
+        if last is .Some(step) { let _ = back.send(.Report(.Moved { run: f.run, step: step.clone() })) }
+        !meter.offline
     }
     lines.finish() { line => let _ = meter.read(line) }
-    if stops.is_set(slot) { return .Stopped }
-    let path = place_files(work_dir(dir, work), dir, name, meter.file) catch {
-        PlaceError.Nothing => return .Failed(problem("The download ended without a file.", "Try again, or choose another format."))
-        PlaceError.Refused => return .Failed(problem("The file could not be saved.", "Check the free space and your rights in the output folder."))
-    }
-    .Placed(path)
+    ran
 }
 
 fn folder_problem(e: DirError) -> Problem {
     match e {
-        .Missing => problem("The selected output folder is not available.", "Choose an existing folder you can write to.")
-        .Refused => problem("The output folder cannot be written to.", "Choose a different folder and try again.")
-        .Outside => problem("The playlist folder would save outside the selected folder.", "Rename the folder of that name, or choose a different one.")
+        // Another try saves to the same folder, so it is of no use to choose one in between.
+        .Missing => problem("The chosen folder is not available.", "Bring it back and try again, or look the link up again to choose another folder.")
+        .Refused => problem("The chosen folder cannot be written to.", "Check your rights there and try again, or look the link up again to choose another folder.")
+        .Outside => problem("The playlist folder would save outside the chosen folder.", "Rename the folder of that name in there, then try again.")
     }
 }
