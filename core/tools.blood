@@ -104,18 +104,21 @@ fn make_runnable(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if done is .Err(e) { fail e.clone() }
 }
 
+/// How far one tool is on its way.
+pub enum Getting {
+    /// Its folder is being made.
+    Folder
+    Fetch { call: u64, temp: str, received: u64, total: u64 }
+    /// The right file has arrived. No program is started from now on, and it waits for the last one.
+    Checked { temp: str }
+    SettingUp
+}
+
 /// Getting the tools, one after the other.
 pub struct Install {
     todo: Vec<Asset>
     at: u64
-    temp: str
-    received: u64
-    total: u64
-    /// The fetch in progress, or 0.
-    call: u64
-    /// The file is the right one. No program is started until it is in its place.
-    setting_up: bool
-    set_up_sent: bool
+    now: Getting
     stopped: bool
 }
 
@@ -146,8 +149,8 @@ pub fn ToolState.new() -> ToolState {
 
 /// Downloads and lookups wait until it is known which program to start.
 fn ToolState.is_settled(t: ToolState) -> bool {
-    if t.install is .Some(i) && i.setting_up { return false }
-    t.view.checked && (t.view.ready || !(t.view.installing || t.view.checking))
+    if t.install is .Some(i) && i.now is .Checked { .. } | .SettingUp { return false }
+    t.view.checked && (t.view.ready || !(t.install is .Some(_) || t.view.checking))
 }
 
 fn Engine.tools_dir(e: Engine) -> str {
@@ -155,7 +158,7 @@ fn Engine.tools_dir(e: Engine) -> str {
 }
 
 fn Engine.check_tools(mut e: Engine, sure: bool) {
-    if e.tools.view.installing { return }
+    if e.tools.install is .Some(_) { return }
     if e.tools.view.checking {
         e.tools.look_again = true
         return
@@ -202,7 +205,7 @@ fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
 /// Fetches both tools, first the ones that are not ours yet. One that is there is fetched afresh,
 /// and stays in use until the new copy has proved itself. An update leaves alone what is good.
 fn Engine.install_tools(mut e: Engine) {
-    if e.tools.view.installing || e.tools.view.checking || !e.tools.view.checked { return }
+    if e.tools.install is .Some(_) || e.tools.view.checking || !e.tools.view.checked { return }
     if (e.slots.any { s => s != 0 }) {
         e.notice(.Error, "The media tools are in use.", "Install them again when the downloads are done.", .Some(.ShowQueue))
         return
@@ -229,8 +232,7 @@ fn Engine.install_tools(mut e: Engine) {
     }
     todo.append_move(move there)
     if todo.is_empty() { return e.check_tools(true) }
-    e.tools.view.installing = true
-    e.tools.install = .Some(Install { todo, at: 0, temp: "", received: 0, total: 0, call: 0, setting_up: false, set_up_sent: false, stopped: false })
+    e.tools.install = .Some(Install { todo, at: 0, now: .Folder, stopped: false })
     e.make_tool_folder()
 }
 
@@ -254,22 +256,24 @@ fn Engine.tool_folder_made(mut e: Engine, ok: bool) {
     let id = e.new_id()
     let temp = path_in(tool_dir(e.tools_dir(), asset), "part-$id-${asset.executable}")
     let call = e.ask(.Tool, FETCH_SILENCE, .FetchFile { url: asset.url.clone(), dest: temp.clone(), max_bytes: asset.max_bytes })
-    e.tools.install = .Some(Install { temp, call, received: 0, total: 0, ..i })
+    e.tools.install = .Some(Install { now: .Fetch { call, temp, received: 0, total: 0 }, ..i })
 }
 
 fn Engine.tool_reply(mut e: Engine, reply: HostReply) {
     let .Some(i) = e.tools.install.clone() else { return }
+    let .Fetch { call, temp, .. } = i.now.clone() else { return }
     let asset = i.todo[i.at].clone()
-    let temp = i.temp.clone()
     match reply {
         .Progress { received, total } => {
-            e.tools.install = .Some(Install { received, total, ..i })
+            e.tools.install = .Some(Install { now: .Fetch { call, temp, received, total }, ..i })
             e.show_install()
         }
         .File { bytes, sha256 } => {
             let good = bytes > 0 && bytes <= asset.max_bytes && sha256 == asset.sha256
-            e.tools.install = .Some(Install { call: 0, setting_up: good, ..i })
-            if good { return e.pump_install() }
+            if good {
+                e.tools.install = .Some(Install { now: .Checked { temp }, ..i })
+                return e.pump_install()
+            }
             e.run(.Forget { path: temp })
             e.end_install(.Some(problem(
                 "The managed tool failed verification.",
@@ -288,10 +292,10 @@ fn Engine.tool_reply(mut e: Engine, reply: HostReply) {
 /// Windows does not replace a program that runs, so a look at a link may end first.
 fn Engine.pump_install(mut e: Engine) {
     let .Some(i) = e.tools.install.clone() else { return }
-    if !i.setting_up || i.set_up_sent || e.look_run != 0 { return }
+    let .Checked { temp } = i.now.clone() else { return }
+    if e.look_run != 0 { return }
     let asset = i.todo[i.at].clone()
-    let temp = i.temp.clone()
-    e.tools.install = .Some(Install { set_up_sent: true, ..i })
+    e.tools.install = .Some(Install { now: .SettingUp, ..i })
     let tools_dir = e.tools_dir()
     e.run(.SetUpTool { asset, tools_dir, temp })
 }
@@ -300,7 +304,7 @@ fn Engine.tool_set_up(mut e: Engine, trouble: Option<Problem>) {
     let .Some(i) = e.tools.install.clone() else { return }
     if trouble is .None { e.use_new_tool(i.todo[i.at]) }
     if trouble is .Some(_) || i.stopped || i.at + 1 >= i.todo.len() { return e.end_install(trouble.clone()) }
-    e.tools.install = .Some(Install { at: i.at + 1, received: 0, total: 0, setting_up: false, set_up_sent: false, ..i })
+    e.tools.install = .Some(Install { at: i.at + 1, now: .Folder, ..i })
     e.show_install()
     e.make_tool_folder()
     e.pump_look()
@@ -324,14 +328,12 @@ fn Engine.use_new_tool(mut e: Engine, asset: Asset) {
 fn Engine.cancel_install(mut e: Engine) {
     let .Some(i) = e.tools.install.clone() else { return }
     if i.stopped { return }
-    let call = i.call
+    if i.now is .Fetch { call, .. } { e.abort_call(call) }
     e.tools.install = .Some(Install { stopped: true, ..i })
-    if call != 0 { e.abort_call(call) }
 }
 
 fn Engine.end_install(mut e: Engine, move trouble: Option<Problem>) {
     e.tools.install = .None
-    e.tools.view.installing = false
     e.tools.view.fraction = 0.0
     e.tools.view.problem = move trouble
     e.check_tools(false)
@@ -346,14 +348,21 @@ fn Engine.show_install(mut e: Engine) {
 fn Engine.tools_view(mut e: Engine) -> Tools {
     e.tools.sent_ns = e.now.ns
     e.tools.unsent = false
+    e.tools.view.installing = e.tools.install is .Some(_)
     if e.tools.install.clone() is .Some(i) {
-        let part = if i.setting_up { 1.0 } else if i.total == 0 { 0.0 } else { std.num.min(i.received.to_f64() / i.total.to_f64(), 1.0) }
+        let size = i.todo[i.at].max_bytes
+        let (received, total) = match i.now {
+            .Folder => (0u64, 0u64)
+            .Fetch { received, total, .. } => (received, total)
+            .Checked { .. } | .SettingUp => (size, size)
+        }
+        let part = if total == 0 { 0.0 } else { std.num.min(received.to_f64() / total.to_f64(), 1.0) }
         e.tools.view.fraction = (i.at.to_f64() + part) / i.todo.len().to_f64()
         for k in 0..i.todo.len() {
             let own: f64 = if k < i.at { 1.0 } else if k == i.at { part } else { 0.0 }
             for t in mut e.tools.view.items { if t.name == tool_label(i.todo[k].tool) { t.fraction = own } }
         }
-        e.tools.view.message = install_message(i.todo[i.at].tool, i.received, i.total)
+        e.tools.view.message = install_message(i.todo[i.at].tool, received, total)
     } else if e.tools.view.checked {
         e.tools.view.message = tools_message(e.tools.view.items)
     } else {
