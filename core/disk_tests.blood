@@ -127,14 +127,14 @@ test "only old work folders of ours are swept" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("unmuze")?
         defer std.r#test.TempDir.close_quiet(move t)
-        for leaf in [".unmuze-0123456789abcdef", ".unmuze-mine", ".unmuze-0123456789ABCDEE", "Music"] { std.sys.Fs.make_dir_all(t.join(leaf)?)? }
+        for leaf in [".unmuze-0123456789abcdef", ".unmuze-mine", ".unmuze-0123456789ABCDEE", ".unmuze-0123456789abcdef0", "000000000123456789abcdef", "Music"] { std.sys.Fs.make_dir_all(t.join(leaf)?)? }
         put(t.path(), ".unmuze-fedcba9876543210", "a file")?
         let now = std.sys.Clock.wall()
         sweep_work(t.path(), now)
-        assert std.sys.Fs.list(t.path())?.len() == 5
+        assert std.sys.Fs.list(t.path())?.len() == 7
         sweep_work(t.path(), std.time.Timestamp { ns: now.ns + 2 * STALE_NS })
         assert !std.sys.Fs.exists(t.join(".unmuze-0123456789abcdef")?)?
-        assert std.sys.Fs.list(t.path())?.len() == 4
+        assert std.sys.Fs.list(t.path())?.len() == 6
     }
 }
 

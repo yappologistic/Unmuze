@@ -19,6 +19,7 @@ fn right_file(w: World) -> HostReply {
 }
 
 test "tools are used only when the file is the pinned one" {
+    assert !bare_world().tools.ready
     let w = world_to_install()
     w.send(.InstallTools)
     assert w.calls.len() == 1
@@ -271,6 +272,8 @@ test "an installation can be cancelled at every step" {
         // The window never answers.
         w.calls = []
         w.pass(6 * SECOND)
+        // Only a job of ours is waited for longer.
+        assert w.tools.installing == (step >= 2)
         w.settle()
         assert !w.e.tools.view.installing && w.e.tools.view.problem is .None
         assert w.e.tools.install is .None

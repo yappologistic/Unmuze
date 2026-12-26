@@ -186,7 +186,7 @@ fn World.end_job(mut w: World, at: u64, how: u64) {
         .Forget { .. } | .Sweep { .. } => {}
         .Inspect { run, link, .. } => {
             let found: Inspection = if link.playlist { .List(media_list(6)) } else { .Single(media_item("Song")) }
-            let end: InspectEnd = if w.stopped.contains(INSPECT_SLOT) { .Stopped } else if how == 0 { .Found { what: move found, info: if link.playlist { "" } else { "${w.now.ns} ${link.url}" } } } else { .Failed(why) }
+            let end: InspectEnd = if w.stopped.contains(INSPECT_SLOT) { .Stopped } else if how == 0 { .Found { what: move found, info: "${w.now.ns} ${link.url}" } } else { .Failed(why) }
             w.report(.Inspected { run, end })
         }
         .Download(f) => {
@@ -469,6 +469,14 @@ test "a program that ends after its cancel changes nothing" {
     assert w.e.rows[0].status == .Cancelled && w.e.records.is_empty() && w.notices.is_empty()
 }
 
+test "when only the last one fails, the others still count" {
+    let w = new_world()
+    w.queue_list()
+    while downloads(w.jobs) > 1 || (w.e.rows.any { r => r.status == .Waiting }) { w.end_job(w.job({ j => j is .Download(_) }), 0) }
+    w.end_job(w.job({ j => j is .Download(_) }), 1)
+    assert w.notices.len() == 1 && w.notices[0].message == "5 saved, 1 failed"
+}
+
 test "one message sums up a queue" {
     let w = new_world()
     w.queue_one()
@@ -478,6 +486,8 @@ test "one message sums up a queue" {
     w.end_job(w.job({ j => j is .Download(_) }), 1)
     w.settle()
     assert w.notices.len() == 2 && w.notices[1].message == "5 saved, 1 failed" && w.notices[1].tone == .Error
+    let failed = w.queue.items.find_index({ d => d.status == .Failed }) ?? 0
+    assert w.queue.items[failed].message == "It broke." && w.queue.items[failed].suggestion == "Try again."
     w.queue_list()
     w.send(.CancelAll)
     while downloads(w.jobs) > 0 { w.end_job(w.job({ j => j is .Download(_) }), 2) }
@@ -535,6 +545,15 @@ test "a download starts from what the look-up found, once and not too late" {
     w.end_job(0, 0)
     w.send(.Start)
     assert downloads(w.jobs) > 1 && w.jobs.all { j => if j is .Download(f) { f.info.is_empty() } else { true } }
+    // Of a post with several videos only the first one is wanted.
+    let post = new_world()
+    post.send(.SetUrl("https://youtu.be/abc"))
+    post.send(.Inspect)
+    let run = post.e.look_run
+    let _ = post.jobs.swap_remove(0)?
+    post.report(.Inspected { run, end: .Found { what: .Single(MediaItem { alone: false, ..media_item("Song") }), info: "all" } })
+    post.send(.Start)
+    assert post.fetch(0).info.is_empty()
     // yt-dlp looks for subtitles only when it is asked for them.
     let s = new_world()
     s.look_up_one()
@@ -727,6 +746,7 @@ test "a copy that does not update itself opens the page" {
     assert !w.e.update.view.can_install
     w.send(.InstallUpdate)
     assert if w.calls[0].1 is .Open { target } { target == RELEASE_PAGE } else { false }
+    for r in [("appimage", true), ("deb", true), ("portable", false), ("dev", false)] { assert updates_itself(r.0) == r.1 }
 }
 
 test "the first look for an update is silent about failure, the asked one is not" {
