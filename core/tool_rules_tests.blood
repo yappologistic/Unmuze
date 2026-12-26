@@ -45,11 +45,11 @@ test "each source of a tool has its words" {
     assert older.message == "Using Unmuze's own yt-dlp 2026.06.09. Version 2026.12.12 can take its place."
     assert tools_message([own, older]) == "yt-dlp 2026.12.12 can be installed"
     let system = tool_view(system_tool(.Ffmpeg, "/bin/t", "6.1"), "linux", "x86_64")
-    assert system.source == "system" && system.version == "6.1" && system.ready && system.message == "Using FFmpeg from your system PATH."
+    assert system.source == "system" && system.version == "6.1" && system.ready && system.message == "Using FFmpeg from your system."
     // Ubuntu 22.04 and Debian 12 bring these.
     for version in ["2022.04.08", "2023.03.04", "2024.04.08"] {
         let old = tool_view(system_tool(.YtDlp, "/bin/t", version), "linux", "x86_64")
-        assert old.source == "missing" && !old.ready && old.version == "" && old.message.contains("$version on your system PATH is too old")
+        assert old.source == "missing" && !old.ready && old.version == "" && old.message.contains("$version from your system is too old")
     }
     assert tool_view(system_tool(.YtDlp, "/bin/t", "2024.04.09"), "linux", "x86_64").ready && system_tool(.Ffmpeg, "/f", "4.4.2").source == .System
     let none = tool_view(missing_tool(.Ffmpeg), "linux", "x86_64")

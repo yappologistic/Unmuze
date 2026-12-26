@@ -1,0 +1,103 @@
+/// The engine and a new version of Unmuze: how it is found, checked and installed.
+namespace unmuze_core
+
+test "an update is installed only after its signature was checked" {
+    for bad in [false, true] {
+        let w = new_world()
+        w.send(.CheckUpdate)
+        w.answer(0, .Text { status: 200, body: RELEASE })
+        assert w.e.update.view.stage == .Available && w.e.update.view.can_install
+        w.send(.InstallUpdate)
+        w.send(.InstallUpdate)
+        w.end_job(w.job({ j => j is .Folder { .. } }), 0)
+        assert w.calls.len() == 1
+        assert if w.calls[0].1 is .FetchFile { dest, .. } { dest.ends_with(".AppImage") } else { false }
+        // Of two steps in one moment the second is held back, and still arrives.
+        w.pass(STEP_NS)
+        for received in [1u64, 5] { w.answer(0, .Progress { received, total: 10 }) }
+        assert w.update.fraction == 0.1
+        w.pass(STEP_NS)
+        assert w.update.fraction == 0.5
+        w.pass(STEP_NS)
+        w.answer(0, .Progress { received: 11, total: 10 })
+        assert w.update.fraction == 1.0
+        w.answer(0, .File { bytes: 1, sha256: "" })
+        assert w.calls[0].1 is .Verify { .. }
+        w.answer(0, if bad { .Failed("It is not signed.") } else { .Done })
+        if bad {
+            assert w.update.message.ends_with(" It is not signed.")
+            assert w.calls.is_empty() && w.e.update.view.stage == .Failed && (w.jobs.any { j => j is .Forget { .. } })
+            continue
+        }
+        assert w.calls[0].1 is .InstallUpdate { .. }
+        w.answer(0, .Done)
+        assert w.e.update.view.stage == .Installed
+    }
+}
+
+test "an update that goes wrong says what the window said" {
+    let w = new_world()
+    w.send(.CheckUpdate)
+    w.answer(0, .Failed("The proxy refused."))
+    assert w.update.message == "The new version could not be looked up. The proxy refused."
+    w.send(.CheckUpdate)
+    w.answer(0, .Text { status: 200, body: RELEASE })
+    w.send(.InstallUpdate)
+    w.end_job(w.job({ j => j is .Folder { .. } }), 0)
+    w.answer(0, .Failed("The disk is full."))
+    assert w.update.message == "The new version could not be downloaded. The disk is full."
+}
+
+test "an error page, an older version and a file from elsewhere install nothing" {
+    let rows: [(u32, str, UpdateStage); 5] = [
+        (404, RELEASE, .Failed), (200, "<html>", .Failed), (200, RELEASE.replace("0.7.0", "0.5.9"), .Current),
+        (200, RELEASE.replace("yappologistic", "somebody"), .Available), (200, RELEASE.replace("https:", "http:"), .Available),
+    ]
+    for r in rows {
+        let w = new_world()
+        w.send(.CheckUpdate)
+        w.answer(0, .Text { status: r.0, body: r.1.clone() })
+        assert w.update.stage == r.2 && !w.update.can_install
+        w.send(.InstallUpdate)
+        assert w.jobs.is_empty() && !(w.calls.any { c => c.1 is .FetchFile { .. } })
+    }
+    // A release that was taken back is not installed either.
+    let w = new_world()
+    for version in ["0.7.0", "0.6.0"] {
+        w.send(.CheckUpdate)
+        w.answer(0, .Text { status: 200, body: RELEASE.replace("0.7.0", version) })
+    }
+    assert w.update.stage == .Current && !w.update.can_install && w.update.notes == ""
+    w.send(.InstallUpdate)
+    assert w.jobs.is_empty()
+}
+
+test "a copy that does not update itself opens the page" {
+    let w = new_world()
+    w.e.hello.install = "portable"
+    w.send(.CheckUpdate)
+    w.answer(0, .Text { status: 200, body: RELEASE })
+    assert !w.e.update.view.can_install
+    w.send(.InstallUpdate)
+    assert if w.calls[0].1 is .Open { target } { target == RELEASE_PAGE } else { false }
+    for r in [("appimage", true), ("deb", true), ("portable", false), ("dev", false)] { assert updates_itself(r.0) == r.1 }
+}
+
+test "a new version found at the start is told, on whatever page" {
+    let w = bare_world()
+    w.answer(0, .Text { status: 200, body: RELEASE })
+    assert w.notices.len() == 1 && w.notices[0].message == "Unmuze 0.7.0 is ready"
+    // Who asks looks at the answer already.
+    w.send(.CheckUpdate)
+    w.answer(0, .Text { status: 200, body: RELEASE })
+    assert w.update.stage == .Available && w.notices.len() == 1
+}
+
+test "the first look for an update is silent about failure, the asked one is not" {
+    let w = bare_world()
+    w.answer(0, .Failed("offline"))
+    assert w.e.update.view.stage == .Idle
+    w.send(.CheckUpdate)
+    w.answer(0, .Failed("offline"))
+    assert w.e.update.view.stage == .Failed
+}

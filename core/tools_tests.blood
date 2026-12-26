@@ -280,7 +280,7 @@ test "the next tool is on its way while one is set up, and each gets its turn" {
         w.settle()
         assert w.e.tools.install is .None && w.tools.problem == match end {
             "both" => Option<Problem>.None
-            "no fetch" => .Some(problem("The media tool could not be downloaded.", "The disk is full."))
+            "no fetch" => .Some(problem("The tool could not be downloaded.", "The disk is full."))
             _ => .Some(problem("It broke.", "Try again."))
         }
     }

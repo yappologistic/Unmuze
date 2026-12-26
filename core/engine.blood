@@ -545,6 +545,6 @@ fn Engine.save(mut e: Engine, file: SavedFile) {
 fn Engine.saved(mut e: Engine, file: SavedFile, ok: bool) {
     e.saves[file.place()] = SaveState { due: e.saves[file.place()].due, lost: !ok }
     if ok { return }
-    let what = match file { .Settings => "Settings", .History => "Download history" }
-    e.notice(.Error, "$what could not be saved.", "Check that your app data folder is writable.", .None)
+    let what = match file { .Settings => "The settings", .History => "The library" }
+    e.notice(.Error, "$what could not be saved.", "Check the free space and your rights in the data folder.", .None)
 }

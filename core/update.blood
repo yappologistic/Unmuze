@@ -116,7 +116,7 @@ fn Engine.update_file_reply(mut e: Engine, reply: HostReply) {
 }
 
 fn Engine.update_check_reply(mut e: Engine, reply: HostReply) {
-    if !(reply is .Done) { return e.update_failed("The new version failed verification. ${reason_of(reply)}") }
+    if !(reply is .Done) { return e.update_failed("The new version failed its check. ${reason_of(reply)}") }
     e.update_stage(.Downloading, "Installing the new version")
     let path = e.update.file.clone()
     // A package manager may ask for a password first.

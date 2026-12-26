@@ -347,7 +347,7 @@ pub(crate) fn tools_missing() -> Tools {
 pub(crate) fn tools_failed() -> Tools {
     Tools {
         problem: Some(Problem {
-            message: "The media tool could not be downloaded.".to_owned(),
+            message: "The tool could not be downloaded.".to_owned(),
             suggestion: "Check your internet connection and your free disk space, then try again."
                 .to_owned(),
         }),

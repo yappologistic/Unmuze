@@ -127,9 +127,9 @@ pub(crate) fn draft_unsupported() -> Draft {
         url: "https://vimeo.com/76979871".into(),
         platform_label: "Unsupported".into(),
         problem: Some(Problem {
-            message: "This app currently supports permitted public YouTube, SoundCloud, TikTok, \
-                      Instagram, Twitter/X, and Pinterest URLs."
-                .into(),
+            message:
+                "Unmuze works with YouTube, SoundCloud, TikTok, Instagram, Twitter/X and Pinterest."
+                    .into(),
             suggestion: String::new(),
         }),
         ..draft_empty()
@@ -170,10 +170,7 @@ pub(crate) fn draft_blocked() -> Draft {
         stage: DraftStage::Blocked,
         platform_label: "Spotify".into(),
         problem: Some(Problem {
-            message:
-                "Spotify links cannot be downloaded because Spotify does not expose downloadable \
-                      audio files for tracks, albums, or playlists without protected access."
-                    .into(),
+            message: "Spotify has no files that Unmuze could save.".into(),
             suggestion: String::new(),
         }),
         ..draft_empty()
@@ -307,14 +304,12 @@ fn download(at: usize, status: Status) -> Download {
         Status::Converting => ("Converting", "", 1.0),
         Status::Completed => ("Saved", "", 1.0),
         Status::Failed if at == 8 => (
-            "This URL requires login, protected access, or has been rate-limited. Unmuze will not \
-             bypass platform access limits.",
-            "Use a public URL that does not require protected access, or try again later if the \
-             platform is rate-limiting anonymous access.",
+            "The site asks to sign in, or to wait.",
+            "Unmuze cannot sign in. Try again later, or use a public link.",
             0.0,
         ),
         Status::Failed => (
-            "A part of the media could not be downloaded.",
+            "A part could not be downloaded.",
             "Check your internet connection and try again.",
             0.41,
         ),

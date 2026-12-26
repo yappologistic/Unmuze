@@ -42,7 +42,7 @@ pub enum Inspection {
 
 /// Its download would not end before it does.
 pub fn live_problem() -> Problem {
-    problem("This is a live stream that is still running.", "Try again when it has ended and the recording is public.")
+    problem("This is a live stream that is still running.", "Try again when it has ended.")
 }
 
 priv const TITLE_CHARS: u64 = 300
@@ -135,8 +135,8 @@ priv fn read_list(n: std.json.DocNode, platform: Platform) -> Inspection {
     }
     if entries.is_empty() {
         return .Refused(problem(
-            "No downloadable public items were found in this playlist.",
-            "Check that the playlist is public and not empty.",
+            "This playlist has nothing to save.",
+            "Check that it is public and not empty.",
         ))
     }
     .List(MediaList { title: line_of(n, "title"), creator: first_line(n, ["uploader", "channel"]), entries })
@@ -144,7 +144,7 @@ priv fn read_list(n: std.json.DocNode, platform: Platform) -> Inspection {
 
 /// Reads the JSON that `inspect_args` asked for.
 pub fn read_inspection(text: str, link: Link) -> Inspection {
-    let unreadable = problem("The media metadata could not be understood.", "Update yt-dlp and try again.")
+    let unreadable = problem("The answer of the site could not be read.", "Update the tools in Settings, then try again.")
     let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => return .Refused(unreadable) }
     let root = doc.root()
     if !root.is_object() { return .Refused(unreadable) }

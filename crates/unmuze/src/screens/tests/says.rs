@@ -15,9 +15,7 @@ const SAYS: &[(&str, &[&str])] = &[
     ("download-typed", &["YouTube link", "Check"]),
     (
         "download-unsupported",
-        &[
-            "This app currently supports permitted public YouTube, SoundCloud, TikTok, Instagram, Twitter/X, and Pinterest URLs.",
-        ],
+        &["Unmuze works with YouTube, SoundCloud, TikTok, Instagram, Twitter/X and Pinterest."],
     ),
     ("download-checking", &["Looking the link up", "Cancel"]),
     (
@@ -114,7 +112,7 @@ const SAYS: &[(&str, &[&str])] = &[
             "Copy link",
             "Remove from list",
             "Try again",
-            "A part of the media could not be downloaded.",
+            "A part could not be downloaded.",
             "Check your internet connection and try again.",
         ],
     ),
