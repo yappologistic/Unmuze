@@ -198,9 +198,15 @@ pub(crate) fn section(changelog: &str, version: &str) -> Option<String> {
         line.strip_prefix("## ")
             .is_some_and(|rest| rest.split_whitespace().next() == Some(version))
     };
-    let lines = changelog.lines().skip_while(|line| !is_heading(line));
-    let lines = lines.skip(1).take_while(|line| !line.starts_with("## "));
-    let text = lines.collect::<Vec<_>>().join("\n");
+    let mut lines = changelog
+        .lines()
+        .skip_while(|line| !is_heading(line))
+        .skip(1);
+    let text: Vec<&str> = lines
+        .by_ref()
+        .take_while(|line| !line.starts_with("## "))
+        .collect();
+    let text = text.join("\n");
     let text = text.trim();
     (!text.is_empty()).then(|| format!("{text}\n"))
 }
