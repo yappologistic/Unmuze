@@ -97,9 +97,12 @@ fn describe(link: str) needs { std.sys.Stdio, std.sys.Clock } {
     let list = after(link, "list=PL")
     if !list.is_empty() {
         let entries: Vec<str> = []
-        for i in 1..=12u64 {
+        let many = kind_of(list) == "many"
+        // About a kilobyte for each, as sites send it.
+        let more = if many { "x".repeat(1_000) } else { "" }
+        for i in 1..=(if many { 5_000u64 } else { 12 }) {
             let id = "${kind_of(list)}_item${100 + i}"
-            entries.push("{\"_type\":\"url\",\"id\":\"$id\",\"url\":\"https://www.youtube.com/watch?v=$id\",\"title\":\"Song $i\",\"duration\":61}")
+            entries.push("{\"_type\":\"url\",\"description\":\"$more\",\"id\":\"$id\",\"url\":\"https://www.youtube.com/watch?v=$id\",\"title\":\"Song $i\",\"duration\":61}")
         }
         return say("{\"_type\":\"playlist\",\"id\":\"PL$list\",\"title\":\"A list\",\"uploader\":\"Somebody\",\"entries\":[${std.text.join(entries, ",")}]}")
     }

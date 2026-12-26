@@ -224,6 +224,25 @@ test "chapters and subtitles arrive, bad output does no harm" {
     }
 }
 
+/// Kilobytes of its own that a program holds.
+fn held(pid: u64) -> u64 needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("/proc/$pid/status") ?? ""
+    let number = after(after(text, "RssAnon:"), "\t").trim().split(" ")[0].clone()
+    std.num.parse_u64(number) ?? 0
+}
+
+test "the memory for reading a long list is given back" {
+    provide { std.sys.Host } {
+        if !std.os.linux() { return }
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = open_core(std.sys.Fs.resolve(t.path())?, true)?
+        assert r.look_up("https://www.youtube.com/playlist?list=PLmany")
+        assert held(r.child.pid().to_u64()) < 8_000
+        let _ = close_core(move r)
+    }
+}
+
 test "a playlist keeps to its limit, and cancel leaves nothing behind" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("unmuze")?
