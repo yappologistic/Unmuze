@@ -128,7 +128,7 @@ const PIECES: [str; 5] = ["media.mp3.part", "media.f140.m4a", "media.f137.mp4.pa
 
 /// `told` means that it knows the item from a look-up and has no link, `gaps` that pieces of a
 /// stream may be missing.
-fn fetch(link: str, told: bool, gaps: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
+fn fetch(link: str, told: bool, gaps: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
     match kind_of(after(link, "v=")) {
         "slow" => {
             let _ = try std.sys.write_text("media.$ending.part", "half")
@@ -165,6 +165,8 @@ fn fetch(link: str, told: bool, gaps: bool, ending: str) -> u8 needs { std.sys.F
             return 1
         }
         "part" => { for leaf in PIECES { if (try std.sys.Fs.stat(leaf)).is_ok() { return 1 } } }
+        // Sits until the test says so.
+        "wait" => { if (try std.sys.Fs.stat(std.path.join(std.sys.Env.var("UNMUZE_FAKE_PIDS") ?? "", "../go"))).is_err() { sit() } }
         // A piece of the stream is gone at the source.
         "hole" => {
             load(5, 1)

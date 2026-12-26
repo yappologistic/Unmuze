@@ -94,6 +94,8 @@ If the core dies, the window says so, shows its last words and offers to start i
 Everything is in one folder, whose place [depends on the system](docs/troubleshooting.md#the-data-folder).
 Files are written beside the old one and then moved over it, so a crash leaves one or the other, never
 half of both. A damaged file is set aside, and a missing or strange value gets its default.
+`queue.json`, the downloads that did not finish, is written on the way out and removed before the next
+run starts the first of them.
 
 Downloads are made in a hidden folder inside the target folder and moved out when they are complete. A
 name that is taken gets a number.

@@ -130,6 +130,8 @@ pub struct Start {
     pub hello: Hello
     pub settings: Settings
     pub records: Vec<Saved>
+    /// What had not finished when the last run ended.
+    pub queue: Vec<Plan>
     pub problems: Vec<Problem>
     pub salt: u64
 }
@@ -173,7 +175,7 @@ pub fn Engine.new() -> Engine {
 
 /// The first message, with what the disk had.
 pub fn Engine.start(mut e: Engine, move s: Start, now: Now) -> Vec<Effect> {
-    let Start { hello, settings, records, problems, salt } = move s
+    let Start { hello, settings, records, queue, problems, salt } = move s
     e.ready = true
     e.now = now
     e.salt = salt
@@ -182,6 +184,7 @@ pub fn Engine.start(mut e: Engine, move s: Start, now: Now) -> Vec<Effect> {
     e.settings = move settings
     e.records = move records
     e.hello = move hello
+    e.add_plans(queue)
     e.say(.Ready { version: e.hello.app_version.clone() })
     e.dirty = Dirty { draft: true, queue: true, library: true, settings: true, tools: true, update: true }
     let update_dir = e.update_dir()
@@ -245,6 +248,8 @@ pub fn Engine.unsaved(e: Engine) -> Vec<(str, str)> {
         let s = e.save_state(file)
         if s.due != 0 || s.busy || s.lost { left.push((e.saved_path(file), e.saved_text(file))) }
     }
+    let queue = e.unfinished()
+    if !queue.is_empty() { left.push((path_in(e.hello.data_dir, "queue.json"), std.json.encode(queue))) }
     left
 }
 

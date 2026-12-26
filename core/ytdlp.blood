@@ -5,8 +5,9 @@ namespace unmuze_core
 /// Longer playlists are cut here. Channels and mixes can go on without an end.
 pub const MAX_ENTRIES: u64 = 5000
 
-/// Everything yt-dlp has to know about one download. Kept for another try.
-@derive(std.Eq, std.Show)
+/// Everything yt-dlp has to know about one download. Kept as its `Plan` is.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
 pub struct Recipe {
     pub url: str
     pub mode: Mode

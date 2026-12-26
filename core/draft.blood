@@ -33,8 +33,10 @@ pub struct DraftState {
     playlist_folder: bool
 }
 
-/// One download that is ready to start. Kept for another try.
-@derive(std.Eq, std.Show)
+/// One download that is ready to start. Kept for another try, and in `queue.json` for the next start.
+/// There, a field that comes with a later version needs a default.
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
 pub struct Plan {
     pub title: str
     pub creator: str

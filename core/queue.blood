@@ -54,6 +54,11 @@ fn Engine.start_draft(mut e: Engine) {
     let plans = e.draft.take_plans(e.settings)
     e.dirty.draft = true
     if plans.is_empty() { return }
+    e.add_plans(plans)
+    e.pump_queue()
+}
+
+fn Engine.add_plans(mut e: Engine, plans: Vec<Plan>) {
     let rows: Vec<Download> = []
     let tasks: Vec<Task> = []
     for plan in plans {
@@ -67,7 +72,27 @@ fn Engine.start_draft(mut e: Engine) {
     e.rows = move rows
     e.tasks = move tasks
     e.dirty.queue = true
-    e.pump_queue()
+}
+
+/// What `queue.json` gets on the way out: the downloads that did not finish, in the order in which
+/// they started or would have.
+fn Engine.unfinished(e: Engine) -> Vec<Plan> {
+    let left = [(e.tasks[i].order, i) for i in 0..e.rows.len() if !is_finished(e.rows[i].status)]
+    left.sort()
+    [e.tasks[l.1].plan.clone() for l in left]
+}
+
+/// Reads `queue.json`. Names become paths and links go to yt-dlp, so both are made safe again.
+pub fn read_queue(text: str) -> Vec<Plan> fails { Damaged } {
+    let plans = std.json.decode<Vec<Plan>>(text) catch { _ => fail Damaged {} }
+    let out: Vec<Plan> = []
+    for p in plans {
+        if out.len() == MAX_ACTIVE { break }
+        let .Ok(link) = check_link(p.recipe.url) else { continue }
+        let subfolder = if p.subfolder.is_empty() { "" } else { clean_name(p.subfolder) }
+        out.push(Plan { name: clean_name(p.name), subfolder, recipe: Recipe { url: link.url, ..p.recipe.clone() }, ..p.clone() })
+    }
+    out
 }
 
 fn active_count(rows: Vec<Download>) -> u64 {
@@ -204,7 +229,8 @@ fn Engine.downloaded(mut e: Engine, run: u64, end: DownloadEnd) {
                 e.finish_row(at, .Failed, .Some(why.clone()))
                 e.doubt_tools(why)
             }
-            .Stopped if running => e.finish_row(at, .Cancelled, .None)
+            // On the way out it was not the person who stopped it, and `unfinished` wants it.
+            .Stopped if running && !e.leaving => e.finish_row(at, .Cancelled, .None)
             // Its row was kept for the program, and may be one too many now.
             _ => { e.dirty.queue = true }
         }

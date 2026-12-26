@@ -50,8 +50,9 @@ does not update itself. Installing the new version by hand over the old one alwa
 | Windows | `%APPDATA%\app.unmuze.local` |
 | macOS | `~/Library/Application Support/app.unmuze.local` |
 
-It holds `settings.json`, `history.json` with the library, and `tools/`. A file that cannot be read is
-kept beside the new one as `<name>.invalid-<number>.bak`. With Unmuze closed you can delete the whole
+It holds `settings.json`, `history.json` with the library, `tools/`, and while Unmuze is closed
+`queue.json` with the links of downloads that did not finish. A file that cannot be read is kept
+beside the new one as `<name>.invalid-<number>.bak`. With Unmuze closed you can delete the whole
 folder to start fresh.
 
 ## Report a problem

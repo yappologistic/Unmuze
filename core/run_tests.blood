@@ -244,6 +244,30 @@ test "a playlist keeps to its limit, and cancel leaves nothing behind" {
     }
 }
 
+test "the queue goes on after a restart, once" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.sys.Fs.resolve(t.path())?
+        let file = path_in(path_in(home, "data"), "queue.json")
+        let first = open_core(home, true)?
+        first.send(.SetSettings(Settings { playlist_concurrency: 2, playlist_folder_mode: true, ..default_settings(path_in(home, "out")) }))
+        assert first.download("https://www.youtube.com/playlist?list=PLwait")
+        assert first.expect({ e => if e is .Queue(q) { running_in(q) == 2 && q.items.len() == 12 } else { false } })
+        let _ = close_core(move first)
+        assert check_no_programs(home) && read_queue(std.sys.Fs.read_text(file)?)?.len() == 12
+        std.sys.write_text(path_in(home, "go"), "")?
+        let second = open_core(home, true)?
+        assert second.expect({ e => if e is .Queue(q) { running_in(q) == 2 } else { false } })
+        // Whatever happens to this run, the next one does not start the same again.
+        assert !is_file(file)
+        assert second.expect({ e => if e is .Queue(q) { q.active == 0 } else { false } })
+        assert second.last_queue().items.all { i => i.status == .Completed }
+        let _ = close_core(move second)
+        assert !is_file(file) && names_in(path_in(path_in(home, "out"), "A list")).len() == 12
+    }
+}
+
 fn running_in(q: Queue) -> u64 {
     let n: u64 = 0
     for i in q.items { if is_running(i.status) { n += 1 } }
@@ -296,6 +320,7 @@ test "damaged files are kept aside and lines that are no message are skipped" {
         let home = std.sys.Fs.resolve(t.path())?
         std.sys.Fs.make_dir_all(path_in(home, "data"))?
         std.sys.write_text(path_in(path_in(home, "data"), "settings.json"), "{\"theme\":")?
+        std.sys.write_text(path_in(path_in(home, "data"), "queue.json"), "[{\"title\":")?
         let r = open_core(home, false)?
         assert r.expect({ e => if e is .Notice(n) { n.tone == .Error } else { false } })
         let _ = try r.child.write_all("\n{}\n[1,2\n\"nonsense\"\n{\"hello\":{}}\n")
@@ -307,8 +332,7 @@ test "damaged files are kept aside and lines that are no message are skipped" {
         r.send(.Inspect)
         assert r.expect({ e => if e is .Draft(d) { d.problem is .Some(_) } else { false } })
         let _ = close_core(move r)
-        let kept = false
-        for name in names_in(path_in(home, "data")) { if name.starts_with("settings.json.invalid-") && name.ends_with(".bak") { kept = true } }
-        assert kept
+        let there = names_in(path_in(home, "data"))
+        for file in ["settings.json", "queue.json"] { assert (there.any { n => n.starts_with("$file.invalid-") && n.ends_with(".bak") }) && !there.contains("queue.json") }
     }
 }

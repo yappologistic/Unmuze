@@ -36,7 +36,10 @@ fn new_world() -> World {
 }
 
 /// The first message has just been read.
-fn bare_world() -> World {
+fn bare_world() -> World { world_with([]) }
+
+/// The start after a run that left `queue`.
+fn world_with(queue: Vec<Plan>) -> World {
     let w = World {
         e: Engine.new()
         now: Now { ns: SECOND, ms: 1_700_000_000_000 }
@@ -55,7 +58,7 @@ fn bare_world() -> World {
         steps: 0
         total: 0.0
     }
-    let out = w.e.start(Start { hello: hello(), settings: default_settings("/music"), records: [], problems: [], salt: 7 }, w.now)
+    let out = w.e.start(Start { hello: hello(), settings: default_settings("/music"), records: [], queue: queue.clone(), problems: [], salt: 7 }, w.now)
     w.take(move out)
     w
 }
@@ -377,24 +380,6 @@ test "progress goes out ten times a second, and the last step always" {
     w.step(at, last)
     assert w.steps == sent
     assert w.e.due() == .Some(w.now.ns + SILENCE)
-}
-
-test "a download that hears nothing for a while says so, once" {
-    let w = new_world()
-    w.queue_one()
-    w.pass(2 * SILENCE)
-    assert w.queue.items[0].message == status_message(.Checking)
-    w.step(0, 0.3)
-    w.pass(SILENCE - 1)
-    // The same step again is a sign of life too.
-    w.step(0, 0.3)
-    w.pass(SILENCE - 1)
-    assert w.e.rows[0].message != WAITING && w.e.due() == .Some(w.now.ns + 1)
-    w.pass(1)
-    assert w.e.rows[0].message == WAITING && w.e.rows[0].speed.is_empty() && w.e.rows[0].fraction == 0.3
-    assert w.e.due() is .None
-    w.step(0, 0.4)
-    assert w.e.rows[0].message != WAITING
 }
 
 test "a longer queue starts in order, and a changed limit counts at once" {

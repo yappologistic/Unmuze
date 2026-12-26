@@ -68,7 +68,17 @@ fn load(hello: Hello) -> Start needs { std.sys.Fs, std.sys.Clock, std.sys.Random
             true
         } catch { Damaged { .. } => false }
     }
-    Start { hello: hello.clone(), settings, records, problems, salt: random_bits() }
+    let queue: Vec<Plan> = []
+    let queue_path = path_in(hello.data_dir, "queue.json")
+    load_text(queue_path, "The queue", ms, mut problems) { text =>
+        try {
+            queue = read_queue(text)?
+            true
+        } catch { Damaged { .. } => false }
+    }
+    // Gone before the first of them starts, so that one that brings the core down does it once.
+    if (try std.sys.Fs.remove(queue_path)).is_err() { queue = [] }
+    Start { hello: hello.clone(), settings, records, queue, problems, salt: random_bits() }
 }
 
 /// Where the jobs wait. Three threads share the downloads, and one works on each of the others.
