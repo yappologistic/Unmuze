@@ -635,6 +635,16 @@ test "a copy that does not update itself opens the page" {
     assert if w.calls[0].1 is .Open { target } { target == RELEASE_PAGE } else { false }
 }
 
+test "a new version found at the start is told, on whatever page" {
+    let w = bare_world()
+    w.answer(0, .Text { status: 200, body: RELEASE })
+    assert w.notices.len() == 1 && w.notices[0].message == "Unmuze 0.7.0 is ready"
+    // Who asks looks at the answer already.
+    w.send(.CheckUpdate)
+    w.answer(0, .Text { status: 200, body: RELEASE })
+    assert w.update.stage == .Available && w.notices.len() == 1
+}
+
 test "the first look for an update is silent about failure, the asked one is not" {
     let w = bare_world()
     w.answer(0, .Failed("offline"))

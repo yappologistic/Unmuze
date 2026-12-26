@@ -69,6 +69,7 @@ fn Engine.release_reply(mut e: Engine, reply: HostReply) {
     e.update.release = .Some(move release)
     let version = e.update.view.version.clone()
     e.update_stage(.Available, "Version $version is ready.")
+    if e.update.quiet { e.notice(.Success, "Unmuze $version is ready", "Install it in Settings, Updates.", .None) }
 }
 
 fn Engine.install_update(mut e: Engine) {
