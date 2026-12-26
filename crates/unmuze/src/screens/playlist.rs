@@ -3,11 +3,11 @@
 use rune::{Align, El, GrowthSpec, KeyEvent, Tx};
 use unmuze_link::protocol::{Draft, Entry, Msg, Options, Playlist};
 
-use super::download::{APART, is_wide, known, narrower, page, small};
+use super::download::{APART, is_wide, known, narrower, page};
 use super::names::{name, title};
 use super::options::{folded, folder, folder_name, foot, format, further, pressed, result, toggle};
 use super::pick::Share;
-use super::table::figures;
+use super::table::{figures, picture};
 use crate::app::State;
 use crate::theme::Look;
 use crate::type_scale;
@@ -265,7 +265,7 @@ fn row(state: &State, look: &Look, entry: &Entry) -> El {
             state,
             look,
             &entry.thumbnail,
-            small(look),
+            picture(look),
             state.core.draft.options.mode,
         ))
         .child(said)

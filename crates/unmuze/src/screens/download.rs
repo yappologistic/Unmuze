@@ -5,7 +5,7 @@ use unmuze_link::protocol::{Draft, DraftStage, Media, Msg, Problem, Record};
 
 use super::names::{name, title};
 use super::options::{LABEL, folder, foot, format, further, name as file_name, pressed, waiting};
-use super::table::figures;
+use super::table::{figures, picture};
 use super::{Sent, playlist};
 use crate::app::{Page, State};
 use crate::icons;
@@ -313,7 +313,7 @@ fn lately(state: &State, look: &Look) -> El {
                 state,
                 look,
                 &record.thumbnail,
-                small(look),
+                picture(look),
                 record.mode,
             ))
             .child(said)
@@ -328,15 +328,6 @@ fn lately(state: &State, look: &Look) -> El {
         .gap(4.0)
         .child(section(look, "Lately saved", all))
         .children(state.pages.recent.iter().map(one))
-}
-
-/// The size of the picture in such a row.
-pub(super) fn small(look: &Look) -> [f32; 2] {
-    if look.compact {
-        [50.0, 28.0]
-    } else {
-        [64.0, 36.0]
-    }
 }
 
 /// The page with a link in it: the link at its head, and the main button at its foot.
