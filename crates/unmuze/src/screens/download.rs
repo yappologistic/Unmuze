@@ -90,7 +90,7 @@ fn link(state: &State, look: &Look) -> El {
     let end = if state.pages.link.text().is_empty() {
         let paste_button = main.button(look, "paste", "Paste");
         let paste_button = paste_button.icon(&icons::CLIPBOARD_PASTE);
-        [None, Some(paste_button.on_press(paste))]
+        beside(4.0).child(paste_button.on_press(paste))
     } else {
         let clear_button = Button::sign(look, "clear", &icons::X, "Clear the link");
         let act = match draft.stage {
@@ -104,13 +104,15 @@ fn link(state: &State, look: &Look) -> El {
             }
             _ => None,
         };
-        [Some(clear_button.on_press(clear)), act]
+        beside(4.0)
+            .child(clear_button.on_press(clear))
+            .children(act)
     };
     let edit = &state.pages.link.edit;
     let field = TextField {
         icon: Some(&icons::LINK),
         height: if alone { 48.0 } else { look.field() },
-        trailing: Some(beside(4.0).children(end.into_iter().flatten())),
+        trailing: Some(end),
         ..TextField::new(look, LINK, edit, ["Link", "https://"])
     };
     let done = |state: &mut State, _: &mut Tx| state.send(Msg::Inspect);
@@ -220,7 +222,12 @@ fn trouble(look: &Look, draft: &Draft, problem: &Problem) -> El {
     let another = Kind::Outlined.button(look, "another", "Try another link");
     let message = words(&*problem.message, type_scale::LABEL, scheme.on_surface);
     let suggestion = words(&*problem.suggestion, type_scale::TEXT, quiet);
-    let buttons = rune::row().mt(14.0).gap(8.0).flex_wrap().children(again);
+    let buttons = rune::row()
+        .key("answers")
+        .mt(14.0)
+        .gap(8.0)
+        .flex_wrap()
+        .children(again);
     let both = rest(rune::col())
         .gap(2.0)
         .child(message)
@@ -337,7 +344,7 @@ fn checking(state: &State, look: &Look) -> El {
             .child(apart())
             .child(bar(56.0, 12.0))
     };
-    let field = |()| {
+    let field = || {
         let control = bar(form_width - LABEL, look.control()).radius(corner::CONTROL);
         let name = bar(40.0, 12.0);
         line(0.0, look.control())
@@ -345,13 +352,14 @@ fn checking(state: &State, look: &Look) -> El {
             .child(apart())
             .child(control)
     };
-    let modes = line(20.0, look.row_line()).children([(), ()].map(|()| bar(64.0, 12.0)));
+    let modes = [bar(64.0, 12.0), bar(64.0, 12.0)];
+    let modes = line(20.0, look.row_line()).children(modes);
     let modes = below(0.0).child(modes).child(hairline(look));
     let rows = below(0.0).children([96.0, 144.0, 80.0, 112.0].map(row));
     let form = below(16.0)
         .child(below(8.0).child(modes).child(rows))
         .child(hairline(look))
-        .child(below(8.0).children([(), ()].map(field)));
+        .child(below(8.0).children([field(), field()]));
     let about = with_words(look, skeleton(look, cover(look)), said);
     let content = regions(look, about, form).key("checking").a11y_hidden();
     page(state, look, None, waiting(look), content)

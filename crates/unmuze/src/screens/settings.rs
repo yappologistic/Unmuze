@@ -118,6 +118,7 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     } else {
         frame.bar = Some(sections);
     }
+    // A copy, because the function that finds a setting can also change it.
     let now = &mut view.settings.clone();
     let parts = match open {
         Section::Appearance => appearance::view(state, look, now),
@@ -168,21 +169,18 @@ fn sections(look: &Look, open: Section, wide: bool) -> El {
 
 /// The ways back: for the open section where it was changed, and for everything.
 fn menu(state: &State, look: &Look, view: &SettingsView) -> El {
-    let (changed, label, part) = match state.settings.open {
-        Section::Appearance => (
-            view.appearance_changed,
-            "Reset the appearance",
-            SettingsPart::Appearance,
-        ),
-        _ => (
-            view.downloads_changed && state.settings.open == Section::Downloads,
-            "Reset the downloads",
-            SettingsPart::Downloads,
-        ),
+    let part = match state.settings.open {
+        Section::Appearance if view.appearance_changed => {
+            Some(("Reset the appearance", SettingsPart::Appearance))
+        }
+        Section::Downloads if view.downloads_changed => {
+            Some(("Reset the downloads", SettingsPart::Downloads))
+        }
+        _ => None,
     };
-    let back = move |state: &mut State, tx: &mut Tx| state.reset(part, tx);
     let mut actions = Vec::new();
-    if changed {
+    if let Some((label, part)) = part {
+        let back = move |state: &mut State, tx: &mut Tx| state.reset(part, tx);
         actions.push(Action::new(&icons::ROTATE_CCW, label, back));
     }
     actions.push(Action::new(&icons::ROTATE_CCW, "Reset all settings", ask_to_reset).danger());

@@ -75,6 +75,7 @@ impl<'a> Row<'a> {
                 words(self.detail, type_scale::SECOND, quiet).max_lines(self.lines)
             }));
         let first = beside(16.0)
+            .key("first")
             .w_full()
             .min_w(0.0)
             .children(self.lead)

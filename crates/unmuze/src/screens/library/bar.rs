@@ -201,6 +201,7 @@ fn menu(state: &State, look: &Look, library: &Library) -> El {
 }
 
 fn panel(look: &Look, library: &Library) -> El {
+    // A copy, because the function that finds a part of it can also change that part.
     let now = &mut library.filter.clone();
     let platforms = (library.platforms.len() > 1 || now.platform.is_some()).then(|| {
         let has = |value| library.platforms.iter().any(|choice| choice.value == value);

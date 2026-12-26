@@ -260,17 +260,14 @@ fn hint(options: &Options) -> String {
         ("chapters", true, options.split_chapters),
         ("subtitles", options.subtitles_available, options.subtitles),
     ];
-    let names = |wanted: bool| {
-        let there = extras
-            .iter()
-            .filter(|(_, there, on)| *there && (*on || !wanted));
-        there.map(|(name, ..)| *name).collect::<Vec<_>>().join(", ")
-    };
-    let on = names(true);
+    let there = extras.into_iter().filter(|(_, there, _)| *there);
+    let on = there.clone().filter(|(_, _, on)| *on);
+    let on: Vec<&str> = on.map(|(name, ..)| name).collect();
     if !on.is_empty() {
-        return format!("On: {on}");
+        return format!("On: {}", on.join(", "));
     }
-    let all = names(false);
+    let all: Vec<&str> = there.map(|(name, ..)| name).collect();
+    let all = all.join(", ");
     let mut letters = all.chars();
     let first = letters.next().into_iter().flat_map(char::to_uppercase);
     first.chain(letters).collect()

@@ -129,7 +129,7 @@ const OWN: &[Scene] = &[
         page(state, Page::Help);
         state.notice = Notice {
             tone: Tone::Success,
-            message: "Saved \"The Long Way Down to the Sea, Recorded Live at the Old Ropeworks\"."
+            message: "Saved \"The Long Way Down to the Sea, Recorded Live at the Old Ropeworks\""
                 .to_owned(),
             action: Some(NoticeAction::OpenFile { id: "1".to_owned() }),
             ..Notice::default()
@@ -171,7 +171,7 @@ pub(crate) fn page(state: &mut State, page: Page) {
         Event::Update(Update {
             stage: UpdateStage::Current,
             current: env!("CARGO_PKG_VERSION").to_owned(),
-            message: "This is the newest version.".to_owned(),
+            message: "You have the newest version.".to_owned(),
             ..Update::default()
         }),
     );
@@ -285,8 +285,8 @@ fn presets(mode: Mode) -> Vec<Choice> {
 /// yt-dlp and FFmpeg. One without a version is not there.
 fn tools(versions: [&str; 2]) -> Vec<Tool> {
     let names = [
-        ("yt-dlp", "Reads links and gets media", 41_443_808),
-        ("FFmpeg", "Joins and converts audio and video", 47_907_608),
+        ("yt-dlp", "Reads links and downloads media", 41_443_808),
+        ("FFmpeg", "Converts and joins audio and video", 47_907_608),
     ];
     let all = names.into_iter().zip(versions);
     all.map(|((name, purpose, bytes), version)| tool(name, purpose, bytes, version))
@@ -301,7 +301,11 @@ fn tool(name: &str, purpose: &str, bytes: u64, version: &str) -> Tool {
         version: version.to_owned(),
         source: if ready { "managed" } else { "missing" }.to_owned(),
         ready,
-        message: if ready { "" } else { "Not found" }.to_owned(),
+        message: if ready {
+            format!("Using Unmuze's own {name} {version}.")
+        } else {
+            "Not found on this computer.".to_owned()
+        },
         bytes,
         fraction: if ready { 1.0 } else { 0.0 },
         update: String::new(),
@@ -325,7 +329,7 @@ pub(crate) fn tools_old() -> Tools {
     if let Some(tool) = tools.items.first_mut() {
         "2026.06.09".clone_into(&mut tool.version);
         "2026.12.12".clone_into(&mut tool.update);
-        "Using managed yt-dlp 2026.06.09. Version 2026.12.12 can take its place."
+        "Using Unmuze's own yt-dlp 2026.06.09. Version 2026.12.12 can take its place."
             .clone_into(&mut tool.message);
     }
     tools
@@ -343,7 +347,7 @@ pub(crate) fn tools_missing() -> Tools {
 pub(crate) fn tools_failed() -> Tools {
     Tools {
         problem: Some(Problem {
-            message: "The managed tool could not be downloaded.".to_owned(),
+            message: "The media tool could not be downloaded.".to_owned(),
             suggestion: "Check your internet connection and your free disk space, then try again."
                 .to_owned(),
         }),
@@ -372,7 +376,7 @@ fn update() -> Update {
         version: "0.7.0".to_owned(),
         notes: "Playlists open twice as fast.\nLong titles are no longer cut on Windows."
             .to_owned(),
-        message: "Version 0.7.0 is ready to install.".to_owned(),
+        message: "Version 0.7.0 is ready.".to_owned(),
         can_install: true,
         ..Update::default()
     }

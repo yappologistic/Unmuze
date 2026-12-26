@@ -127,8 +127,10 @@ pub(crate) fn draft_unsupported() -> Draft {
         url: "https://vimeo.com/76979871".into(),
         platform_label: "Unsupported".into(),
         problem: Some(Problem {
-            message: "This platform is not supported.".into(),
-            suggestion: "Paste a public YouTube, SoundCloud, TikTok, Instagram, Twitter/X or Pinterest link.".into(),
+            message: "This app currently supports permitted public YouTube, SoundCloud, TikTok, \
+                      Instagram, Twitter/X, and Pinterest URLs."
+                .into(),
+            suggestion: String::new(),
         }),
         ..draft_empty()
     }
@@ -155,8 +157,8 @@ pub(crate) fn draft_failed() -> Draft {
     Draft {
         stage: DraftStage::Blocked,
         problem: Some(Problem {
-            message: "The link could not be read: the site did not answer in time.".into(),
-            suggestion: "Check the connection and try again.".into(),
+            message: "The site could not be reached.".into(),
+            suggestion: "Check your internet connection and try again.".into(),
         }),
         ..draft_typed()
     }
@@ -168,9 +170,11 @@ pub(crate) fn draft_blocked() -> Draft {
         stage: DraftStage::Blocked,
         platform_label: "Spotify".into(),
         problem: Some(Problem {
-            message: "Spotify protects its music, so it cannot be downloaded.".into(),
-            suggestion: "Look for the same title on YouTube or SoundCloud and paste that link."
-                .into(),
+            message:
+                "Spotify links cannot be downloaded because Spotify does not expose downloadable \
+                      audio files for tracks, albums, or playlists without protected access."
+                    .into(),
+            suggestion: String::new(),
         }),
         ..draft_empty()
     }
@@ -237,7 +241,7 @@ pub(crate) fn draft_no_folder() -> Draft {
     draft.options.output_dir.clear();
     draft.can_start = false;
     draft.problem = Some(Problem {
-        message: "Choose an output folder before saving.".into(),
+        message: "Choose a folder before saving.".into(),
         suggestion: String::new(),
     });
     draft
@@ -283,7 +287,7 @@ pub(crate) fn draft_playlist(count: usize, skip: usize) -> Draft {
         },
         can_start: selected > 0,
         start_label: match selected {
-            0 => "Nothing selected".into(),
+            0 => "Nothing chosen".into(),
             1 => "Download 1 item".into(),
             _ => format!("Download {selected} items"),
         },
@@ -297,19 +301,21 @@ fn download(at: usize, status: Status) -> Download {
     let video = at % 3 == 1;
     let (message, suggestion, fraction) = match status {
         Status::Waiting => ("Waiting", "", 0.0),
-        Status::Checking => ("Looking the link up", "", 0.0),
+        Status::Checking => ("Checking the link", "", 0.0),
         Status::Downloading => ("Downloading", "", 0.64),
-        Status::Converting if video => ("Writing the MP4", "", 1.0),
-        Status::Converting => ("Writing the MP3", "", 1.0),
+        Status::Converting if video => ("Joining picture and sound", "", 1.0),
+        Status::Converting => ("Converting", "", 1.0),
         Status::Completed => ("Saved", "", 1.0),
         Status::Failed if at == 8 => (
-            "This item needs a sign-in, which Unmuze does not do",
-            "Try another public upload of the same title.",
+            "This URL requires login, protected access, or has been rate-limited. Unmuze will not \
+             bypass platform access limits.",
+            "Use a public URL that does not require protected access, or try again later if the \
+             platform is rate-limiting anonymous access.",
             0.0,
         ),
         Status::Failed => (
-            "The connection was lost at 38 of 91 MB",
-            "Check the connection, then try again. What is there already is used again.",
+            "A part of the media could not be downloaded.",
+            "Check your internet connection and try again.",
             0.41,
         ),
         Status::Cancelled => ("Cancelled", "", 0.2),

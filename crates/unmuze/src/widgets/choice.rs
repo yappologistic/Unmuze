@@ -111,7 +111,8 @@ fn told(facts: &str) -> String {
 /// `button`, and over the window what it opens while the menu `key` is open.
 pub(crate) fn opened(state: &State, key: &str, button: El, menu: impl FnOnce() -> El) -> El {
     let open = state.menu.as_deref() == Some(key);
-    let whole = rune::row().min_w(0.0).child(button.expanded(open));
+    let whole = rune::row().key(format!("{key}/whole"));
+    let whole = whole.min_w(0.0).child(button.expanded(open));
     if open {
         whole.portal(MENUS, menu())
     } else {
