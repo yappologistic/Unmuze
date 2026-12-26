@@ -296,39 +296,69 @@ priv fn work_step(mut m: Meter, name: str) -> Option<Step> {
 }
 
 priv fn has_any(text: str, words: [str]) -> bool {
-    for w in words {
-        if text.contains(w) { return true }
-    }
-    false
+    words.any { w => text.contains(w) }
 }
 
-/// Why yt-dlp failed, from its error output.
-pub fn failure_from(stderr: str) -> Problem {
-    // Only what it calls an error counts, if there is any: a warning may name a sign-in too.
+/// What follows the first `mark`, or all of it.
+priv fn after(text: str, mark: str) -> str {
+    let at = text.find(mark) catch { NotFound => return text.clone() }
+    text[at + mark.len()..].clone()
+}
+
+/// What yt-dlp calls an error, or all it said when it calls nothing so: a warning may name a sign-in
+/// too. The name of the item goes, for a song may be called "Private Dancer".
+priv fn errors_in(stderr: str) -> str {
     let errors = ""
     for line in stderr.lines() {
-        if line.starts_with("ERROR") { errors.push("$line\n") }
+        if !line.starts_with("ERROR") { continue }
+        let text = line.clone()
+        if text.starts_with("ERROR: [") {
+            text = after(text, "] ")
+            let rest = after(text, ": ")
+            // The first word, not half of a sentence.
+            if !text[0..text.len() - rest.len()].trim().contains(" ") { text = rest }
+        }
+        errors.push("$text\n")
     }
-    let text = std.text.ascii_lower_str(if errors.is_empty() { stderr } else { errors })
+    std.text.ascii_lower_str(if errors.is_empty() { stderr } else { errors })
+}
+
+/// Why yt-dlp failed, from its error output. The first reason that fits counts: a disk that is full
+/// also breaks the conversion.
+pub fn failure_from(stderr: str) -> Problem {
+    let text = errors_in(stderr)
     if has_any(text, ["no space left", "not enough space", "disk full"]) {
         return problem("The disk is full.", "Free some space or choose another folder, then try again.")
     }
+    if has_any(text, ["drm protected", "drm-protected"]) {
+        return problem("This media is protected against copying.", "Unmuze cannot save it. Another upload of it may work.")
+    }
+    if has_any(text, ["in your country", "geo restriction", "geo-restrict"]) {
+        return problem("This media is not available in your country.", "Unmuze cannot change that. Another upload of it may work.")
+    }
+    if has_any(text, ["premieres in", "live event will begin", "live event has not started", "is processing"]) {
+        return problem("This media is not out yet.", "Try again when it plays in a browser.")
+    }
     if has_any(text, [
-        "login", "private", "forbidden", "http error 403", "cookies", "sign in", "sign-in", "age-restricted",
+        "login", "log in", "private", "forbidden", "http error 403", "cookies", "sign in", "sign-in", "age-restricted",
         "http error 429", "rate limit", "rate-limit", "too many requests",
+        "members-only", "join this channel", "requires payment", "ip address is blocked",
     ]) {
         return problem(
             "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits.",
             "Use a public URL that does not require protected access, or try again later if the platform is rate-limiting anonymous access.",
         )
     }
-    if has_any(text, ["no video formats", "no video could be found", "no formats", "requested format is not available", "no downloadable"]) {
+    if has_any(text, [
+        "no video formats", "no video could be found", "no formats", "requested format is not available", "no downloadable",
+        "no video found", "no media found", "no video in this post",
+    ]) {
         return problem(
             "No downloadable video was found at this URL.",
             "Check that the URL points to a public video/media item and not an image-only post.",
         )
     }
-    if has_any(text, ["ffmpeg not found", "ffprobe and ffmpeg not found", "ffmpeg is not installed", "ffprobe not found"]) {
+    if has_any(text, ["ffmpeg not found", "ffmpeg is not installed", "ffprobe not found", "ffmpeg could not be found"]) {
         return missing_ffmpeg_problem()
     }
     if has_any(text, ["postprocessing:", "conversion failed"]) {
@@ -337,10 +367,14 @@ pub fn failure_from(stderr: str) -> Problem {
     if has_any(text, [
         "getaddrinfo", "name resolution", "name or service not known", "timed out", "connection refused",
         "connection reset", "network is unreachable", "failed to resolve", "no route to host",
+        "failed to establish", "remote end closed", "http error 5",
     ]) {
         return problem("The site could not be reached.", "Check your internet connection and try again.")
     }
-    if has_any(text, ["video unavailable", "http error 404", "http error 410", "has been removed", "no longer available", "does not exist"]) {
+    if has_any(text, [
+        "video unavailable", "http error 404", "http error 410", "has been removed", "no longer available", "does not exist",
+        "video is unavailable", "video not available",
+    ]) {
         return problem("This media is not available. It may have been removed.", "Open the URL in a browser to check that it still plays there.")
     }
     problem(

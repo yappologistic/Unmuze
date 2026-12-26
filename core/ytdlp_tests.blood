@@ -227,7 +227,8 @@ test "errors of yt-dlp become words a person can use" {
     let access = "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits."
     let missing = "No downloadable video was found at this URL."
     let unknown = "yt-dlp could not read this URL. Update managed tools and try again."
-    let rows: [(str, str); 15] = [
+    let gone = "This media is not available. It may have been removed."
+    let rows: [(str, str); 29] = [
         ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),
         ("ERROR: Sign in to confirm you are not a bot", access.clone()),
         ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", access.clone()),
@@ -243,6 +244,21 @@ test "errors of yt-dlp become words a person can use" {
         ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This media is not available. It may have been removed."),
         ("ERROR: [youtube] x: Video unavailable", "This media is not available. It may have been removed."),
         ("Traceback: login", access.clone()),
+        // A name is no reason.
+        ("ERROR: [soundcloud] tina/private-dancer: Unable to download JSON metadata: HTTP Error 404: Not Found (caused by <HTTPError 404: Not Found>)", gone.clone()),
+        ("ERROR: [youtube] forbidden_x: Video unavailable. This video has been removed by the uploader", gone.clone()),
+        ("ERROR: [TikTok] 7: Video not available, status code 10204", gone.clone()),
+        ("ERROR: [generic] Unable to download webpage: HTTP Error 403: Forbidden", access.clone()),
+        ("ERROR: [youtube] x: Join this channel to get access to members-only content like this video.", access.clone()),
+        ("ERROR: [TikTok] 7: Your IP address is blocked from accessing this post", access.clone()),
+        ("ERROR: [Instagram] C0: There is no video in this post", missing.clone()),
+        ("ERROR: [youtube] x: Video unavailable. The uploader has not made this video available in your country", "This media is not available in your country."),
+        ("ERROR: [soundcloud] 1: This video is not available from your location due to geo restriction", "This media is not available in your country."),
+        ("ERROR: [soundcloud] 1: This video is DRM protected", "This media is protected against copying."),
+        ("ERROR: [youtube] x: Premieres in 3 hours", "This media is not out yet."),
+        ("ERROR: [youtube] x: This live event will begin in a few moments.", "This media is not out yet."),
+        ("ERROR: [soundcloud] a/b: Unable to download webpage: HTTP Error 503: Service Unavailable", "The site could not be reached."),
+        ("ERROR: Unable to download webpage: HTTPSConnection(host='x'): Failed to establish a new connection: [WinError 10061] No connection could be made", "The site could not be reached."),
     ]
     for r in rows { assert failure_from(r.0).message == r.1 && !failure_from(r.0).suggestion.is_empty() }
 }
