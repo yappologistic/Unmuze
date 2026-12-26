@@ -341,6 +341,18 @@ fn a_switch_looks_and_reads_as_what_holds() {
     }
 }
 
+/// The figures give way first, one column after the other.
+#[test]
+fn a_title_in_the_queue_has_room_in_every_width() {
+    for width in (6_u16..20).map(|step| step * 80) {
+        let runtime = open("queue", (width.into(), 760.0));
+        let elements = runtime.elements();
+        let title = elements.iter().find(|el| el.key.as_deref() == Some("said"));
+        let room = title.unwrap().rect[2];
+        assert!(room >= 150.0, "{room} in a window of {width}");
+    }
+}
+
 /// A row keeps its columns through every state, and so they stand below each other.
 #[test]
 fn the_columns_of_the_queue_are_the_same_in_every_part() {

@@ -364,6 +364,19 @@ fn what_cannot_start_does_not_start() {
     }
 }
 
+/// A second press would ask for the same work again.
+#[test]
+fn a_button_does_not_answer_while_its_work_is_done() {
+    let mut runtime = open("download-empty", (1120.0, 760.0));
+    for checking in [false, true] {
+        let mut tools = scenes::tools_missing();
+        tools.checking = checking;
+        hear(&mut runtime, Event::Tools(tools));
+        let button = by_key(&runtime, "setup/install").unwrap();
+        assert_eq!(button.disabled, checking);
+    }
+}
+
 /// Its own cross does the same.
 #[test]
 fn one_download_alone_has_no_button_for_all() {
@@ -423,6 +436,13 @@ fn a_button_names_the_download_it_belongs_to() {
         runtime.click(button);
         assert_eq!(sent(&runtime), [msg], "{scene}, {button}");
         assert_eq!(runtime.state.menu, None, "{scene}, {button}");
+        // The link goes there, and there it is asked what to save.
+        let there = button.starts_with("again/");
+        assert_eq!(
+            runtime.state.page == Page::Download,
+            there,
+            "{scene}, {button}"
+        );
     }
 }
 

@@ -229,6 +229,27 @@ fn tab_stops_at_one_record_and_then_at_its_buttons() {
     );
 }
 
+/// A record of an old version can be without its link.
+#[test]
+fn a_file_that_is_gone_is_only_offered_again_where_its_link_is_known() {
+    for known in [true, false] {
+        let mut runtime = open("library", (1120.0, 760.0));
+        let mut library = fixtures::library(12, Grouping::None);
+        let records = &mut library.groups[0].records;
+        let gone = records.iter_mut().find(|record| record.missing).unwrap();
+        gone.has_source = known;
+        let id = gone.id.clone();
+        hear(&mut runtime, Event::Library(library));
+        assert_eq!(by_key(&runtime, &format!("again/{id}")).is_some(), known);
+        let row = format!("record/{id}");
+        runtime.update(move |_, tx| tx.focus(row, true));
+        runtime.frame(1.0 / 60.0);
+        press(&mut runtime, Key::Enter);
+        let again = known.then_some(Msg::UseRecord { id });
+        assert_eq!(sent(&runtime), again.into_iter().collect::<Vec<_>>());
+    }
+}
+
 #[test]
 fn delete_asks_before_a_record_leaves_the_list() {
     let mut runtime = open("library", (1120.0, 760.0));
