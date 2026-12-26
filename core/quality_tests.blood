@@ -43,7 +43,7 @@ test "sound in the right codec is not converted, so two presets fetch the same" 
     assert details(.Audio, both, .None)?[5] == "Uncompressed"
 }
 
-test "an upright video goes by its shorter side, and its limit by its height" {
+test "an upright video goes by its shorter side, and its limit too" {
     // As Pinterest lists them.
     let list = """
         [
@@ -51,21 +51,29 @@ test "an upright video goes by its shorter side, and its limit by its height" {
         {"ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":720,"height":1280,"tbr":2460.275},
         {"ext":"mp4","vcodec":null,"acodec":null,"width":1080,"height":1920}]
         """
-    assert details(.Video, list, .Some(57))? == ["1080p · MP4", "360p · MP4 · about 5.3 MB", "1080p · MP4", "360p · MP4 · about 5.3 MB", "360p · MP4 · about 5.3 MB"]
+    assert details(.Video, list, .Some(57))? == ["1080p · MP4", "720p · MP4 · about 17 MB", "1080p · MP4", "1080p · MP4", "720p · MP4 · about 17 MB"]
     let webm = "[{\"ext\":\"webm\",\"vcodec\":\"vp8\",\"acodec\":\"vorbis\",\"height\":480,\"filesize\":1048576}]"
     assert details(.Video, webm, .None)?[0] == "480p · WEBM · 1.0 MB"
+}
+
+test "a limit takes the nearest there is, and the row says which" {
+    // The best is the last, as yt-dlp lists them, and the choices are its own.
+    for r in [("1080,2160", "1080p · MP4"), ("360,480,1080", "480p · MP4"), ("null,1080", "1080p · MP4"), ("null", "Up to 720p, smaller file")] {
+        let list = r.0.split(",").map { s => "{\"ext\":\"mp4\",\"vcodec\":\"avc1\",\"acodec\":\"mp4a.40.2\",\"height\":$s}" }
+        assert details(.Video, "[${std.text.join(list, ",")}]", .None)?[1] == r.1
+    }
 }
 
 test "two files that would be called the same stay two" {
     let list = """
         [
-        {"ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":720,"height":720},
-        {"ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","width":720,"height":1280}]
+        {"ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","height":720},
+        {"ext":"mp4","vcodec":"avc1","acodec":"mp4a.40.2","height":800,"format_note":"720p"}]
         """
     let general = presets(.Video).map { c => c.detail.clone() }
     let now = details(.Video, list, .None)?
     assert now[0] == "720p · MP4" && now[2] == now[0]
-    assert now[1] == general[1] && now[4] == now[1] && now[3] != now[0]
+    assert now[1] == general[1] && now[4] == now[1] && now[3] == now[0]
 }
 
 test "without formats, and with ones that say nothing, short words stay" {

@@ -156,24 +156,22 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
                 add(mut args, ["--write-subs", "--write-auto-subs", "--sub-langs", clean_language(r.subtitle_language)])
                 add(mut args, ["--sub-format", "srt/best", "--convert-subs", "srt"])
             }
-            let source = if format is .Some(id) { "$id+bestaudio/$id/best" } else { video_selector(r.preset) }
+            // The largest up to the limit, or else the smallest above it.
+            if size_limit(r.preset) is .Some(side) { add(mut args, ["-S", "res:$side"]) }
+            let source = if format is .Some(id) { "$id+bestaudio/$id/best" } else { "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" }
             add(mut args, ["-f", source, "--merge-output-format", "mp4"])
         }
     }
     args
 }
 
-priv fn video_selector(preset: str) -> str {
+/// How large the shorter side of a video may be, where a preset says so.
+pub fn size_limit(preset: str) -> Option<u64> {
     match preset {
-        "balanced" | "video-mp4-720" => height_selector("720")
-        "video-mp4-1080" => height_selector("1080")
-        _ => "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
+        "balanced" | "video-mp4-720" => .Some(720)
+        "video-mp4-1080" => .Some(1080)
+        _ => .None
     }
-}
-
-/// The question mark takes a format of unknown height too, so that comes last.
-priv fn height_selector(h: str) -> str {
-    "bv*[ext=mp4][height<=$h]+ba[ext=m4a]/b[ext=mp4][height<=$h]/bv*[height<=$h]+ba/b[height<=$h]/bv*[height<=?$h]+ba/b[height<=?$h]"
 }
 
 /// A format name with only the characters yt-dlp uses for them, so it cannot become an expression.

@@ -34,21 +34,14 @@ test "each audio preset has its format and quality" {
     }
 }
 
-test "each video preset has its height and ends up as MP4" {
-    for r in [("best", ""), ("video-mp4-best", ""), ("video-mp4-1080", "[height<=1080]"), ("video-mp4-720", "[height<=720]"), ("balanced", "[height<=720]")] {
+test "each video preset has its size and ends up as MP4" {
+    for r in [("best", ""), ("video-mp4-best", ""), ("video-mp4-1080", "res:1080"), ("video-mp4-720", "res:720"), ("balanced", "res:720")] {
         let args = download_args(recipe(.Video, r.0), "/tools/ffmpeg", "2026.12.12")
-        let at = args.index_of("-f")?
-        assert args[at + 1].contains("[ext=mp4]") && args[at + 1].contains(r.1) && args[at + 1].contains("height") == !r.1.is_empty()
+        assert args.contains("-S") == !r.1.is_empty() && (r.1.is_empty() || has_pair(args, "-S", r.1))
+        assert args[args.index_of("-f")? + 1].starts_with("bv*[ext=mp4]")
         assert has_pair(args, "--merge-output-format", "mp4") && has_pair(args, "--ffmpeg-location", "/tools/ffmpeg")
         assert !args.contains("-x")
     }
-}
-
-test "a source that does not tell its height still has something for a limit, after all others" {
-    let choices = height_selector("720").split("/")
-    let known = choices.count { c => c.contains("[height<=720]") }
-    assert known == 4 && choices.len() == 6
-    for i in 0..choices.len() { assert choices[i].contains("[height<=?720]") == (i >= known) }
 }
 
 test "a download without a connection says so, and gives up where nothing has a chance" {

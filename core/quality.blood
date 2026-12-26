@@ -9,7 +9,8 @@ pub struct Offer {
     codec: str
     has_video: bool
     has_audio: bool
-    height: f64
+    /// The shorter side, 0 when it is not known.
+    side: f64
     /// "1080p", or empty.
     size_name: str
     /// Kilobits in a second, 0 when it is not known.
@@ -36,7 +37,7 @@ pub fn preset_rows(offers: Vec<Offer>, mode: Mode, duration: Option<u64>) -> Vec
     // the later row keeps its general words.
     let files: Vec<Vec<Offer>> = []
     for i in 0..out.len() {
-        let picked = pick_video(offers, height_limit(out[i].value))
+        let picked = pick_video(offers, size_limit(out[i].value) ?? 0)
         let detail = video_detail(picked, seconds)
         let taken = false
         for k in 0..i { if out[k].detail == detail && files[k] != picked { taken = true } }
@@ -73,7 +74,7 @@ pub fn read_offers(item: std.json.DocNode) -> Vec<Offer> {
             codec: known_text(f, "acodec"),
             has_video,
             has_audio,
-            height: positive(f, "height"),
+            side: short_side(f),
             size_name: size_name(f),
             // No site streams a gigabit in a second.
             rate: if rate < 1e6 { rate } else { 0.0 },
@@ -91,18 +92,14 @@ priv fn size_name(f: std.json.DocNode) -> str {
     let end: u64 = 0
     while end < note.len() && std.text.is_ascii_digit(note.byte(end)) { end += 1 }
     if end >= 3 && end <= 4 && end < note.len() && note.byte(end) == 'p' { return note[0..=end].clone() }
-    let height = positive(f, "height")
-    let width = positive(f, "width")
-    let short = if width > 0.0 && width < height { width } else { height }
+    let short = short_side(f)
     if short < 1.0 || short > 20_000.0 { "" } else { "${rounded(short)}p" }
 }
 
-priv fn height_limit(preset: str) -> f64 {
-    match preset {
-        "balanced" | "video-mp4-720" => 720.0
-        "video-mp4-1080" => 1080.0
-        _ => 1e15
-    }
+priv fn short_side(f: std.json.DocNode) -> f64 {
+    let height = positive(f, "height")
+    let width = positive(f, "width")
+    if width > 0.0 && (width < height || height == 0.0) { width } else { height }
 }
 
 priv fn video_detail(picked: Vec<Offer>, seconds: f64) -> str {
@@ -121,23 +118,25 @@ priv fn video_detail(picked: Vec<Offer>, seconds: f64) -> str {
 }
 
 /// One format, or a picture and its sound.
-priv fn pick_video(offers: Vec<Offer>, limit: f64) -> Vec<Offer> {
+priv fn pick_video(offers: Vec<Offer>, limit: u64) -> Vec<Offer> {
     for mp4 in [true, false] {
-        let video = offers.find { o => o.has_video && fits(o, limit) && (!mp4 || o.ext == "mp4") }
+        let pictures = offers.filter { o => o.has_video && (!mp4 || o.ext == "mp4") }
         let audio = offers.find { o => !o.has_video && (!mp4 || o.ext == "m4a") }
-        if video is .Some(v) && audio is .Some(a) {
+        if nearest(pictures, limit) is .Some(v) && audio is .Some(a) {
             return if v.has_audio { [v.clone()] } else { [v.clone(), a.clone()] }
         }
-        let both = offers.find { o => o.has_video && o.has_audio && fits(o, limit) && (!mp4 || o.ext == "mp4") }
-        if both is .Some(b) { return [b.clone()] }
+        if nearest(pictures.filter { o => o.has_audio }, limit) is .Some(both) { return [both.clone()] }
     }
     []
 }
 
-/// With a limit, a format of unknown height is only taken when there is no other, and then there is
-/// nothing to say about it.
-priv fn fits(o: Offer, limit: f64) -> bool {
-    limit >= 1e15 || (o.height > 0.0 && o.height <= limit)
+/// The largest up to the limit, else the smallest above it, else one of unknown size: what yt-dlp
+/// makes of `-S res:720`. Without a limit, or among equals, it is the first.
+priv fn nearest(offers: Vec<Offer>, limit: u64) -> Option<Offer> {
+    let rank = [if limit == 0 { 0.0 } else if o.side == 0.0 { -1e16 } else if o.side <= limit.to_f64() { o.side } else { -o.side } for o in offers]
+    let at: u64 = 0
+    for i in 0..rank.len() { if rank[i] > rank[at] { at = i } }
+    offers.get_cloned(at)
 }
 
 priv fn bytes_of(o: Offer, seconds: f64) -> f64 {

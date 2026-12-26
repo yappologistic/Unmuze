@@ -30,7 +30,7 @@ stay so.
 | Video | |
 |---|---|
 | Best | MP4 in the best quality there is |
-| MP4 1080p, MP4 720p | MP4 up to that height |
+| MP4 1080p, MP4 720p | MP4 of at most that size, or the next larger one where there is no other |
 | Balanced | the same as 720p |
 
 After a link was looked up, you can choose one exact format of the source instead, with its
