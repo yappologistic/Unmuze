@@ -144,38 +144,94 @@ fn package_managers_run_as_administrator_and_explain_themselves() {
     let seen = folder.0.join("seen");
     let manager = |script: &str| {
         let script = format!(
-            "printf '%s ' \"$1\" > '{0}'; cat \"$2\" >> '{0}'\n{script}",
+            "printf '%s ' \"$1\" \"${{2##*/}}\" > '{0}'; cat \"$2\" >> '{0}'\n{script}",
             seen.display()
         );
         folder.program("manager", &script).display().to_string()
     };
     let asks = |script: &str| folder.program("asker", script).display().to_string();
     let grants = asks("exec \"$@\"");
-    as_admin(&grants, &manager(""), "-i", &package).unwrap();
-    assert_eq!(fs::read_to_string(&seen).unwrap(), "-i the package");
+    as_admin(&grants, "x.deb", &[&manager(""), "-i"], &package).unwrap();
+    assert_eq!(fs::read_to_string(&seen).unwrap(), "-i x.deb the package");
 
     let by_hand = "from the website yourself.";
     let broken = manager("echo first >&2; echo 'dpkg: broken' >&2; echo >&2; exit 1");
-    let error = as_admin(&grants, &broken, "-i", &package).unwrap_err();
+    let error = as_admin(&grants, "x.deb", &[&broken], &package).unwrap_err();
     assert!(
         error.contains("dpkg: broken. ") && error.ends_with(by_hand),
         "{error}"
     );
-    let error = as_admin(&asks("exit 126"), "dpkg", "-i", &package).unwrap_err();
+    let error = as_admin(&asks("exit 126"), "x.deb", &APT_GET, &package).unwrap_err();
     assert!(
         error.contains("not allowed") && !error.contains(by_hand),
         "{error}"
     );
-    let error = as_admin(&asks("exit 127"), "dpkg", "-i", &package).unwrap_err();
+    let error = as_admin(&asks("exit 127"), "x.deb", &APT_GET, &package).unwrap_err();
     assert!(
         error.contains("could not be asked for. ") && error.ends_with(by_hand),
         "{error}"
     );
-    let error = as_admin("/no/such/asker", "dpkg", "-i", &package).unwrap_err();
+    let error = as_admin("/no/such/asker", "x.deb", &APT_GET, &package).unwrap_err();
     assert!(
         error.contains("has no way") && error.ends_with(by_hand),
         "{error}"
     );
+}
+
+/// The real apt-get, with a system of its own in a folder. dpkg would put the new files in place
+/// first and find out then that the system is too old for them.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_package_that_needs_a_newer_system_leaves_the_old_one() {
+    if !Path::new("/usr/bin/apt-get").exists() {
+        return;
+    }
+    let folder = Folder::new("apt");
+    let root = folder.0.join("root");
+    let installed = "Package: unmuze\nStatus: install ok installed\nVersion: 1\n\
+        Architecture: all\nMaintainer: a <a@b>\nDescription: a\n";
+    folder.file("root/var/lib/dpkg/status", installed.as_bytes());
+    folder.file("root/var/lib/dpkg/updates/none", b"");
+    fs::remove_file(root.join("var/lib/dpkg/updates/none")).unwrap();
+    folder.file("root/var/lib/dpkg/info/unmuze.list", b"/.\n/app\n");
+    folder.file("root/var/lib/apt/lists/partial/none", b"");
+    folder.file("root/var/cache/apt/archives/partial/none", b"");
+    folder.file("root/var/log/apt/none", b"");
+    folder.file("root/etc/apt/sources.list", b"");
+    let app = folder.file("root/app", b"old");
+    let settings = format!(
+        "Dir \"{0}\";\nDir::State::status \"{0}/var/lib/dpkg/status\";\n\
+         DPkg::Options {{ \"--root={0}\"; \"--force-not-root\"; }};\n",
+        root.display()
+    );
+    let settings = folder.file("apt.conf", settings.as_bytes());
+    let grants = format!("APT_CONFIG='{}' exec \"$@\"", settings.display());
+    let grants = folder.program("asker", &grants);
+
+    folder.file("made/app", b"new");
+    let package = folder.0.join("new.deb");
+    let update = |needs: &str| {
+        let control = format!(
+            "Package: unmuze\nVersion: 2\nArchitecture: all\nMaintainer: a <a@b>\n\
+             Description: a\n{needs}"
+        );
+        folder.file("made/DEBIAN/control", control.as_bytes());
+        let built = Command::new("dpkg-deb")
+            .args(["--root-owner-group", "-b"])
+            .args([&folder.0.join("made"), &package])
+            .output();
+        assert!(built.unwrap().status.success());
+        let asker = grants.to_str().unwrap();
+        as_admin(asker, "update.deb", &APT_GET, &checked(&package))
+    };
+    let error = update("Depends: libc6 (>= 99)\n").unwrap_err();
+    assert!(
+        error.contains("could not install the update: E: Unable to correct problems"),
+        "{error}"
+    );
+    assert_eq!(fs::read(&app).unwrap(), b"old");
+    update("").unwrap();
+    assert_eq!(fs::read(&app).unwrap(), b"new");
 }
 
 /// Another program of the same person changes the package while the password is typed.
@@ -194,8 +250,8 @@ fn what_changes_while_the_password_is_typed_is_not_installed() {
         );
         as_admin(
             asker.to_str().unwrap(),
-            manager.to_str().unwrap(),
-            "-i",
+            "x.deb",
+            &[manager.to_str().unwrap(), "-i"],
             &package,
         )
     };

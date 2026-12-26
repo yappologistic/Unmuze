@@ -37,14 +37,14 @@ pub fn install(update: &Verified, over: &Install) -> Result<Next> {
             check_start(from, "a deb package", |start| {
                 start.starts_with(b"!<arch>\ndebian")
             })?;
-            as_admin("pkexec", "dpkg", "-i", update)?;
+            as_admin("pkexec", "update.deb", &APT_GET, update)?;
             Next::Restart
         }
         Install::Rpm => {
             check_start(from, "an rpm package", |start| {
                 start.starts_with(b"\xed\xab\xee\xdb")
             })?;
-            as_admin("pkexec", "rpm", "-U", update)?;
+            as_admin("pkexec", "update.rpm", &["rpm", "-U"], update)?;
             Next::Restart
         }
         Install::Nsis => {
@@ -136,6 +136,18 @@ fn beside(path: &Path, word: &str) -> Result<PathBuf> {
     Ok(path.with_file_name(format!(".{name}.{word}-{}", std::process::id())))
 }
 
+/// dpkg puts the new files in place before it looks at what they need, and on a system that is too
+/// old for them nothing works after that. apt-get looks first, and gets what is missing. It waits
+/// a minute for one that is at work already.
+const APT_GET: [&str; 6] = [
+    "apt-get",
+    "install",
+    "--yes",
+    "--no-remove",
+    "--no-install-recommends",
+    "--option=DPkg::Lock::Timeout=60",
+];
+
 /// Runs as root: installs what comes in, if it is what was checked.
 ///
 /// The person may take minutes to type the password, and until then the downloaded file is theirs
@@ -143,21 +155,26 @@ fn beside(path: &Path, word: &str) -> Result<PathBuf> {
 /// manager writes to a file, because a pipe would break when Unmuze is closed meanwhile.
 const INSTALL_AS_ROOT: &str = r#"dir=$(mktemp -d) || exit 1
 trap 'rm -rf "$dir"' EXIT
-cat > "$dir/update" || exit 1
-echo "$3  $dir/update" | sha256sum -c > /dev/null 2>&1 || exit 99
-"$1" "$2" "$dir/update" 2> "$dir/said"
+file=$dir/$1
+cat > "$file" || exit 1
+echo "$2  $file" | sha256sum -c > /dev/null 2>&1 || exit 99
+shift 2
+DEBIAN_FRONTEND=noninteractive "$@" "$file" 2> "$dir/said"
 code=$?
 tail -c 2000 "$dir/said" >&2
 exit $code"#;
 
 /// Runs a package manager as administrator. The system asks for the password, never Unmuze.
-fn as_admin(asker: &str, program: &str, option: &str, update: &Verified) -> Result<()> {
+/// `name` has the ending that the manager knows its packages by.
+fn as_admin(asker: &str, name: &str, manager: &[&str], update: &Verified) -> Result<()> {
     const BY_HAND: &str = "You can install the package from the website yourself.";
+    let program = manager.first().copied().unwrap_or_default();
     let package = File::open(update.path())
         .map_err(|error| format!("The update could not be read: {error}."))?;
     let output = Command::new(asker)
         .args(["/bin/sh", "-c", INSTALL_AS_ROOT, "unmuze-update"])
-        .args([program, option, &update.sha256])
+        .args([name, &update.sha256])
+        .args(manager)
         .stdin(package)
         .stdout(Stdio::null())
         .output();
