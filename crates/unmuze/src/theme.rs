@@ -405,6 +405,15 @@ struct Wish {
     dark: bool,
 }
 
+/// The colours of the window, and the light and the dark ones that the settings show, with one to
+/// spare.
+const KEPT: usize = 4;
+
+thread_local! {
+    /// The colours that were worked out last, the newest first.
+    static LAST: RefCell<Vec<(Wish, (Scheme, Ground))>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Wish {
     fn new(appearance: &Appearance, contrast: f32, dark: bool) -> Self {
         let accent = rune::hex(&appearance.accent).or_else(|| rune::hex(ACCENT));
@@ -416,15 +425,8 @@ impl Wish {
         }
     }
 
-    /// Its colours. Working them out takes a millisecond and the view runs for every key, so the
-    /// last few are kept: those of the window, and the light and the dark ones that the settings
-    /// show.
+    /// Its colours. Working them out takes a millisecond and the view runs for every key.
     fn colours(self) -> (Scheme, Ground) {
-        const KEPT: usize = 4;
-        type Made = (Wish, (Scheme, Ground));
-        thread_local! {
-            static LAST: RefCell<Vec<Made>> = const { RefCell::new(Vec::new()) };
-        }
         LAST.with_borrow_mut(|last| {
             if let Some((_, made)) = last.iter().find(|(wish, _)| *wish == self) {
                 return *made;
@@ -649,6 +651,11 @@ mod tests {
             at = (at + step % 7) % wishes.len();
             let (wish, fresh) = wishes[at];
             assert!(wish.colours().0 == fresh, "{at} after {step}");
+            let (first, kept) = LAST.with_borrow(|last| (last[0].0, last.len()));
+            assert!(kept <= KEPT);
+            // What is kept already is not worked out again, and so not put in front again.
+            wish.colours();
+            assert!(LAST.with_borrow(|last| last[0].0 == first && last.len() == kept));
         }
     }
 

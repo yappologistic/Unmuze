@@ -21,9 +21,7 @@ pub(crate) fn place(app: App<State>) -> App<State> {
     let saved = Prefs::open(NAME).get::<Vec<i64>>(KEY);
     let app = app
         .on_placement(|_, placement, _| {
-            if !placement.minimized && !placement.full_screen {
-                LAST.set(Some(placement));
-            }
+            note(placement);
             false
         })
         .on_close(|_, _| {
@@ -35,6 +33,13 @@ pub(crate) fn place(app: App<State>) -> App<State> {
     match saved.as_deref().and_then(unpack) {
         Some(placement) => app.window_placement(placement),
         None => app,
+    }
+}
+
+/// Remembers where the window is, unless it is hidden or fills the screen for a while.
+fn note(placement: WindowPlacement) {
+    if !placement.minimized && !placement.full_screen {
+        LAST.set(Some(placement));
     }
 }
 
@@ -108,6 +113,23 @@ mod tests {
         let back = unpack(&pack(&placement)).unwrap();
         assert_eq!((back.position, back.content_size), ((10, 20), (1200, 800)));
         assert!(back.maximized);
+    }
+
+    #[test]
+    fn a_window_that_is_hidden_when_it_closes_comes_back_where_it_was_seen() {
+        let seen = WindowPlacement {
+            content_size: (1000, 700),
+            ..WindowPlacement::default()
+        };
+        note(seen);
+        for (minimized, full_screen) in [(true, false), (false, true)] {
+            note(WindowPlacement {
+                minimized,
+                full_screen,
+                ..WindowPlacement::default()
+            });
+        }
+        assert_eq!(LAST.take(), Some(seen));
     }
 
     #[test]

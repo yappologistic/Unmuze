@@ -310,6 +310,14 @@ fn the_ground_has_a_light_only_from_a_cover_or_when_that_is_wanted() {
         rest(&mut window);
         assert_eq!(light(&window).is_some(), seen, "{wanted}");
     }
+    window.update(|state, tx| {
+        let mut view = scenes::settings();
+        "accent".clone_into(&mut view.settings.appearance.backdrop);
+        "high".clone_into(&mut view.settings.appearance.contrast);
+        state.apply(Event::Settings(view), tx);
+    });
+    rest(&mut window);
+    assert_eq!(light(&window), None, "contrast counts more");
     let (_, scene) = *scenes::ALL
         .iter()
         .find(|(name, _)| *name == "download-video")
