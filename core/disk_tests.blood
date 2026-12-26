@@ -108,6 +108,17 @@ test "a playlist folder goes again when nothing was saved to it" {
     }
 }
 
+test "the chosen folder stays, also when it is empty after a failed download" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = t.join("Music")?
+        std.sys.Fs.make_dir_all(base)?
+        drop_work(prepare_dirs(base, "", "1")?, base, "1")
+        assert is_dir(base) && read_all(base)?.is_empty()
+    }
+}
+
 /// How often of 300 times an item finds no place in the folder that another one tidies up.
 fn turned_away(base: str, id: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
     let lost: u64 = 0
