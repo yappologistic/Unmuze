@@ -676,6 +676,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("playlist-more", |state| {
         draft(state, draft_playlist(12, 4));
+        state.pages.choices = true;
         state.pages.further = true;
     }),
     ("playlist-compact", |state| {

@@ -56,6 +56,8 @@ pub(crate) struct Pages {
     recent: Vec<Record>,
     /// "More options" is open.
     further: bool,
+    /// The choices about a playlist are open where they stand over its items.
+    choices: bool,
     picked: Picked,
     /// The library shows tiles in place of rows.
     tiles: bool,

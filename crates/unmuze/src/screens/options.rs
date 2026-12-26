@@ -6,6 +6,7 @@ use std::f32::consts::PI;
 use rune::{Align, El, Transition, Tx};
 use unmuze_link::protocol::{Choice, Draft, Mode, Msg, Options};
 
+use super::Pages;
 use super::table::{self, number};
 use crate::app::State;
 use crate::icons;
@@ -228,7 +229,7 @@ pub(super) fn name(state: &State, look: &Look, options: &Options) -> El {
 }
 
 /// The last part of a path, which is what people call a folder.
-fn folder_name(path: &str) -> &str {
+pub(super) fn folder_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\'])
         .rsplit(['/', '\\'])
         .next()
@@ -307,20 +308,23 @@ fn hint(options: &Options) -> String {
     }
 }
 
-/// What few people change, folded away until it is asked for. It is the end of the form, so that
-/// nothing moves when it opens, and stays open for the next link.
-pub(super) fn further(state: &State, look: &Look, options: &Options) -> El {
-    let scheme = &look.scheme;
-    let quiet = scheme.on_surface_variant;
-    let open = state.pages.further;
-    let detail = hint(options);
+/// A part of the form behind a row with its name and `detail`, which `turn` opens and closes.
+pub(super) fn folded(
+    look: &Look,
+    [key, title, detail]: [&str; 3],
+    open: bool,
+    turn: fn(&mut Pages),
+    inside: impl FnOnce() -> El,
+) -> El {
+    let quiet = look.scheme.on_surface_variant;
+    let turned = if open { PI } else { 0.0 };
     let head = pressed(look, look.row_line(), false)
-        .key("further")
+        .key(key)
         .role("button")
-        .label(format!("More options {detail}"))
+        .label(format!("{title} {detail}"))
         .expanded(open)
-        .on_press(|state: &mut State| state.pages.further = !state.pages.further)
-        .child(line("More options", type_scale::SECTION, scheme.on_surface).nowrap())
+        .on_press(move |state: &mut State| turn(&mut state.pages))
+        .child(line(title, type_scale::SECTION, look.scheme.on_surface).nowrap())
         .child(
             line(detail, type_scale::SECOND, quiet)
                 .min_w(0.0)
@@ -330,14 +334,22 @@ pub(super) fn further(state: &State, look: &Look, options: &Options) -> El {
         .child(
             rune::icon(&icons::CHEVRON_DOWN, 20.0)
                 .color(quiet)
-                .icon_rotation(if open { PI } else { 0.0 }),
+                .icon_rotation(turned),
         );
-    let extras = open.then(|| {
-        extras(state, look, options)
-            .key("extras")
-            .transition(Transition::opacity())
-    });
-    rune::col().w_full().gap(4.0).child(head).children(extras)
+    let inside = open.then(|| inside().transition(Transition::opacity()));
+    rune::col().w_full().gap(4.0).child(head).children(inside)
+}
+
+/// What few people change, folded away until it is asked for. It is the end of the form, so that
+/// nothing moves when it opens, and stays open for the next link.
+pub(super) fn further(state: &State, look: &Look, options: &Options) -> El {
+    folded(
+        look,
+        ["further", "More options", &hint(options)],
+        state.pages.further,
+        |pages| pages.further = !pages.further,
+        || extras(state, look, options).key("extras"),
+    )
 }
 
 /// One exact format of the source, for those who want it.
@@ -457,7 +469,7 @@ fn start(state: &mut State) {
 }
 
 /// What comes out, as people say it: "2160p MP4, 512 MB".
-fn result(options: &Options) -> String {
+pub(super) fn result(options: &Options) -> String {
     let kind = options.extension.trim_start_matches('.').to_uppercase();
     let of = |choices: &[Choice], value: &str| -> Option<Choice> {
         let mut choices = choices.iter();

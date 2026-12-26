@@ -23,7 +23,9 @@ fn the_side_stays_beside_the_page_while_downloads_run() {
 #[test]
 fn a_narrow_window_cuts_no_button_and_no_word_of_its_own() {
     let size = (507.0, 900.0);
-    let runtime = open("playlist", size);
+    let mut runtime = open("playlist", size);
+    runtime.click("form");
+    settle(&mut runtime);
     let width = |key: &str| by_key(&runtime, key).unwrap().rect[2];
     assert!(width("presets") > 300.0, "{}", width("presets"));
 
@@ -34,6 +36,53 @@ fn a_narrow_window_cuts_no_button_and_no_word_of_its_own() {
 
     let runtime = open("queue", size);
     assert!(!texts(&runtime).iter().any(|text| text == "Downloading"));
+}
+
+/// The choices about a playlist are longer than a small window, and stood over all of its items.
+#[test]
+fn a_narrow_window_begins_with_the_items_of_a_playlist() {
+    for size in [(480.0, 560.0), (507.0, 900.0), (760.0, 560.0)] {
+        let mut runtime = open("playlist", size);
+        let place = |runtime: &Runtime<State>, key: &str| by_key(runtime, key).map(|el| el.rect);
+        let foot = place(&runtime, "act").unwrap()[1];
+        let [_, y, _, height] = place(&runtime, "entry/2").unwrap();
+        assert!(
+            y + height < foot,
+            "{size:?}: the second ends at {}",
+            y + height
+        );
+        assert!(place(&runtime, "folder").is_none());
+
+        runtime.click("form");
+        settle(&mut runtime);
+        assert!(place(&runtime, "folder").is_some() && place(&runtime, "presets").is_some());
+        runtime.click("form");
+        settle(&mut runtime);
+
+        let [_, link, _, high] = place(&runtime, "link/field").unwrap();
+        for _ in 0..6 {
+            runtime.wheel(size.0 * 0.5, foot - 20.0, -200.0);
+            runtime.frame(1.0 / 60.0);
+        }
+        settle(&mut runtime);
+        assert!(place(&runtime, "entry/12").is_some(), "{size:?}");
+        let [_, all, _, _] = place(&runtime, "all").unwrap();
+        assert!(
+            all >= link + high && all < link + high + 24.0,
+            "{size:?}: {all}"
+        );
+    }
+}
+
+/// Without a folder nothing can start, and the only way to one must not be folded away.
+#[test]
+fn the_choices_are_open_while_there_is_no_folder() {
+    let mut runtime = open("playlist", (507.0, 900.0));
+    let mut draft = Draft::clone(&runtime.state.core.draft);
+    draft.options.output_dir.clear();
+    hear(&mut runtime, Event::Draft(draft));
+    settle(&mut runtime);
+    assert!(by_key(&runtime, "folder").is_some());
 }
 
 #[test]

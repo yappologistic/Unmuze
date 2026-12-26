@@ -16,7 +16,7 @@ pub(crate) use button::{Button, Kind};
 pub(crate) use choice::{MENUS, Segments, Select, check};
 pub(crate) use field::TextField;
 pub(crate) use page::{EDGE, Frame, HEAD};
-pub(crate) use row::{Row, list_row, part, section};
+pub(crate) use row::{OUT, Row, list_row, part, section};
 pub(crate) use setup::{renewal, setup};
 pub(crate) use show::{
     COMMAND, badge, hairline, keycap, live_progress, mark, placeholder, progress, skeleton,
