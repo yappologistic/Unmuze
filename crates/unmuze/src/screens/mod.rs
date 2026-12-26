@@ -202,6 +202,7 @@ mod keeping {
         pages.on_event(&Event::Library(all.clone()));
         let first = newest(&pages);
         assert!(first.is_some());
+        assert_eq!(pages.recent.len(), RECENT);
 
         let mut part = all.clone();
         part.hidden = part.groups[0].records.drain(..6).collect();
@@ -258,6 +259,10 @@ mod keeping {
             let mut all = start.to_vec();
             all.push(queue(Status::Completed));
             assert_eq!(after_start(&all), None, "the other one still runs");
+            let version = String::new();
+            let mut anew = start.to_vec();
+            anew.push(Event::Ready { version });
+            assert_eq!(after_start(&anew), None, "a new core has no download");
         }
     }
 

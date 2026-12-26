@@ -250,6 +250,11 @@ fn a_menu_opens_with_the_keyboard_at_its_first_line() {
     runtime.click("more/r2");
     settle(&mut runtime);
     assert_eq!(focused(&runtime), "more/r2/0");
+    // The filter opens at the first of what holds.
+    let mut runtime = open("library", (1120.0, 760.0));
+    runtime.click("filter");
+    settle(&mut runtime);
+    assert_eq!(focused(&runtime), "platform/0");
 }
 
 /// The arrows go on from what holds.
@@ -368,5 +373,89 @@ fn one_is_not_said_like_many() {
         for words in said {
             assert!(texts.contains(&words.into()), "{words} in {texts:?}");
         }
+    }
+}
+
+#[test]
+fn every_choice_of_the_filter_asks_for_what_it_says() {
+    let dates = [
+        ("Any time", DateRange::All),
+        ("Today", DateRange::Today),
+        ("Past week", DateRange::Week),
+        ("Past month", DateRange::Month),
+    ];
+    let grouping = [
+        ("Nothing", Grouping::None),
+        ("Date", Grouping::Date),
+        ("Source", Grouping::Platform),
+        ("Playlist", Grouping::Playlist),
+    ];
+    let dates = dates.map(|(label, dates)| {
+        (
+            "dates",
+            label,
+            Filter {
+                dates,
+                ..Filter::default()
+            },
+        )
+    });
+    let grouping = grouping.map(|(label, grouping)| {
+        (
+            "grouping",
+            label,
+            Filter {
+                grouping,
+                ..Filter::default()
+            },
+        )
+    });
+    let saves = [
+        ("All", None),
+        ("Playlists", Some(true)),
+        ("Singles", Some(false)),
+    ];
+    let saves = saves.map(|(label, playlist)| {
+        (
+            "saves",
+            label,
+            Filter {
+                playlist,
+                ..Filter::default()
+            },
+        )
+    });
+    for (group, label, wanted) in dates.into_iter().chain(grouping).chain(saves) {
+        let mut runtime = open("library-filters", (1120.0, 760.0));
+        let mut library = Library::clone(&runtime.state.core.library);
+        library.filter = Filter::default();
+        hear(&mut runtime, Event::Library(library));
+        settle(&mut runtime);
+        let elements = runtime.elements();
+        let ours = |one: &&ElementInfo| {
+            one.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(&format!("{group}/")))
+        };
+        let line = elements
+            .iter()
+            .filter(ours)
+            .find(|one| {
+                let [x, y, width, height] = one.rect;
+                elements.iter().any(|text| {
+                    let [left, top, ..] = text.rect;
+                    text.text.as_deref() == Some(label)
+                        && (x..x + width).contains(&left)
+                        && (y..y + height).contains(&top)
+                })
+            })
+            .unwrap();
+        runtime.click(line.key.as_deref().unwrap());
+        let set = match &sent(&runtime)[..] {
+            [Msg::SetFilter(filter)] => filter.clone(),
+            [] => Filter::default(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(set, wanted, "{group}: {label}");
     }
 }
