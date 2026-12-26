@@ -10,8 +10,11 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/actions/**
+      - Cargo.toml
       - core/tool_rules.blood
+      - crates/rune/**
       - packaging/**
+      - xtask/src/core.rs
       - xtask/src/package/**
       - xtask/src/release.rs
 
@@ -199,7 +202,7 @@ jobs:
         with:
           name: release
           path: release
-      - name: Install, update from 0.5.3, start, remove
+      - name: Install, update from older versions, start, remove
         shell: bash
         run: ${{ matrix.test }}
 
