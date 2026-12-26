@@ -176,6 +176,39 @@ fn the_columns_of_the_qualities_are_aligned() {
     }
 }
 
+/// Large text in the smallest window leaves 507 by 373 points, and less is possible beside others.
+#[test]
+fn a_menu_stays_in_the_window_and_its_last_line_can_be_pressed() {
+    for (scene, menu, last) in [
+        ("queue-menu", "more/d0", "more/d0/4"),
+        ("library-filters", "filter", "grouping/3"),
+        ("download-exact", "exact", "exact/4"),
+    ] {
+        for size in [(507.0, 373.0), (480.0, 300.0), (760.0, 560.0)] {
+            let mut runtime = open(scene, size);
+            press(&mut runtime, Key::Escape);
+            runtime.update(|_, tx| tx.scroll_into_view(menu));
+            settle(&mut runtime);
+            runtime.click(menu);
+            settle(&mut runtime);
+            let list = by_key(&runtime, &format!("{menu}/list"));
+            let [x, y, width, height] = list.expect(scene).rect;
+            let inside = x >= 0.0 && x + width <= size.0 && y >= 0.0 && y + height <= size.1;
+            assert!(inside, "{scene} at {size:?}: {:?}", [x, y, width, height]);
+            runtime.update(|_, tx| tx.scroll_into_view(last));
+            settle(&mut runtime);
+            let [_, line, _, high] = by_key(&runtime, last).unwrap().rect;
+            assert!(
+                line >= y && line + high <= y + height,
+                "{scene} at {size:?}: the last is at {line}, the menu from {y} to {}",
+                y + height
+            );
+            runtime.click(last);
+            assert_eq!(sent(&runtime).len(), 1, "{scene} at {size:?}");
+        }
+    }
+}
+
 /// The foot of the page neither covers a menu nor takes what is pressed in it.
 #[test]
 fn a_menu_that_reaches_over_the_foot_can_be_pressed_there() {

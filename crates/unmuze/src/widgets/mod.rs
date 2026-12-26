@@ -24,7 +24,7 @@ pub(crate) use show::{
 };
 pub(crate) use switch::switch;
 
-use rune::{Align, Color, El, Side, TextStyle};
+use rune::{Align, Color, El, ScrollSpec, Side, TextStyle};
 use rusty_glass::material3::{Elevation, shape, state};
 
 use crate::app::State;
@@ -103,14 +103,24 @@ pub(crate) fn radio(el: El, label: &str, on: bool) -> El {
 /// Points between the edge of a menu and its lines.
 pub(crate) const AROUND: f32 = 4.0;
 
-/// What opens below the control `key` and is closed by a press beside it.
-pub(crate) fn popup(look: &Look, key: &str, align: Align) -> El {
+/// What opens at the control `key` and is closed by a press beside it: below it, or above where
+/// there is more room. What has no room in the window scrolls.
+pub(crate) fn popup(look: &Look, key: &str, align: Align, width: f32, inside: El) -> El {
     let panel = rune::col()
         .key(format!("{key}/list"))
-        .anchored(key, Side::Bottom, align, 4.0)
+        .anchored_fit(key, Side::Bottom, align, 4.0)
+        .w(width)
+        .padding(AROUND)
         .radius(corner::MENU)
         .raise()
-        .modal(true, |state: &mut State| state.menu = None);
+        .modal(true, |state: &mut State| state.menu = None)
+        .child(
+            inside
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec::default()),
+        );
     floating(panel, look, Elevation::Level2)
 }
 

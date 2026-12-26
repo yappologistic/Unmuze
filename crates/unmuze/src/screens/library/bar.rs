@@ -1,6 +1,6 @@
 //! What of the library is shown, and how.
 
-use rune::{Align, El, ScrollSpec};
+use rune::{Align, El};
 use unmuze_link::protocol::{DateRange, Filter, Grouping, Library, Mode, Msg, Platform};
 
 use super::super::more::{Action, more};
@@ -10,7 +10,7 @@ use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
-    Button, Kind, Segments, TextField, layer, line, popup, radio, radios, states,
+    AROUND, Button, Kind, MENUS, Segments, TextField, layer, line, popup, radio, radios, states,
 };
 
 /// The key of the search field.
@@ -235,9 +235,12 @@ fn menu(state: &State, look: &Look, library: &Library) -> El {
             .on_press(toggle)
             .expanded(open)
     };
-    rune::row()
-        .child(button)
-        .children(open.then(|| panel(look, library)))
+    let whole = rune::row().child(button);
+    if open {
+        whole.portal(MENUS, panel(look, library))
+    } else {
+        whole
+    }
 }
 
 fn panel(look: &Look, library: &Library) -> El {
@@ -289,21 +292,11 @@ fn panel(look: &Look, library: &Library) -> El {
         now.grouping,
         |filter, grouping| filter.grouping = grouping,
     ));
-    popup(look, MENU, Align::End)
-        .w((look.width - 32.0).min(376.0))
-        .max_h((look.height - 144.0).max(160.0))
+    let inside = rune::col().padding(16.0 - AROUND).gap(16.0).children(parts);
+    let width = (look.width - 32.0).min(376.0);
+    popup(look, MENU, Align::End, width, inside)
         .role("dialog")
         .label("Filter")
-        .child(
-            rune::col()
-                .w_full()
-                .shrink()
-                .min_h(0.0)
-                .padding(16.0)
-                .gap(16.0)
-                .scroll(ScrollSpec::default())
-                .children(parts),
-        )
 }
 
 /// One of a few, all of them in sight. The panel stays open, because what is asked for can be more

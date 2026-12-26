@@ -6,7 +6,7 @@ use rune::{Align, Color, El, Tx};
 use rusty_glass::material3::{shape, state};
 use unmuze_link::protocol::Choice;
 
-use super::{AROUND, layer, line, menu_line, popup, radio, radios, states};
+use super::{layer, line, menu_line, popup, radio, radios, states};
 use crate::app::State;
 use crate::icons;
 use crate::theme::{Look, corner};
@@ -250,7 +250,7 @@ impl<'a> Select<'a> {
         // One step above the cards, or its edge would be lost on them in the dark.
         let surface = look.raised();
         let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
-        let mut list = rune::col().w_full().role("listbox").focus_group();
+        let mut list = rune::col();
         for (index, choice) in self.choices.iter().enumerate() {
             let on = self.selected == Some(index);
             let fill = if on {
@@ -292,18 +292,11 @@ impl<'a> Select<'a> {
             }
             list = list.child(row);
         }
-        popup(look, &self.key, Align::Start)
-            .w(self.list_width())
+        popup(look, &self.key, Align::Start, self.list_width(), list)
             .max_h(TALLEST)
-            .padding(AROUND)
-            .child(
-                rune::col()
-                    .w_full()
-                    .shrink()
-                    .min_h(0.0)
-                    .scroll(rune::ScrollSpec::default())
-                    .child(list),
-            )
+            .role("listbox")
+            .label(&*self.label)
+            .focus_group()
     }
 }
 

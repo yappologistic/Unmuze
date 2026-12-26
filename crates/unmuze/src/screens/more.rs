@@ -6,7 +6,7 @@ use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{AROUND, Button, line, menu_line, popup};
+use crate::widgets::{Button, MENUS, line, menu_line, popup};
 
 const WIDTH: f32 = 224.0;
 
@@ -58,7 +58,7 @@ pub(super) fn more(
         .help("More");
     let whole = rune::row().child(button);
     if open {
-        whole.child(menu(look, key, actions))
+        whole.portal(MENUS, menu(look, key, actions))
     } else {
         whole
     }
@@ -82,10 +82,7 @@ fn menu(look: &Look, key: &str, actions: Vec<Action>) -> El {
             .child(line(action.label, type_scale::TEXT, ink).grow(1.0));
         if index == 0 { row.autofocus() } else { row }
     });
-    popup(look, key, Align::End)
-        .w(WIDTH)
-        .padding(AROUND)
+    popup(look, key, Align::End, WIDTH, rune::col().children(lines))
         .role("menu")
         .focus_group()
-        .children(lines)
 }
