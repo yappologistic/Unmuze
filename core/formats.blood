@@ -1,7 +1,7 @@
 /// What a download can be saved as: the presets, and the exact formats a source offers.
 namespace unmuze_core
 
-/// A source can list hundreds of formats. The best ones stay.
+/// A source can list hundreds of formats of a kind. The best ones stay.
 priv const MAX_FORMATS: u64 = 120
 
 priv const AUDIO_PRESETS: [(str, str, str); 6] = [
@@ -157,14 +157,14 @@ pub fn read_formats(item: std.json.DocNode, duration: Option<u64>) -> Formats {
     let .Some(list) = item.get("formats") else { return out }
     if !list.is_array() { return out }
     let left = list.len()
-    while left > 0 && out.audio.len() + out.video.len() < MAX_FORMATS {
+    while left > 0 {
         left -= 1
         let .Some(f) = list.at(left) else { break }
         let .Some(id) = clean_format_id(text_of(f, "format_id")) else { continue }
         match format_kind(f) {
-            .Some(.Audio) => out.audio.push(format_choice(f, id, .Audio))
-            .Some(.Video) => out.video.push(format_choice(f, id, .Video))
-            .None => {}
+            .Some(.Audio) if out.audio.len() < MAX_FORMATS => out.audio.push(format_choice(f, id, .Audio))
+            .Some(.Video) if out.video.len() < MAX_FORMATS => out.video.push(format_choice(f, id, .Video))
+            _ => {}
         }
     }
     out
