@@ -3,7 +3,7 @@ namespace unmuze_core
 /// The details of all presets of a mode, for a source of 200 seconds.
 priv fn details(mode: Mode, list: str, duration: Option<u64>) -> Vec<str> fails { std.json.Bad } {
     let doc = std.json.Doc.parse("{\"formats\":$list}")?
-    preset_rows(doc.root(), mode, duration).map { c => c.detail.clone() }
+    preset_rows(read_offers(doc.root()), mode, duration).map { c => c.detail.clone() }
 }
 
 const STREAMS: str = """

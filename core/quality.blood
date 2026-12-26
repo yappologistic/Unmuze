@@ -4,7 +4,7 @@ namespace unmuze_core
 
 /// One format of a source, with what the picks look at.
 @derive(std.Eq)
-priv struct Offer {
+pub struct Offer {
     ext: str
     codec: str
     has_video: bool
@@ -22,8 +22,7 @@ priv struct Offer {
 
 /// The presets of a mode with details that hold for this source. Where too little is known, the
 /// general words stay.
-pub fn preset_rows(item: std.json.DocNode, mode: Mode, duration: Option<u64>) -> Vec<Choice> {
-    let offers = read_offers(item)
+pub fn preset_rows(offers: Vec<Offer>, mode: Mode, duration: Option<u64>) -> Vec<Choice> {
     let seconds = std.num.min(duration ?? 0, 10_000_000).to_f64()
     let out = presets(mode)
     if mode == .Audio {
@@ -48,7 +47,7 @@ pub fn preset_rows(item: std.json.DocNode, mode: Mode, duration: Option<u64>) ->
 }
 
 /// Best first, like the exact formats.
-priv fn read_offers(item: std.json.DocNode) -> Vec<Offer> {
+pub fn read_offers(item: std.json.DocNode) -> Vec<Offer> {
     let out: Vec<Offer> = []
     let .Some(list) = item.get("formats") else { return out }
     if !list.is_array() { return out }
