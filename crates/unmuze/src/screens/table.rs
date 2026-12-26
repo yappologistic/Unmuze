@@ -62,39 +62,16 @@ pub(super) fn plain(label: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rune::{Cx, Env, Runtime};
-
+    use super::super::tests::widths;
     use super::super::{library, options, queue};
     use super::*;
-
-    /// How wide each of `words` is in the font of the figures.
-    fn widths(font: TextStyle, words: Vec<String>) -> Vec<f32> {
-        type Lines = (TextStyle, Vec<String>);
-        fn view((font, words): &Lines, _: &mut Cx<Lines>) -> El {
-            let lines = words
-                .iter()
-                .map(|word| line(&**word, figures(*font), Color::BLACK));
-            rune::col().items_start().children(lines)
-        }
-        let many = words.len();
-        let size = (400.0, 800.0);
-        let mut runtime = Runtime::new((font, words), view, size, Env::new(false, 1.0));
-        runtime.frame(0.0);
-        let texts = runtime
-            .elements()
-            .into_iter()
-            .filter(|element| element.text.is_some());
-        let widths: Vec<f32> = texts.map(|text| text.rect[2]).collect();
-        assert_eq!(widths.len(), many);
-        widths
-    }
 
     /// They would dance under each other while a download runs.
     #[test]
     fn every_figure_is_as_wide_as_any_other() {
         for font in [type_scale::SECOND, type_scale::META] {
             let widths = widths(
-                font,
+                figures(font),
                 (0..10).map(|figure| figure.to_string().repeat(8)).collect(),
             );
             assert!(
@@ -116,7 +93,7 @@ mod tests {
             (queue::RATE, "1023 KB/s"),
             (queue::RATE, "88:08:08 left"),
         ] {
-            let width = widths(type_scale::SECOND, vec![longest.into()])[0];
+            let width = widths(figures(type_scale::SECOND), vec![longest.into()])[0];
             assert!(width <= column, "{longest} is {width} wide in {column}");
         }
     }

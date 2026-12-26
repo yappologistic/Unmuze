@@ -1,6 +1,8 @@
 //! The pages as they are drawn, pressed and typed into.
 
-use rune::{ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime};
+use rune::{
+    Color, Cx, El, ElementInfo, Env, Key, KeyEvent, Mods, PhysicalInput, Runtime, TextStyle,
+};
 use unmuze_link::protocol::{
     DateRange, Draft, Event, Filter, Grouping, Mode, Msg, Progress, Status,
 };
@@ -13,6 +15,7 @@ use super::fixtures;
 use crate::app::{Page, State};
 use crate::bridge::Bridge;
 use crate::scenes;
+use crate::widgets::line;
 
 const SIZES: [(f32, f32); 3] = [(760.0, 560.0), (1120.0, 760.0), (1600.0, 1000.0)];
 
@@ -76,6 +79,23 @@ fn texts(runtime: &Runtime<State>) -> Vec<String> {
 fn by_key(runtime: &Runtime<State>, key: &str) -> Option<ElementInfo> {
     let mut elements = runtime.elements().into_iter();
     elements.find(|element| element.key.as_deref() == Some(key))
+}
+
+/// How wide each of `words` is where it has all the room it wants.
+pub(super) fn widths(font: TextStyle, words: Vec<String>) -> Vec<f32> {
+    type Lines = (TextStyle, Vec<String>);
+    fn view((font, words): &Lines, _: &mut Cx<Lines>) -> El {
+        let lines = words.iter().map(|word| line(&**word, *font, Color::BLACK));
+        rune::col().items_start().children(lines)
+    }
+    let many = words.len();
+    let mut runtime = Runtime::new((font, words), view, (400.0, 800.0), Env::new(false, 1.0));
+    runtime.frame(0.0);
+    let elements = runtime.elements().into_iter();
+    let texts = elements.filter(|element| element.text.is_some());
+    let widths: Vec<f32> = texts.map(|text| text.rect[2]).collect();
+    assert_eq!(widths.len(), many);
+    widths
 }
 
 #[test]

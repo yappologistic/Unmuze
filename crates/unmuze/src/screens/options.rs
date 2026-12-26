@@ -32,6 +32,8 @@ const LANGUAGES: [(&str, &str); 8] = [
 /// The columns of the form and of the qualities.
 pub(super) const LABEL: f32 = 72.0;
 const NAME: f32 = 92.0;
+/// The same beside a few general words, which need more room than figures.
+const SHORT: f32 = 76.0;
 const KIND: f32 = 48.0;
 pub(super) const SIZE: f32 = 96.0;
 
@@ -111,12 +113,16 @@ pub(super) fn offered(options: &Options) -> (Vec<Choice>, String) {
 pub(super) fn format(look: &Look, options: &Options) -> El {
     let exact = options.format.is_some();
     let (rows, now) = offered(options);
+    let measured = rows
+        .iter()
+        .any(|preset| facts(&preset.detail).size.is_some());
+    let name = if measured { NAME } else { SHORT };
     let list = radios(rune::col(), "Quality")
         .key("presets")
         .w_full()
         .children(rows.iter().map(|preset| {
             let on = !exact && preset.value == now;
-            quality(look, preset, on)
+            quality(look, preset, on, name)
         }));
     rune::col()
         .w_full()
@@ -160,7 +166,7 @@ fn facts(detail: &str) -> Facts<'_> {
 }
 
 /// One quality: its name and what one gets for it.
-fn quality(look: &Look, choice: &Choice, on: bool) -> El {
+fn quality(look: &Look, choice: &Choice, on: bool, name: f32) -> El {
     let scheme = &look.scheme;
     let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
     let value = choice.value.clone();
@@ -183,7 +189,7 @@ fn quality(look: &Look, choice: &Choice, on: bool) -> El {
             state.send(Msg::SetPreset { preset });
         })
         .child(dot)
-        .child(line(&*choice.label, type_scale::TEXT, ink).w(NAME))
+        .child(line(&*choice.label, type_scale::TEXT, ink).w(name))
         .child(
             line(good, type_scale::SECOND, quiet)
                 .min_w(0.0)
@@ -290,22 +296,31 @@ pub(super) fn folder(look: &Look, options: &Options, room: bool) -> El {
     field(look, "Folder", control)
 }
 
-/// What the extras are, or which of them are on.
+/// Which of the extras are on, or what there is to choose while none is.
 fn hint(options: &Options) -> String {
-    let set = [
-        options.format.is_some().then_some("exact format"),
-        options.split_chapters.then_some("chapters"),
-        (options.subtitles && options.subtitles_available).then_some("subtitles"),
+    let subtitles = options.subtitles_available;
+    let extras = [
+        (
+            "exact format",
+            !options.formats.is_empty(),
+            options.format.is_some(),
+        ),
+        ("chapters", true, options.split_chapters),
+        ("subtitles", subtitles, options.subtitles),
     ];
-    let set: Vec<&str> = set.into_iter().flatten().collect();
-    if !set.is_empty() {
-        return format!("On: {}", set.join(", "));
+    let there = extras.iter().filter(|(_, there, _)| *there);
+    let on: Vec<&str> = there
+        .clone()
+        .filter(|(.., on)| *on)
+        .map(|(name, ..)| *name)
+        .collect();
+    if !on.is_empty() {
+        return format!("On: {}", on.join(", "));
     }
-    if options.subtitles_available {
-        "Chapters, subtitles".to_owned()
-    } else {
-        "Chapters, exact format".to_owned()
-    }
+    let all = there.map(|(name, ..)| *name).collect::<Vec<_>>().join(", ");
+    let mut letters = all.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).collect()
 }
 
 /// A part of the form behind a row with its name and `detail`, which `turn` opens and closes.
@@ -606,18 +621,31 @@ mod tests {
 
     #[test]
     fn the_hint_beside_more_options_names_no_extra_that_is_not_there() {
-        for at in 0..16 {
+        for at in 0..32 {
             let on = |bit: u32| at & (1 << bit) != 0;
+            // One can only be chosen where there are some.
+            if on(0) && !on(4) {
+                continue;
+            }
             let options = Options {
                 format: on(0).then(|| "137".to_owned()),
                 split_chapters: on(1),
                 subtitles: on(2),
                 subtitles_available: on(3),
+                formats: on(4).then(|| plain("137", "1080p")).into_iter().collect(),
                 ..Options::default()
             };
             let hint = hint(&options);
-            assert!(on(3) || !hint.contains("subtitles"), "{hint}");
-            assert_eq!(hint.starts_with("On: "), on(0) || on(1) || on(2) && on(3));
+            let any = on(0) || on(1) || on(2) && on(3);
+            assert_eq!(hint.starts_with("On: "), any, "{hint}");
+            let named = |name: &str| hint.to_lowercase().contains(name);
+            assert_eq!(
+                named("exact format"),
+                if any { on(0) } else { on(4) },
+                "{hint}"
+            );
+            assert_eq!(named("chapters"), !any || on(1), "{hint}");
+            assert_eq!(named("subtitles"), on(3) && (!any || on(2)), "{hint}");
         }
     }
 

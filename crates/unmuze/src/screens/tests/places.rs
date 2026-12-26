@@ -3,6 +3,7 @@
 use crate::theme::ratio;
 
 use super::*;
+use crate::type_scale;
 
 #[test]
 fn the_side_stays_beside_the_page_while_downloads_run() {
@@ -36,6 +37,19 @@ fn a_narrow_window_cuts_no_button_and_no_word_of_its_own() {
 
     let runtime = open("queue", size);
     assert!(!texts(&runtime).iter().any(|text| text == "Downloading"));
+}
+
+/// The window is as narrow as this beside another one.
+#[test]
+fn what_is_said_of_a_quality_of_a_playlist_is_not_cut() {
+    let runtime = open("playlist", (1000.0, 700.0));
+    for words in ["MP3, plays everywhere", "WAV, uncompressed", "Chapters"] {
+        let elements = runtime.elements();
+        let shown = elements.iter().find(|el| el.text.as_deref() == Some(words));
+        let shown = shown.unwrap_or_else(|| panic!("no {words}")).rect[2];
+        let whole = widths(type_scale::SECOND, vec![words.into()])[0];
+        assert!(shown >= whole, "{words} is {whole} wide and has {shown}");
+    }
 }
 
 /// The choices about a playlist are longer than a small window, and stood over all of its items.
