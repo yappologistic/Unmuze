@@ -37,10 +37,7 @@ priv struct Version {
 /// One number as version numbers write it: digits, without a zero in front.
 priv fn read_number(text: str) -> Option<u64> {
     if text.is_empty() || text.len() > 9 || (text.len() > 1 && text.byte(0) == '0') { return .None }
-    for i in 0..text.len() {
-        if !std.text.is_ascii_digit(text.byte(i)) { return .None }
-    }
-    (try std.num.parse_u64(text)).ok()
+    if is_made_of(text, { b => std.text.is_ascii_digit(b) }) { (try std.num.parse_u64(text)).ok() } else { .None }
 }
 
 priv fn read_version_number(text: str) -> Option<Version> {

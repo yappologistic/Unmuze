@@ -240,12 +240,8 @@ pub fn sweep_work(dir: str, now: std.time.Timestamp) needs { std.sys.Fs } {
 }
 
 fn is_work_name(name: str) -> bool {
-    if !name.starts_with(WORK_PREFIX) || name.len() != WORK_PREFIX.len() + ID_LEN { return false }
-    for i in WORK_PREFIX.len()..name.len() {
-        let c = name.byte(i)
-        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
-    }
-    true
+    let id = std.text.strip_prefix(name, WORK_PREFIX) ?? ""
+    id.len() == ID_LEN && is_made_of(id) { c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }
 }
 
 const ID_LEN: u64 = 16

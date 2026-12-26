@@ -92,11 +92,8 @@ priv fn platform_default(all: std.json.DocNode, key: str, usual: PlatformDefault
 }
 
 priv fn normal_accent(text: str) -> str {
-    if text.len() != 7 || text.byte(0) != '#' { return ACCENT }
-    for i in 1..7 {
-        if !std.text.is_ascii_hexdigit(text.byte(i)) { return ACCENT }
-    }
-    std.text.ascii_lower_str(text)
+    let good = text.len() == 7 && text.byte(0) == '#' && is_made_of(text[1..]) { b => std.text.is_ascii_hexdigit(b) }
+    if good { std.text.ascii_lower_str(text) } else { ACCENT }
 }
 
 pub fn write_settings(s: Settings) -> str {

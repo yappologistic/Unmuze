@@ -16,6 +16,12 @@ pub fn or_empty(text: Option<str>) -> str {
     if text is .Some(t) { t.clone() } else { "" }
 }
 
+/// Whether each byte of `text` is one that `good` takes.
+pub fn is_made_of(text: str, good: u8 -> bool from { good }) -> bool {
+    for i in 0..text.len() { if !good(text.byte(i)) { return false } }
+    true
+}
+
 /// The number at `key`, if there is one that is finite.
 pub fn number_of(n: std.json.DocNode, key: str) -> Option<f64> {
     let .Some(v) = n.get(key) else { return .None }

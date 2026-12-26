@@ -145,7 +145,7 @@ priv fn format_choice(f: std.json.DocNode, id: str, kind: Mode) -> Choice {
     Choice { value: id.clone(), label, detail: joined([metrics, codecs], ". ") }
 }
 
-/// The exact formats of an item, best first. yt-dlp lists the best one last.
+/// The exact formats of an item, best first.
 pub fn read_formats(item: std.json.DocNode, duration: Option<u64>) -> Formats {
     let offers = read_offers(item)
     let out = Formats {
@@ -154,13 +154,8 @@ pub fn read_formats(item: std.json.DocNode, duration: Option<u64>) -> Formats {
         audio_presets: preset_rows(offers, .Audio, duration),
         video_presets: preset_rows(offers, .Video, duration),
     }
-    let .Some(list) = item.get("formats") else { return out }
-    if !list.is_array() { return out }
-    let left = list.len()
-    while left > 0 {
-        left -= 1
-        let .Some(f) = list.at(left) else { break }
-        let .Some(id) = clean_format_id(text_of(f, "format_id")) else { continue }
+    for_each_format(item) { f =>
+        let .Some(id) = clean_format_id(text_of(f, "format_id")) else { return }
         match format_kind(f) {
             .Some(.Audio) if out.audio.len() < MAX_FORMATS => out.audio.push(format_choice(f, id, .Audio))
             .Some(.Video) if out.video.len() < MAX_FORMATS => out.video.push(format_choice(f, id, .Video))

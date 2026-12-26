@@ -95,11 +95,8 @@ pub fn subtitle_name(stem: str, file: str) -> Option<str> {
     let rest = std.text.strip_prefix(file, "media.") catch { NotFound => return .None }
     if !rest.ends_with(".srt") { return .None }
     let language = rest[0..rest.len() - 4]
-    if language.is_empty() || language.len() > 40 { return .None }
-    for i in 0..language.len() {
-        let b = language.byte(i)
-        if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { return .None }
-    }
+    let good = is_made_of(language) { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }
+    if language.is_empty() || language.len() > 40 || !good { return .None }
     .Some("$stem.$language.srt")
 }
 

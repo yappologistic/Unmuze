@@ -164,12 +164,8 @@ pub fn size_limit(preset: str) -> Option<u64> {
 /// A format name with only the characters yt-dlp uses for them, so it cannot become an expression.
 pub fn clean_format_id(id: str) -> Option<str> {
     let name = id.trim()
-    if name.is_empty() || name.len() > 80 { return .None }
-    for i in 0..name.len() {
-        let b = name.byte(i)
-        if !std.text.is_ascii_alnum(b) && b != '.' && b != '_' && b != '-' { return .None }
-    }
-    .Some(name)
+    let good = is_made_of(name) { b => std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-' }
+    if name.is_empty() || name.len() > 80 || !good { .None } else { .Some(name) }
 }
 
 /// Languages as yt-dlp takes them: "en", "en,de", "en.*".

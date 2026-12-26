@@ -47,23 +47,25 @@ pub fn preset_rows(offers: Vec<Offer>, mode: Mode, duration: Option<u64>) -> Vec
     out
 }
 
+/// Best first: yt-dlp lists the best format last.
+pub fn for_each_format(item: std.json.DocNode, see: std.json.DocNode -> () from { see }) {
+    let .Some(list) = item.get("formats") else { return }
+    if !list.is_array() { return }
+    for i in 1..=list.len() { if list.at(list.len() - i) is .Some(f) { see(f) } }
+}
+
 /// Best first, like the exact formats.
 pub fn read_offers(item: std.json.DocNode) -> Vec<Offer> {
     let out: Vec<Offer> = []
-    let .Some(list) = item.get("formats") else { return out }
-    if !list.is_array() { return out }
-    let left = list.len()
     // Of sound, and of what has a picture.
     let kept: [u64; 2] = [0, 0]
-    while left > 0 {
-        left -= 1
-        let .Some(f) = list.at(left) else { break }
+    for_each_format(item) { f =>
         // A codec yt-dlp does not know may be there. Only "none" says that it is not.
         let has_video = text_of(f, "vcodec") != "none"
         let has_audio = text_of(f, "acodec") != "none"
-        if !has_video && !has_audio { continue }
+        if !has_video && !has_audio { return }
         let kind: u64 = if has_video { 1 } else { 0 }
-        if kept[kind] == MAX_FORMATS { continue }
+        if kept[kind] == MAX_FORMATS { return }
         kept[kind] += 1
         let exact = positive(f, "filesize") > 0.0
         let rate = if !has_video && positive(f, "abr") > 0.0 { positive(f, "abr") } else { positive(f, "tbr") }

@@ -101,14 +101,6 @@ priv fn segments(path: str) -> Vec<str> {
     path.split("/").filter { s => !s.is_empty() }
 }
 
-/// Whether a part of a path, which is never empty, is a number.
-priv fn is_digits(s: str) -> bool {
-    for i in 0..s.len() {
-        if !std.text.is_ascii_digit(s.byte(i)) { return false }
-    }
-    true
-}
-
 priv fn is_tiktok_video(host: str, path: str) -> bool {
     if host == "vm.tiktok.com" || host == "vt.tiktok.com" { return segments(path).len() > 0 }
     let low = std.text.ascii_lower_str(path)
@@ -137,10 +129,10 @@ priv fn is_twitter_post(path: str) -> bool {
     } else {
         return false
     }
-    if parts.len() <= id || !is_digits(parts[id]) { return false }
+    if parts.len() <= id || !is_made_of(parts[id], { b => std.text.is_ascii_digit(b) }) { return false }
     let rest = parts.len() - id - 1
     if rest == 0 { return true }
-    rest == 2 && (parts[id + 1] == "photo" || parts[id + 1] == "video") && is_digits(parts[id + 2])
+    rest == 2 && (parts[id + 1] == "photo" || parts[id + 1] == "video") && is_made_of(parts[id + 2]) { b => std.text.is_ascii_digit(b) }
 }
 
 /// The canonical address of a pin. A shared one has `/sent` after its number.
