@@ -17,8 +17,8 @@ use crate::backdrop::Cover;
 use crate::bridge::{Bridge, Incoming};
 use crate::navigation::place_key;
 use crate::palette::Palette;
-use crate::screens::Pages;
 use crate::screens::settings::{self, Section};
+use crate::screens::{Pages, queue};
 use crate::theme::{self, Around, Look};
 
 /// Seconds a message stays. One that asks for something stays longer.
@@ -442,6 +442,15 @@ impl State {
         }
         if let Some(Event::Notice(notice)) = self.core.apply(event) {
             self.notify(notice, tx);
+        }
+        if (self.ask.as_ref()).is_some_and(|ask| matches!(ask.then, Msg::CancelAll)) {
+            // They go on meanwhile, and some may have ended.
+            if self.core.queue.active > 0 {
+                queue::ask_to_stop(self);
+            } else {
+                self.ask = None;
+                tx.focus(place_key(self.page), tx.focus_visible());
+            }
         }
         changed
     }

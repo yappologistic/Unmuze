@@ -8,7 +8,7 @@ mod settings;
 use rune::render::cpu_boot::Scene;
 use rune::{A11yAuditRule, Env, Key, KeyEvent, Mods, Runtime};
 use unmuze_link::protocol::{
-    Event, Grouping, Msg, Notice, NoticeAction, Problem, Settings, SettingsPart, Status,
+    Event, Grouping, Msg, Notice, NoticeAction, Problem, Queue, Settings, SettingsPart, Status,
 };
 
 use crate::app::{Ask, Dead, Page, State};
@@ -354,6 +354,32 @@ fn nothing_stays_open_beside_a_core_that_stopped() {
     });
     assert!(window.state.ask.is_none() && window.state.menu.is_none());
     assert!(window.state.dead.is_some());
+}
+
+#[test]
+fn the_question_to_stop_goes_with_what_it_would_stop() {
+    let mut window = window(SIZES[0], false, fixtures::get("queue").unwrap());
+    window.click("cancel-all");
+    rest(&mut window);
+    assert!(says(&window, "Stop all 5 downloads?"));
+    let mut hear = |active, words| {
+        window.update(|state, tx| {
+            let mut queue = Queue::clone(&state.core.queue);
+            queue.active = active;
+            state.apply(Event::Queue(queue), tx);
+        });
+        rest(&mut window);
+        assert_eq!(says(&window, words), active > 0, "{active} run");
+    };
+    hear(2, "Stop all 2 downloads?");
+    hear(1, "Stop the download?");
+    hear(0, "Stop the download?");
+    assert!(window.state.ask.is_none());
+    let place = window
+        .elements()
+        .into_iter()
+        .find(|element| element.focused);
+    assert_eq!(place.unwrap().key.as_deref(), Some("places/1"));
 }
 
 /// Why Rune would leave the picture that the window shows now to the graphics driver. It paints the
