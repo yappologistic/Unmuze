@@ -53,13 +53,16 @@ the two programs. The setup, the MSI and the ZIP are put together from them on L
 cargo xtask package windows-installers <folder with both programs>
 ```
 
-`packaging/<system>/test` installs the finished packages, updates from 0.5.3 and starts the app.
+`packaging/<system>/test` installs the finished packages over older ones and starts the app.
 [Releasing](releasing.md) has the rest.
 
 ## Dependencies
 
 Each one needs a reason, and only the features that are used. Versions live in the root `Cargo.toml`.
-Rune and Rusty Glass are pinned to a commit; Rusty Glass names the same Rune commit, so the two move
-together. After a change, `cargo xtask notices` writes `THIRD_PARTY_NOTICES.md` again.
+Rune and Rusty Glass are pinned to a commit. Rusty Glass names the same Rune commit, so the two move
+together. Rune has its own manifest, `crates/rune/Cargo.toml`, with the list of its parts that the app
+uses. A part that is missing there often still compiles and then does nothing, so try what needs it.
+
+After a change, `cargo xtask notices` writes `THIRD_PARTY_NOTICES.md` again.
 
 yt-dlp and FFmpeg are pinned in `core/tool_rules.blood`, with a size and a SHA-256 for each system.

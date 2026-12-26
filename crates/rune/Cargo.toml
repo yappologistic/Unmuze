@@ -1,0 +1,67 @@
+# Rune, with only the parts that Unmuze uses.
+#
+# Rusty Glass asks for Rune with everything in it, and Cargo gives each crate the sum of what any
+# crate asks for: a second typeface, a video player, a spell checker, tools for developers. The
+# `[patch]` in the root manifest puts this crate where Rusty Glass names Rune, so the list below is
+# the whole list. It can go once Rusty Glass leaves Rune's defaults out itself.
+[package]
+name = "rune"
+# Higher than the version below, or Cargo would rather take the real one for Rusty Glass.
+version = "0.0.2"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies.real]
+package = "rune"
+version = "=0.0.1"
+# Rune is pre-release, so it is pinned. Rusty Glass names the same rev; the two move together.
+git = "https://github.com/anomalyco/rune"
+rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
+default-features = false
+features = [
+    # Screen readers, the clipboard, dialogs of the system, links and folders that open elsewhere.
+    "accessibility",
+    "dbus",
+    "desktop-shell",
+    "macos-standard-menus",
+    "native-file-dialog",
+    "x11",
+    # Text and the fields for it. Apple's fonts shape Arabic and others in their own way, and hints
+    # keep small letters sharp.
+    "aat",
+    "autohint",
+    "text-edit",
+    "text-full",
+    "text-selection",
+    "tt-hinting",
+    "virtual-list",
+    # The three kinds of picture that sites send, in the colours they were made in.
+    "icc",
+    "icons",
+    "jpeg",
+    "png",
+    "webp",
+    # A first frame before the graphics card is ready, or without one, and repaints of only what
+    # changed.
+    "cpu-boot",
+    "partial-damage",
+    "retained-paint",
+    # The glass has its own shaders.
+    "layer-effects",
+    "metal-backend",
+    "metal-wgsl-compiler",
+    "uber-shaders",
+    "wgsl-compiler",
+    # Where the window stood last is kept in Rune's own small file.
+    "json",
+]
+
+[features]
+# Pictures of the window on the command line, for `unmuze/snap`.
+tooling = ["real/tooling"]
+
+[lints]
+workspace = true
