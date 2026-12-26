@@ -279,7 +279,6 @@ impl<'a> Select<'a> {
                 .key(format!("{}/{index}", self.key))
                 .role("option")
                 .label(format!("{label} {detail}").trim_end())
-                .checked(on)
                 .focus_selected(on)
                 .on_press(move |state: &mut State, tx: &mut Tx| {
                     state.menu = None;

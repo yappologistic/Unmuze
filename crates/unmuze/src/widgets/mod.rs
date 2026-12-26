@@ -97,11 +97,10 @@ pub(crate) fn radios(el: El, label: &str) -> El {
     el.role("radiogroup").label(label).focus_group()
 }
 
-/// One of them, called `label`.
+/// One of them, called `label`. The one the arrows begin at is told to a screen reader as chosen.
 pub(crate) fn radio(el: El, label: &str, on: bool) -> El {
     el.role("radio")
         .label(label)
-        .checked(on)
         .focus_selected(on)
         .focusable(true)
 }
