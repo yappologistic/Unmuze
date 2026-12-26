@@ -249,6 +249,23 @@ test "errors of yt-dlp become words a person can use" {
     for r in rows { assert failure_from(r.0).message == r.1 && !failure_from(r.0).suggestion.is_empty() }
 }
 
+test "a file with a part missing is not a finished one" {
+    for mode in [Mode.Audio, Mode.Video] {
+        assert download_args(recipe(mode, "best"), "", "").contains("--abort-on-unavailable-fragments")
+    }
+    for said in [
+        "ERROR: \r[download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: fragment 4 not found, unable to continue",
+        "ERROR: \r[download] Got error: Downloaded 65536 bytes, expected 309364 bytes. Giving up after 10 retries",
+    ] { assert failure_from(said).message == "A part of the media could not be downloaded." }
+    let away = failure_from("ERROR: \r[download] Got error: [Errno 111] Connection refused. Giving up after 10 retries")
+    assert away.message == "The site could not be reached."
+}
+
+test "a failed conversion points at the free space" {
+    let p = failure_from("ERROR: Postprocessing: audio conversion failed: Conversion failed!")
+    assert p.message == "The file was downloaded but could not be converted." && p.suggestion.contains("free space")
+}
+
 test "every JavaScript program is offered to a yt-dlp that knows how" {
     let link = Link { url: "https://youtu.be/abc", platform: .YouTube, playlist: false, video: "" }
     for version in ["2025.11.12", "2025.11.12.232900", "2026.06.09"] {

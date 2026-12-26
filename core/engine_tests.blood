@@ -401,6 +401,15 @@ test "a file that was saved before the cancel arrived is not denied" {
     }
 }
 
+test "without a library nothing is written down" {
+    let w = new_world()
+    w.send(.SetSettings(Settings { keep_history: false, ..default_settings("/music") }))
+    w.queue_one()
+    w.settle()
+    assert w.e.rows[0].status == .Completed && w.e.rows[0].path is .Some(_)
+    assert w.e.records.is_empty() && w.library.total == 0 && !w.disk.contains(path_in("/data", "history.json"))
+}
+
 test "a program that ends after its cancel changes nothing" {
     let w = new_world()
     w.queue_one()
@@ -633,6 +642,16 @@ test "a copy that does not update itself opens the page" {
     assert !w.e.update.view.can_install
     w.send(.InstallUpdate)
     assert if w.calls[0].1 is .Open { target } { target == RELEASE_PAGE } else { false }
+}
+
+test "a new version found at the start is told, on whatever page" {
+    let w = bare_world()
+    w.answer(0, .Text { status: 200, body: RELEASE })
+    assert w.notices.len() == 1 && w.notices[0].message == "Unmuze 0.7.0 is ready"
+    // Who asks looks at the answer already.
+    w.send(.CheckUpdate)
+    w.answer(0, .Text { status: 200, body: RELEASE })
+    assert w.update.stage == .Available && w.notices.len() == 1
 }
 
 test "the first look for an update is silent about failure, the asked one is not" {

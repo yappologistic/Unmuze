@@ -90,6 +90,8 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
     add(mut args, ["--progress-template", "postprocess:unmuze-work %(progress.{status,postprocessor})j"])
     add(mut args, ["--print", "after_move:unmuze-file %(filepath)j"])
     add(mut args, ["-o", "media.%(ext)s"])
+    // Else it leaves out the parts it cannot get, and calls a file with holes a success.
+    args.push("--abort-on-unavailable-fragments")
     add_helpers(mut args, ffmpeg, version)
     if r.embed_metadata {
         add(mut args, ["--embed-metadata", "--parse-metadata", "%(uploader|)s:%(meta_artist)s"])
@@ -294,6 +296,10 @@ pub fn failure_from(stderr: str) -> Problem {
     if has_any(text, ["no space left", "not enough space", "disk full"]) {
         return problem("The disk is full.", "Free some space or choose another folder, then try again.")
     }
+    // The link was read, so an HTTP error in the same text is not about the link.
+    if has_any(text, ["unable to continue", "bytes, expected "]) {
+        return problem("A part of the media could not be downloaded.", "Check your internet connection and try again.")
+    }
     if has_any(text, [
         "login", "private", "forbidden", "http error 403", "cookies", "sign in", "sign-in", "age-restricted",
         "http error 429", "rate limit", "rate-limit", "too many requests",
@@ -313,7 +319,8 @@ pub fn failure_from(stderr: str) -> Problem {
         return missing_ffmpeg_problem()
     }
     if has_any(text, ["postprocessing:", "conversion failed"]) {
-        return problem("The file was downloaded but could not be converted.", "Try another preset, or refresh managed media tools in Settings.")
+        // yt-dlp keeps to itself that FFmpeg found the disk full.
+        return problem("The file was downloaded but could not be converted.", "Check the free space in the output folder. Then try another preset, or refresh managed media tools in Settings.")
     }
     if has_any(text, [
         "getaddrinfo", "name resolution", "name or service not known", "timed out", "connection refused",

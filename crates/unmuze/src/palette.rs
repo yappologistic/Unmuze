@@ -13,7 +13,7 @@ use crate::screens::queue;
 use crate::screens::settings::Section;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{floating, keycap, line, thumbnail};
+use crate::widgets::{LONGEST, floating, keycap, line, thumbnail};
 
 /// The key of the field.
 pub(crate) const FIELD: &str = "palette/field";
@@ -33,7 +33,7 @@ const CORNER: f32 = 14.0;
 /// the words: were they to follow the core, another one could slip under the mark.
 #[derive(Default)]
 pub(crate) struct Palette {
-    edit: TextEdit,
+    pub(crate) edit: TextEdit,
     found: Vec<Entry>,
     at: usize,
     /// Something had the keyboard before.
@@ -415,6 +415,7 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
         .child(
             rune::text_input(&palette.edit, type_scale::BODY_LARGE)
                 .single_line()
+                .max_len(LONGEST)
                 .key(FIELD)
                 .label("Paste a link, or search")
                 .placeholder("Paste a link, or search", quiet)
