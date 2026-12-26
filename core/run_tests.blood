@@ -236,8 +236,11 @@ test "chapters and subtitles arrive, bad output does no harm" {
         assert r.download("https://www.youtube.com/playlist?list=PLhole")
         assert r.expect({ e => if e is .Queue(q) { q.active == 0 } else { false } })
         assert r.last_queue().items.count { i => i.message == "Saved, but a part is missing at the source" } == 13
-        assert r.download("https://www.youtube.com/playlist?list=PLgone")
-        assert r.expect({ e => if e is .Queue(q) { q.items[0..12].all { i => i.message == NO_FOLDER } } else { false } })
+        // Windows holds on to a folder that a program works in, so no test can take it away there.
+        if !(std.os.target() is .Windows) {
+            assert r.download("https://www.youtube.com/playlist?list=PLgone")
+            assert r.expect({ e => if e is .Queue(q) { q.items[0..12].all { i => i.message == NO_FOLDER } } else { false } })
+        }
         let _ = close_core(move r)
         assert check_no_programs(home)
     }
