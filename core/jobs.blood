@@ -157,16 +157,25 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     let meter = Meter.new()
     let ran = run_yt_dlp(f, work, mut meter, f.info, back, on)
     let short = ran.end is .Done { code } && code != 0 && code != REJECTED && meter.file.is_empty() && !meter.broken
-    if short && !f.info.is_empty() {
+    let why = failure_from(ran.err, false)
+    let gaps = why == missing_part_problem()
+    if short && (gaps || (!f.info.is_empty() && why != unreachable_problem())) {
         // What the look-up found has expired, or this yt-dlp cannot use it. The link still works,
-        // and goes on with what has arrived.
+        // but it may lead to another file by now, so nothing of the first try is kept. What a site
+        // has lost for good is left out, and the queue says so.
+        remove_soon(work)
+        let _ = prepare_dirs(f.base, f.folder, f.work) catch { e => return .Failed(folder_problem(e)) }
         meter.begin_again()
-        ran = run_yt_dlp(f, work, mut meter, "", back, on)
+        let again = f.clone()
+        if gaps { again.args.push(WITH_GAPS.clone()) }
+        ran = run_yt_dlp(again, work, mut meter, "", back, on)
     }
     match ran.end {
         .Stopped => return .Stopped
         .NotStarted => return .Failed(missing_program_problem())
-        .TimedOut | .TooLarge => return .Failed(problem("The download took too long.", "Check your connection and try again."))
+        // Only `offline` ends the reading.
+        .TooLarge => return .Failed(unreachable_problem())
+        .TimedOut => return .Failed(problem("The download took too long.", "Check your connection and try again."))
         .Done { code } => {
             if code == REJECTED { return .Failed(live_problem()) }
             if code != 0 && !meter.has_file() { return .Failed(failure_from(ran.err, meter.broken)) }
@@ -176,9 +185,9 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     let bare = f.args.contains("--write-subs") && !(names_in(work).any { n => subtitle_name("", n) is .Some(_) })
     let path = place_files(work, dir, f.name, meter.file) catch {
         PlaceError.Nothing => return .Failed(problem("The download ended without a file.", "Try again, or choose another format."))
-        PlaceError.Refused => return .Failed(problem("The file could not be saved.", "Check the free space and your rights in the output folder."))
+        PlaceError.Refused => return .Failed(problem("The file could not be saved.", "Check the free space and your rights in that folder."))
     }
-    .Placed { path, note: if bare { "Saved, without subtitles" } else { "" } }
+    .Placed { path, note: if meter.gaps { "Saved, but a part is missing at the source" } else if bare { "Saved, without subtitles" } else { "" } }
 }
 
 /// Runs yt-dlp once in the work folder, from `info` or, without it, from the link.
@@ -200,7 +209,7 @@ fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.S
             }
         }
         if last is .Some(step) { let _ = back.send(.Report(.Moved { run: f.run, step: step.clone() })) }
-        true
+        !meter.offline
     }
     lines.finish() { line => let _ = meter.read(line) }
     ran
@@ -209,8 +218,8 @@ fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.S
 fn folder_problem(e: DirError) -> Problem {
     match e {
         // Another try saves to the same folder, so it is of no use to choose one in between.
-        .Missing => problem("The selected output folder is not available.", "Bring it back and try again, or look the link up again to choose another folder.")
-        .Refused => problem("The output folder cannot be written to.", "Check your rights there and try again, or look the link up again to choose another folder.")
-        .Outside => problem("The playlist folder would save outside the selected folder.", "Rename the folder of that name in there, then try again.")
+        .Missing => problem("The chosen folder is not available.", "Bring it back and try again, or look the link up again to choose another folder.")
+        .Refused => problem("The chosen folder cannot be written to.", "Check your rights there and try again, or look the link up again to choose another folder.")
+        .Outside => problem("The playlist folder would save outside the chosen folder.", "Rename the folder of that name in there, then try again.")
     }
 }

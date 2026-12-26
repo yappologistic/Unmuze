@@ -6,6 +6,8 @@ const MAX_FINISHED: u64 = 200
 const MAX_ACTIVE: u64 = 5_000
 /// The shortest time between two progress messages of one download.
 const STEP_NS: u64 = 100_000_000
+/// yt-dlp reports ten times a second while something arrives. After this long it hangs.
+const SILENCE: u64 = 8 * SECOND
 
 /// What the core knows about a row of the queue and the window does not. Rows and tasks have the
 /// same order.
@@ -19,6 +21,8 @@ pub struct Task {
     sent_ns: u64
     /// A step was held back and goes out when its time has come.
     unsent: bool
+    /// When it last said how far it is.
+    heard_ns: u64
     /// The `Tally.batch` that counts its end.
     batch: u64
 }
@@ -55,7 +59,7 @@ fn Engine.start_draft(mut e: Engine) {
     for plan in plans {
         let id = e.new_id()
         rows.push(waiting_row(id, plan))
-        tasks.push(Task { plan: plan.clone(), order: e.new_run(), run: 0, sent_ns: 0, unsent: false, batch: 0 })
+        tasks.push(Task { plan: plan.clone(), order: e.new_run(), run: 0, sent_ns: 0, unsent: false, heard_ns: 0, batch: 0 })
     }
     // Newest first. Inside a playlist its own order is kept.
     rows.append_move(std.mem.take(mut e.rows))
@@ -138,6 +142,7 @@ fn Engine.take_info(mut e: Engine, r: Recipe) -> str {
 fn Engine.moved(mut e: Engine, run: u64, step: Step) {
     let .Some(at) = e.tasks.find_index({ t => t.run == run }) else { return }
     if !is_running(step.status) || !is_running(e.rows[at].status) { return }
+    e.tasks[at].heard_ns = e.now.ns
     let turned = e.rows[at].status != step.status || e.rows[at].message != step.message
     let same = e.rows[at].fraction == step.fraction && e.rows[at].speed == step.speed && e.rows[at].eta == step.eta
     if same && !turned { return }
@@ -147,6 +152,22 @@ fn Engine.moved(mut e: Engine, run: u64, step: Step) {
     e.rows[at].speed = step.speed.clone()
     e.rows[at].eta = step.eta.clone()
     if turned || e.now.ns >= e.tasks[at].sent_ns + STEP_NS { e.send_progress(at) } else { e.tasks[at].unsent = true }
+}
+
+/// When to say that this download hangs, if it is loading and does not say so yet.
+fn Engine.silent_at(e: Engine, at: u64) -> Option<u64> {
+    if e.rows[at].status != .Downloading || e.rows[at].message == WAITING { return .None }
+    .Some(e.tasks[at].heard_ns + SILENCE)
+}
+
+fn Engine.note_silence(mut e: Engine) {
+    for i in 0..e.rows.len() {
+        if !(e.silent_at(i) is .Some(at) && e.now.ns >= at) { continue }
+        e.rows[i].message = WAITING
+        e.rows[i].speed = ""
+        e.rows[i].eta = ""
+        e.send_progress(i)
+    }
 }
 
 fn Engine.send_progress(mut e: Engine, at: u64) {

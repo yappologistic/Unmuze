@@ -47,6 +47,10 @@ pub struct Meter {
     step: str
     /// A step failed without which the file is not what was asked for.
     pub broken: bool
+    /// Nothing has arrived, and there is no way to the site: more tries would be of no use.
+    pub offline: bool
+    /// A piece of a stream was left out.
+    pub gaps: bool
     /// The name of the finished file, empty until yt-dlp has put it in place.
     pub file: str
 }
@@ -86,6 +90,9 @@ pub fn inspect_args(link: Link, ffmpeg: str, version: str) -> Vec<str> {
 /// That saves asking the site a second time.
 pub const INFO_ARGS: [str; 2] = ["--load-info-json", "-"]
 
+/// For a stream that lacks a piece at the source as well. Undoes what `download_args` says.
+pub const WITH_GAPS: str = "--skip-unavailable-fragments"
+
 /// How yt-dlp ends when `--break-match-filters` refuses the item.
 pub const REJECTED: i64 = 101
 
@@ -105,8 +112,10 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
     add(mut args, ["--ignore-errors"])
     // A look-up at one link refuses what is live, but an entry of a list is not known to be.
     add(mut args, ["--break-match-filters", "!is_live"])
+    // A piece of a stream that is left out would be a hole in a file that looks whole.
+    add(mut args, ["--abort-on-unavailable-fragments"])
     // Without a pause ten tries are over in a moment, and a connection that is away for some seconds
-    // ends the download, or leaves pieces of a stream out.
+    // ends the download.
     add(mut args, ["--retry-sleep", "exp=1:5", "--concurrent-fragments", "4"])
     add(mut args, ["--print", "before_dl:unmuze-plan %(requested_formats.:.{format_id,filesize,filesize_approx,tbr}|[])j"])
     add(mut args, [
@@ -161,6 +170,7 @@ priv fn video_selector(preset: str) -> str {
     }
 }
 
+/// The question mark takes a format of unknown height too, so that comes last.
 priv fn height_selector(h: str) -> str {
     "bv*[ext=mp4][height<=$h]+ba[ext=m4a]/b[ext=mp4][height<=$h]/bv*[height<=$h]+ba/b[height<=$h]/bv*[height<=?$h]+ba/b[height<=?$h]"
 }
@@ -191,17 +201,41 @@ pub fn clean_language(text: str) -> str {
 }
 
 pub fn Meter.new() -> Meter {
-    Meter { streams: [], fraction: 0.0, converting: false, step: "", broken: false, file: "" }
+    Meter { streams: [], fraction: 0.0, converting: false, step: "", broken: false, offline: false, gaps: false, file: "" }
 }
 
-/// Another run for the same download. What was reached stays, so that nothing moves back.
+/// Another run for the same download, from the start. The bar stays where it was until it is passed.
 pub fn Meter.begin_again(mut m: Meter) { m = Meter { fraction: m.fraction, ..Meter.new() } }
 
 /// Whether the file is there and is what was asked for, whatever yt-dlp says at the end.
 pub fn Meter.has_file(m: Meter) -> bool { !m.file.is_empty() && !m.broken }
 
+/// No machine answers there, or this one has no connection at all.
+priv const NO_WAY: [str; 8] = [
+    "getaddrinfo", "name resolution", "name or service not known", "failed to resolve",
+    "connection refused", "network is unreachable", "no route to host", "failed to establish",
+]
+/// The connection was there and broke.
+priv const CUT_OFF: [str; 9] = [
+    "timed out", "connection reset", "connection aborted", "connection broken", "remote end closed", "eof occurred",
+    "more expected", "did not get any data", "certificate verify failed",
+]
+
+/// yt-dlp could not load something and tries again after a pause.
+priv fn trouble_step(mut m: Meter, line: str) -> Option<Step> {
+    let text = std.text.ascii_lower_str(line)
+    if m.converting || !(has_any(text, NO_WAY) || has_any(text, CUT_OFF)) { return .None }
+    if m.fraction == 0.0 && has_any(text, NO_WAY) { m.offline = true }
+    .Some(Step { status: .Downloading, message: WAITING, fraction: m.fraction, speed: "", eta: "" })
+}
+
+/// What a download says that has heard nothing for a while.
+pub const WAITING: str = "Waiting for the connection"
+
 /// Reads one line of standard output. Most lines change nothing.
 pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
+    if line.starts_with("[download]") && line.contains(" Skipping fragment ") { m.gaps = true }
+    if line.contains("[download] Got error: ") { return trouble_step(mut m, line) }
     let space = line.find(" ") catch { NotFound => return .None }
     let word = line[0..space]
     if !word.starts_with("unmuze-") { return .None }
@@ -384,15 +418,12 @@ pub fn failure_from(stderr: str, broken: bool) -> Problem {
         return missing_ffmpeg_problem()
     }
     if broken {
-        return problem("The file was downloaded but could not be converted.", "Try another preset, or refresh managed media tools in Settings.")
+        return problem("The file was downloaded but could not be converted.", "Try another preset, or reinstall the media tools in Settings.")
     }
-    if has_any(text, [
-        "getaddrinfo", "name resolution", "name or service not known", "timed out", "connection refused",
-        "connection reset", "network is unreachable", "failed to resolve", "no route to host",
-        "failed to establish", "remote end closed", "http error 5",
-        "connection aborted", "more expected", "did not get any data", "certificate verify failed",
-    ]) {
-        return problem("The site could not be reached.", "Check your internet connection and try again.")
+    if has_any(text, NO_WAY) || has_any(text, CUT_OFF) || text.contains("http error 5") { return unreachable_problem() }
+    // Only the pieces of a stream are asked for again after such an answer, so it is one of them.
+    if has_any(text, ["not found, unable to continue", "got error: http error 404", "got error: http error 410"]) {
+        return missing_part_problem()
     }
     if has_any(text, [
         "video unavailable", "http error 404", "http error 410", "has been removed", "no longer available", "does not exist",
@@ -401,21 +432,29 @@ pub fn failure_from(stderr: str, broken: bool) -> Problem {
         return problem("This media is not available. It may have been removed.", "Open the URL in a browser to check that it still plays there.")
     }
     problem(
-        "yt-dlp could not read this URL. Update managed tools and try again.",
-        "Open Settings to refresh managed media tools, then retry the URL if it is public and permitted.",
+        "yt-dlp could not read this URL. Update the media tools and try again.",
+        "Open Settings to update the media tools, then retry the URL if it is public and permitted.",
     )
+}
+
+pub fn missing_part_problem() -> Problem {
+    problem("A part of this media is missing at the source.", "Try again later, or choose another format.")
+}
+
+pub fn unreachable_problem() -> Problem {
+    problem("The site could not be reached.", "Check your internet connection and try again.")
 }
 
 pub fn missing_program_problem() -> Problem {
     problem(
         "yt-dlp is missing or unavailable.",
-        "Install managed tools from Settings, or install yt-dlp manually and make sure it is on your PATH.",
+        "Install the media tools in Settings, or install yt-dlp manually and make sure it is on your PATH.",
     )
 }
 
 pub fn missing_ffmpeg_problem() -> Problem {
     problem(
         "FFmpeg is missing or unavailable.",
-        "Install managed tools from Settings, or install FFmpeg manually and make sure it is on your PATH.",
+        "Install the media tools in Settings, or install FFmpeg manually and make sure it is on your PATH.",
     )
 }

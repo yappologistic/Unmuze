@@ -123,8 +123,12 @@ fn finish(ending: str) needs { std.sys.Fs, std.sys.Stdio } {
     say("unmuze-file \"media.$ending\"")
 }
 
-/// `told` means that it knows the item from a look-up and has no link.
-fn fetch(link: str, told: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
+/// What a download that broke has left: a file, a finished sound, and pieces of a stream.
+const PIECES: [str; 5] = ["media.mp3.part", "media.f140.m4a", "media.f137.mp4.part", "media.f137.mp4.part-Frag7", "media.f137.mp4.ytdl"]
+
+/// `told` means that it knows the item from a look-up and has no link, `gaps` that pieces of a
+/// stream may be missing.
+fn fetch(link: str, told: bool, gaps: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
     match kind_of(after(link, "v=")) {
         "slow" => {
             let _ = try std.sys.write_text("media.$ending.part", "half")
@@ -152,14 +156,35 @@ fn fetch(link: str, told: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.S
             let _ = try std.sys.write_text("media.$ending.part", "half")
             return 1
         }
-        // The address stops working in the middle. Only what is there already can be gone on with.
+        // The address stops working in the middle, and the link leads to another file by then.
         "part" if told => {
             load(5, 1)
-            let _ = try std.sys.write_text("media.$ending.part", "half")
+            for leaf in PIECES { let _ = try std.sys.write_text(leaf, "half") }
             say("unmuze-work {\"status\":\"started\",\"postprocessor\":\"MetadataParser\"}")
+            std.sys.Stdio.eprintln("ERROR: unable to download video data: HTTP Error 403: Forbidden")
             return 1
         }
-        "part" => { if (try std.sys.Fs.stat("media.$ending.part")).is_err() { return 1 } }
+        "part" => { for leaf in PIECES { if (try std.sys.Fs.stat(leaf)).is_ok() { return 1 } } }
+        // A piece of the stream is gone at the source.
+        "hole" => {
+            load(5, 1)
+            if gaps {
+                say("[download] fragment not found Skipping fragment 5 ...")
+            } else {
+                std.sys.Stdio.eprintln("ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries")
+                return 1
+            }
+        }
+        // The connection breaks. Asking the link again would work, but takes as long once more.
+        "away" if told => {
+            load(5, 1)
+            std.sys.Stdio.eprintln("ERROR: [download] Got error: [Errno 104] Connection reset by peer. Giving up after 10 retries")
+            return 1
+        }
+        "none" => {
+            say("[download] Got error: HTTPSConnection(host='x', port=443): Failed to resolve 'x' ([Errno -2] Name or service not known). Retrying (1/10)...")
+            sit()
+        }
         "void" => {
             load(5, 1)
             return 0
@@ -219,6 +244,6 @@ pub fn main() -> u8 {
         let ending = "mp4"
         for i in 1..args.len() { if args[i - 1] == "--audio-format" { ending = args[i].clone() } }
         let told = args.contains("--load-info-json")
-        fetch(if told { link_in(read_all()) } else { link.to_owned() }, told, ending)
+        fetch(if told { link_in(read_all()) } else { link.to_owned() }, told, args.contains("--skip-unavailable-fragments"), ending)
     }
 }

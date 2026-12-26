@@ -22,6 +22,9 @@ on the `PATH`. A yt-dlp of your own must be 2025.11.12 or newer for this, and 20
 **No chapters or subtitles were saved.** The source has none, or did not hand the subtitles out: the
 queue says "Saved, without subtitles" then, and a second try later may get them.
 
+**"Saved, but a part is missing at the source".** The site has lost a piece of a stream. Unmuze saved
+the rest, with a gap in it. Another format may be whole.
+
 **The app does not start.** Ask it why, in a terminal:
 
 ```sh

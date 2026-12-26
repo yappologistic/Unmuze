@@ -51,6 +51,23 @@ test "a source that does not tell its height still has something for a limit, af
     for i in 0..choices.len() { assert choices[i].contains("[height<=?720]") == (i >= known) }
 }
 
+test "a download without a connection says so, and gives up where nothing has a chance" {
+    let gone = "[download] Got error: HTTPSConnection(host='x', port=443): Failed to establish a new connection: [Errno 111] Connection refused. Retrying (1/10)..."
+    let cut = "[download] Got error: 1048576 bytes read, 9437184 more expected. Retrying (1/10)..."
+    for r in [(gone, true), (cut, false)] {
+        let new = Meter.new()
+        assert new.read(r.0) is .Some(s) && s.message == WAITING && s.speed.is_empty()
+        assert new.offline == r.1
+        // One that has begun may get its connection back.
+        let begun = Meter.new()
+        let _ = begun.read("unmuze-load {\"id\":\"1\",\"at\":{\"status\":\"downloading\",\"downloaded_bytes\":5,\"total_bytes\":10}}")
+        assert begun.read(r.0) is .Some(s) && s.message == WAITING && s.fraction > 0.4 && !begun.offline
+    }
+    let other = Meter.new()
+    assert !other.gaps && other.read("[download] fragment not found; Skipping fragment 41 ...") is .None && other.gaps
+    assert other.read("[download] Got error: HTTP Error 404: Not Found. Retrying fragment 3 (1/10)...") is .None && !other.offline
+}
+
 test "an exact format is asked for by its name, if it is a name" {
     let r = Recipe { format: .Some("251"), ..recipe(.Audio, "audio-mp3") }
     assert has_pair(download_args(r, "", "2026.12.12"), "-f", "251/bestaudio/best")
@@ -79,7 +96,7 @@ test "every download reports on one stream and stays in its folder" {
     for mode in [Mode.Audio, Mode.Video] {
         let args = download_args(recipe(mode, "best"), "", "2026.12.12")
         // Without the second one, the lines about converting go to standard error and are lost.
-        for flag in ["--ignore-config", "--ignore-errors", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
+        for flag in ["--ignore-config", "--ignore-errors", "--abort-on-unavailable-fragments", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
         assert has_pair(args, "--retry-sleep", "exp=1:5") && has_pair(args, "--concurrent-fragments", "4") && has_pair(args, "--break-match-filters", "!is_live")
         assert has_pair(args, "-o", "media.%(ext)s") && has_pair(args, "--playlist-items", "1")
         for word in ["before_dl:unmuze-plan ", "download:unmuze-load ", "postprocess:unmuze-work ", "after_move:unmuze-file "] {
@@ -251,7 +268,7 @@ test "errors of yt-dlp become words a person can use" {
     let missing = "No downloadable video was found at this URL."
     let unknown = "yt-dlp could not read this URL. Update the media tools and try again."
     let gone = "This media is not available. It may have been removed."
-    let rows: [(str, str); 33] = [
+    let rows: [(str, str); 36] = [
         ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),
         ("ERROR: Sign in to confirm you are not a bot", access.clone()),
         ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", access.clone()),
@@ -282,6 +299,10 @@ test "errors of yt-dlp become words a person can use" {
         ("ERROR: [youtube] x: This live event will begin in a few moments.", "This media is not out yet."),
         ("ERROR: [download] Got error: 1048576 bytes read, 9437184 more expected. Giving up after 10 retries", "The site could not be reached."),
         ("ERROR: [youtube] x: Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate is not yet valid", "The site could not be reached."),
+        ("ERROR: fragment 5 not found, unable to continue", "A part of this media is missing at the source."),
+        // This is how it ends when more than one is loaded at once.
+        ("ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: Unable to download video: [Errno 2] No such file or directory: 'media.mp4.part-Frag33'", "A part of this media is missing at the source."),
+        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This media is not available. It may have been removed."),
         ("ERROR: [twitter] 1: Requested tweet is unavailable", gone.clone()),
         ("ERROR: [twitter] 1: Media #1 is not a video", missing.clone()),
         ("ERROR: [soundcloud] a/b: Unable to download webpage: HTTP Error 503: Service Unavailable", "The site could not be reached."),

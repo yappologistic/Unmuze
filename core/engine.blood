@@ -209,6 +209,7 @@ pub fn Engine.handle(mut e: Engine, move input: Input, now: Now) -> Vec<Effect> 
 pub fn Engine.tick(mut e: Engine, now: Now) -> Vec<Effect> {
     e.now = now
     e.end_late_calls()
+    e.note_silence()
     for i in 0..e.tasks.len() {
         if e.tasks[i].unsent && now.ns >= e.tasks[i].sent_ns + STEP_NS { e.send_progress(i) }
     }
@@ -228,6 +229,7 @@ pub fn Engine.due(e: Engine) -> Option<u64> {
     let first: u64 = std.u64.MAX
     for c in e.calls { first = std.num.min(first, c.until) }
     for t in e.tasks { if t.unsent { first = std.num.min(first, t.sent_ns + STEP_NS) } }
+    for i in 0..e.rows.len() { if e.silent_at(i) is .Some(at) { first = std.num.min(first, at) } }
     if e.tools.unsent { first = std.num.min(first, e.tools.sent_ns + STEP_NS) }
     if e.update.unsent { first = std.num.min(first, e.update.sent_ns + STEP_NS) }
     for s in [e.settings_save, e.history_save] {
