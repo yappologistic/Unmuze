@@ -405,7 +405,7 @@ fn the_field_at_the_top_opens_what_finds_everything() {
     }
 }
 
-fn scene_named(name: &str) -> fn(&mut State) {
+pub(super) fn scene_named(name: &str) -> fn(&mut State) {
     let scene = scenes::ALL.iter().find(|(own, _)| *own == name);
     scene.expect("a scene").1
 }
