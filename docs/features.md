@@ -78,7 +78,7 @@ turned off in the [settings](settings.md); what was in it before stays until you
 | Ctrl+F | search the library |
 | Ctrl+1 to Ctrl+5 | open a page |
 | Ctrl+, | open Settings |
-| Ctrl+B | fold or unfold the side |
+| Ctrl+B | fold or unfold the sidebar |
 | Ctrl+A | in a playlist: choose all items |
 | Shift+Click | in a playlist: choose all between two items |
 | Arrows, Return, Delete | in the library: choose a record, open it, remove it |

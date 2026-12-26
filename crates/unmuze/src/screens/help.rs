@@ -16,7 +16,7 @@ const KEYS: [(&str, &str); 12] = [
     ("Ctrl F", "Search the library"),
     ("Ctrl 1 to 5", "Open a page"),
     ("Ctrl ,", "Open Settings"),
-    ("Ctrl B", "Fold the side"),
+    ("Ctrl B", "Fold the sidebar"),
     ("Ctrl A", "Choose all of a playlist"),
     ("Shift Click", "Choose all between two items"),
     ("Delete", "Remove what is picked in the library"),

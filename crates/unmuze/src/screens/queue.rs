@@ -300,7 +300,8 @@ fn buttons(state: &State, look: &Look, item: &Download) -> El {
         let retry = deeds.button("retry", "Try again", Kind::Text, retry);
         (shown.child(retry), Vec::new())
     };
-    lines.extend([deeds.copy_link(), deeds.remove(|id| Msg::Remove { id })]);
+    let remove = deeds.line(&icons::X, "Remove from list", |id| Msg::Remove { id });
+    lines.extend([deeds.copy_link(), remove]);
     let more = more(state, look, &deeds.key("more"), &item.title, 0, lines);
     row.child(shown).child(more)
 }

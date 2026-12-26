@@ -303,7 +303,7 @@ fn Engine.sum_up(mut e: Engine, last: u64) {
     if t.failed == 1 && t.saved == 0 && e.rows[last].status == .Failed {
         return e.notice(.Error, message, e.rows[last].suggestion.clone(), .Some(place))
     }
-    e.notice(.Error, "${t.saved} saved, ${t.failed} failed", "The queue says why, and can try again.", .Some(place))
+    e.notice(.Error, "${t.saved} saved, ${t.failed} failed.", "The queue says why, and can try again.", .Some(place))
 }
 
 /// Runs at the end of a turn, so no row moves while the queue is walked.

@@ -75,7 +75,7 @@ pub(super) fn view(state: &State, look: &Look, now: &mut Settings) -> Vec<El> {
     let words = [
         "labels",
         "Names of the pages",
-        "Beside or below their signs",
+        "Beside or below their icons",
     ];
     let labels = toggle(look, now, words, |all| &mut all.appearance.labels);
     let accent = accent(state, look, &now.appearance.accent);
@@ -128,7 +128,7 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
     let detail = if field.invalid {
         "Write a colour as six digits, such as #2f7fc8."
     } else {
-        "What is on, progress and focus"
+        "Switches, progress and focus"
     };
     let field = field.el(|state| &mut state.settings.accent, type_accent, |_, _| {});
     let both = beside(12.0).child(swatches).child(field.w(108.0));

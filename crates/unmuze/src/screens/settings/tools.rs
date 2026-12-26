@@ -52,10 +52,13 @@ fn tool_row(look: &Look, tool: &Tool) -> El {
 }
 
 const GETS: &str = "Unmuze gets fixed versions and checks them before they run.";
+/// Of tools that Unmuze did not install.
+const FOUND: &str = "Unmuze's own may help when a link cannot be read.";
 
 /// What both tools are doing, and the one thing to do about them. Ready ones can be fetched anew,
 /// but not while a download is `using` them.
 fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
+    let own = now.items.iter().any(|tool| tool.source == "managed");
     let (title, detail) = match (&now.problem, &*now.message) {
         (Some(problem), _) => (&*problem.message, &*problem.suggestion),
         (None, "") => ("Not looked at yet", GETS),
@@ -63,6 +66,7 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
             let detail = "In use. They can be replaced after the downloads.";
             (message, detail)
         }
+        (None, message) if now.ready && !own => (message, FOUND),
         (None, message) => (message, GETS),
     };
     let mut buttons = beside(8.0).key("tools/deeds");
@@ -70,12 +74,11 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
         let cancel = Kind::Outlined.button(look, "tools/cancel", "Cancel");
         buttons = buttons.child(cancel.sends(Msg::CancelInstall));
     } else {
-        let any = |has: fn(&Tool) -> bool| now.items.iter().any(has);
         let (label, kind) = if !now.ready {
             ("Install", Kind::Filled)
-        } else if any(|tool| !tool.update.is_empty()) {
+        } else if now.items.iter().any(|tool| !tool.update.is_empty()) {
             ("Update", Kind::Filled)
-        } else if any(|tool| tool.source == "managed") {
+        } else if own {
             ("Reinstall", Kind::Outlined)
         } else {
             ("Install Unmuze's own", Kind::Outlined)

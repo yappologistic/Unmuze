@@ -209,6 +209,9 @@ fn tools_of_the_system_can_be_replaced_by_unmuzes_own() {
     };
     assert!(says("managed", "Reinstall"));
     assert!(says("system", "Install Unmuze's own"));
+    // What for is said only where there is a choice.
+    let why = "Unmuze's own may help when a link cannot be read.";
+    assert!(says("system", why) && !says("managed", why));
 }
 
 #[test]

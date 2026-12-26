@@ -489,7 +489,7 @@ test "when only the last one fails, the others still count" {
     w.queue_list()
     while downloads(w.jobs) > 1 || (w.e.rows.any { r => r.status == .Waiting }) { w.end_job(w.job({ j => j is .Download(_) }), 0) }
     w.end_job(w.job({ j => j is .Download(_) }), 1)
-    assert w.notices.len() == 1 && w.notices[0].message == "5 saved, 1 failed"
+    assert w.notices.len() == 1 && w.notices[0].message == "5 saved, 1 failed."
 }
 
 test "one message sums up a queue" {
@@ -500,7 +500,7 @@ test "one message sums up a queue" {
     w.queue_list()
     w.end_job(w.job({ j => j is .Download(_) }), 1)
     w.settle()
-    assert w.notices.len() == 2 && w.notices[1].message == "5 saved, 1 failed" && w.notices[1].tone == .Error
+    assert w.notices.len() == 2 && w.notices[1].message == "5 saved, 1 failed." && w.notices[1].tone == .Error
     let failed = w.queue.items.find_index({ d => d.status == .Failed }) ?? 0
     assert w.queue.items[failed].message == "It broke." && w.queue.items[failed].suggestion == "Try again."
     w.queue_list()

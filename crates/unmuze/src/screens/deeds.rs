@@ -81,10 +81,6 @@ impl<'a> Deeds<'a> {
     pub(super) fn copy_link(&self) -> Action {
         self.line(&icons::LINK, "Copy link", |id| Msg::CopySource { id })
     }
-
-    pub(super) fn remove(&self, msg: fn(String) -> Msg) -> Action {
-        self.line(&icons::X, "Remove from list", msg)
-    }
 }
 
 /// Makes the row or tile `key` do `act` with a double click or with Return, and say so.

@@ -382,7 +382,12 @@ fn menu(state: &State, look: &Look, deeds: &Deeds<'_>, record: &Record) -> El {
         let again = Action::new(&icons::ROTATE_CCW, "Get it again", use_again(record));
         lines.extend([deeds.copy_link(), again]);
     }
-    lines.push(deeds.remove(|id| Msg::RemoveRecord { id }));
+    let remove = if record.missing {
+        "Remove from list"
+    } else {
+        "Remove, keep the file"
+    };
+    lines.push(deeds.line(&icons::X, remove, |id| Msg::RemoveRecord { id }));
     let key = deeds.key("more");
     more(state, look, &key, &record.title, deeds.tab, lines)
 }

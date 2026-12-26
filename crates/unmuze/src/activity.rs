@@ -171,7 +171,7 @@ fn keys(page: Page, side: bool) -> [(&'static str, &'static str); 2] {
         Page::Download => [paste, ("Ctrl L", "Edit the link")],
         Page::Queue => [paste, ("Ctrl 3", "Library")],
         Page::Library => [("Ctrl F", "Search"), paste],
-        Page::Settings | Page::Help if side => [("Ctrl B", "Fold the side"), paste],
+        Page::Settings | Page::Help if side => [("Ctrl B", "Fold the sidebar"), paste],
         Page::Settings | Page::Help => [("Ctrl 1", "Download"), paste],
     }
 }
@@ -397,7 +397,7 @@ mod tests {
                         "Paste a link" => None,
                         "Edit the link" => Some(Command::Link),
                         "Search" => Some(Command::Search),
-                        "Fold the side" => Some(Command::Names),
+                        "Fold the sidebar" => Some(Command::Names),
                         name => Page::ALL
                             .into_iter()
                             .find(|page| page.name() == name)

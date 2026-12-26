@@ -31,9 +31,9 @@ pub(crate) fn title(look: &Look, cx: &mut Cx<State>, zoom: f32) -> El {
 fn bar(look: &Look, insets: ChromeInsets) -> El {
     let fold = look.has_rail().then(|| {
         let does = if look.labels {
-            "Fold the side"
+            "Fold the sidebar"
         } else {
-            "Unfold the side"
+            "Unfold the sidebar"
         };
         Button::sign(look, "fold", &icons::PANEL_LEFT, does)
             .on_press(|state: &mut State, tx: &mut Tx| {
