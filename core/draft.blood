@@ -34,27 +34,18 @@ pub struct DraftState {
 }
 
 /// One download that is ready to start. Kept for another try, and in `queue.json` for the next start.
-/// There, a field that comes with a later version needs a default.
 @derive(std.Json, std.Eq, std.Show)
 @std.Json(rename_all: "camelCase")
 pub struct Plan {
-    pub title: str
-    pub creator: str
-    pub thumbnail: str
-    pub duration: Option<u64>
-    pub platform: Platform
-    pub format_label: str
-    pub playlist_label: str
-    pub playlist_title: str
-    pub playlist_index: u64
-    pub playlist_total: u64
-    /// The folder that was chosen. It has to exist.
-    pub folder: str
-    /// A folder to make in it for a playlist, or empty.
+    /// What the library will keep, but for the file and the date.
+    pub saved: Saved
+    /// A folder to make in the chosen one for a playlist, or empty.
     pub subfolder: str
-    /// The name of the file without its ending.
-    pub name: str
-    pub recipe: Recipe
+    pub split_chapters: bool
+    pub subtitles: bool
+    pub subtitle_language: str
+    pub embed_metadata: bool
+    pub embed_thumbnail: bool
 }
 
 pub fn DraftState.new(s: Settings) -> DraftState {
@@ -258,12 +249,29 @@ priv fn DraftState.can_start(d: DraftState) -> bool {
     }
 }
 
-priv fn DraftState.recipe(d: DraftState, url: str, s: Settings) -> Recipe {
-    Recipe {
-        url: url.clone(),
-        mode: d.mode,
-        preset: d.preset.clone(),
-        format: d.format.clone(),
+/// The download of one entry, as the page stands.
+priv fn DraftState.plan(d: DraftState, e: ListEntry, platform: Platform, s: Settings) -> Plan {
+    Plan {
+        saved: Saved {
+            id: "",
+            url: .Some(e.url.clone()),
+            title: e.title.clone(),
+            creator: some_text(e.creator),
+            thumbnail: some_text(e.thumbnail),
+            duration: e.duration,
+            platform,
+            path: "",
+            mode: d.mode,
+            quality: .Some(d.preset.clone()),
+            file_name: .Some(item_name(s.file_name_pattern, e.title, e.creator)),
+            output_dir: some_text(d.output_dir.trim()),
+            selected_format_id: d.format.clone(),
+            playlist_title: .None,
+            playlist_index: .None,
+            playlist_total: .None,
+            completed_at: "",
+        },
+        subfolder: "",
         split_chapters: d.split_chapters,
         subtitles: d.subtitles && d.mode == .Video,
         subtitle_language: clean_language(d.subtitle_language),
@@ -274,56 +282,29 @@ priv fn DraftState.recipe(d: DraftState, url: str, s: Settings) -> Recipe {
 
 /// The downloads the page stands for, in the order of the playlist, without changing it.
 priv fn DraftState.plans(d: DraftState, s: Settings) -> Vec<Plan> {
-    let label = format_label(d.mode, d.preset, d.format)
-    let folder = d.output_dir.trim().clone()
     match d.stage {
         .Single { link, source, item } => {
             let typed = d.file_name.trim()
-            let name = if typed.is_empty() { item_name(s.file_name_pattern, item.title, item.creator) } else { clean_name(typed) }
-            let plan = Plan {
-                title: item.title.clone(),
-                creator: item.creator.clone(),
-                thumbnail: item.thumbnail.clone(),
-                duration: item.duration,
-                platform: link.platform,
-                format_label: label,
-                playlist_label: "",
-                playlist_title: "",
-                playlist_index: 0,
-                playlist_total: 0,
-                folder,
-                subfolder: "",
-                name,
-                recipe: d.recipe(source, s),
-            }
+            let i = item.clone()
+            let entry = ListEntry { id: "", url: source.clone(), title: i.title, creator: i.creator, thumbnail: i.thumbnail, duration: i.duration, index: 1 }
+            let plan = d.plan(entry, link.platform, s)
+            if !typed.is_empty() { plan.saved.file_name = .Some(clean_name(typed)) }
             [plan]
         }
         .Playlist { link, list } => {
             let title = list_title(list)
-            let subfolder = if d.playlist_folder { clean_name(title) } else { "" }
             let total = d.selected()
             let out: Vec<Plan> = []
             for i in 0..list.entries.len() {
                 if !d.chosen[i] { continue }
-                let e = list.entries[i].clone()
                 let position = out.len() + 1
-                let name = item_name(s.file_name_pattern, e.title, e.creator)
-                out.push(Plan {
-                    recipe: d.recipe(e.url, s),
-                    title: e.title,
-                    creator: e.creator,
-                    thumbnail: e.thumbnail,
-                    duration: e.duration,
-                    platform: link.platform,
-                    format_label: label.clone(),
-                    playlist_label: playlist_label(title, position, total),
-                    playlist_title: title.clone(),
-                    playlist_index: position,
-                    playlist_total: total,
-                    folder: folder.clone(),
-                    subfolder: subfolder.clone(),
-                    name: if s.playlist_numbers { playlist_name(name, position, total) } else { name },
-                })
+                let plan = d.plan(list.entries[i], link.platform, s)
+                plan.saved.playlist_title = .Some(title.clone())
+                plan.saved.playlist_index = .Some(position)
+                plan.saved.playlist_total = .Some(total)
+                if d.playlist_folder { plan.subfolder = clean_name(title) }
+                if s.playlist_numbers { plan.saved.file_name = .Some(playlist_name(or_empty(plan.saved.file_name), position, total)) }
+                out.push(plan)
             }
             out
         }

@@ -258,7 +258,10 @@ pub fn Engine.unsaved(e: Engine) -> Vec<(str, str)> {
 fn Engine.used_folders(e: Engine) -> Vec<str> {
     let all: Vec<str> = [e.settings.default_output_folder.clone()]
     for r in e.records { all.push(folder_of(r.path)) }
-    for t in e.tasks { all.push(if t.plan.subfolder.is_empty() { t.plan.folder.clone() } else { path_in(t.plan.folder, t.plan.subfolder) }) }
+    for t in e.tasks {
+        let folder = or_empty(t.plan.saved.output_dir)
+        all.push(if t.plan.subfolder.is_empty() { folder } else { path_in(folder, t.plan.subfolder) })
+    }
     let seen: Set<str> = Set.new()
     [dir.clone() for dir in all if !dir.is_empty() && seen.insert(dir.clone())]
 }
@@ -513,7 +516,7 @@ fn Engine.path_of(e: Engine, id: str) -> Option<str> {
 }
 
 fn Engine.source_of(e: Engine, id: str) -> Option<str> {
-    if e.row_of(id) is .Some(at) { return .Some(e.tasks[at].plan.recipe.url.clone()) }
+    if e.row_of(id) is .Some(at) { return e.tasks[at].plan.saved.url.clone() }
     for r in e.records { if r.id == id { return r.url.clone() } }
     .None
 }

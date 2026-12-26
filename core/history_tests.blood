@@ -66,10 +66,10 @@ test "a saved file never keeps more than the limit" {
 
 test "any record survives the file" (seed: u64, mut t: std.Tape) {
     let plan = test_plan(t.utf8(20), "")
-    plan.creator = t.utf8(10)
-    plan.playlist_title = t.utf8(4)
-    plan.playlist_index = 1
-    plan.playlist_total = 2
+    plan.saved.creator = some_text(t.utf8(10))
+    plan.saved.playlist_title = some_text(t.utf8(4))
+    plan.saved.playlist_index = .Some(1)
+    plan.saved.playlist_total = .Some(2)
     let r = saved_from(plan, "x", "/${t.utf8(30)}", t.uint_span(0, 4_000_000_000_000).to_i64())
     if r.title.is_empty() { r.title = "Untitled media" }
     let text = write_history([r.clone()])

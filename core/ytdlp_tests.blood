@@ -1,17 +1,17 @@
 namespace unmuze_core
 
-priv fn recipe(mode: Mode, preset: str) -> Recipe {
-    Recipe {
-        url: "https://youtu.be/abc",
-        mode,
-        preset: preset.clone(),
-        format: .None,
-        split_chapters: false,
-        subtitles: false,
-        subtitle_language: "en",
-        embed_metadata: false,
-        embed_thumbnail: false,
-    }
+priv fn recipe(mode: Mode, preset: str) -> Plan {
+    let p = Plan { embed_metadata: false, embed_thumbnail: false, ..test_plan("Song", "") }
+    p.saved.mode = mode
+    p.saved.quality = .Some(preset.clone())
+    p
+}
+
+/// The same with one exact format.
+priv fn exact(mode: Mode, preset: str, format: str) -> Plan {
+    let p = recipe(mode, preset)
+    p.saved.selected_format_id = .Some(format.clone())
+    p
 }
 
 /// `flag` is there and `value` follows it.
@@ -62,11 +62,11 @@ test "a download without a connection says so, and gives up where nothing has a 
 }
 
 test "an exact format is asked for by its name, if it is a name" {
-    let r = Recipe { format: .Some("251"), ..recipe(.Audio, "audio-mp3") }
+    let r = exact(.Audio, "audio-mp3", "251")
     assert has_pair(download_args(r, "", "2026.12.12"), "-f", "251/bestaudio/best")
-    let v = Recipe { format: .Some("137"), ..recipe(.Video, "best") }
+    let v = exact(.Video, "best", "137")
     assert has_pair(download_args(v, "", "2026.12.12"), "-f", "137+bestaudio/137/best")
-    let bad = Recipe { format: .Some("137+bestaudio"), ..recipe(.Audio, "best") }
+    let bad = exact(.Audio, "best", "137+bestaudio")
     assert has_pair(download_args(bad, "", "2026.12.12"), "-f", "bestaudio/best")
     assert clean_format_id(" ba-1.2_audio ") == .Some("ba-1.2_audio")
     for id in ["", "a b", "137+1", "best[height>1]", "a/b", "é", "a".repeat(81)] { assert clean_format_id(id) is .None }
@@ -75,13 +75,13 @@ test "an exact format is asked for by its name, if it is a name" {
 test "the switches of a download follow its recipe" {
     let none = download_args(recipe(.Video, "best"), "", "2026.12.12")
     for flag in ["--embed-metadata", "--embed-thumbnail", "--split-chapters", "--write-subs"] { assert !none.contains(flag) }
-    let all = Recipe { split_chapters: true, subtitles: true, subtitle_language: "en.*", embed_metadata: true, embed_thumbnail: true, ..recipe(.Video, "best") }
+    let all = Plan { split_chapters: true, subtitles: true, subtitle_language: "en.*", embed_metadata: true, embed_thumbnail: true, ..recipe(.Video, "best") }
     let args = download_args(all, "", "2026.12.12")
     for flag in ["--embed-metadata", "--embed-thumbnail", "--split-chapters", "--write-subs", "--write-auto-subs"] { assert args.contains(flag) }
     assert has_pair(args, "--sub-langs", "en.*") && has_pair(args, "--convert-subs", "srt")
     assert has_pair(args, "--parse-metadata", "%(uploader|)s:%(meta_artist)s")
     // Sound has no subtitles, and WAV has no picture.
-    let sound = download_args(Recipe { mode: .Audio, preset: "audio-wav", ..all }, "", "2026.12.12")
+    let sound = download_args(Plan { saved: recipe(.Audio, "audio-wav").saved, ..all }, "", "2026.12.12")
     assert !sound.contains("--write-subs") && !sound.contains("--embed-thumbnail") && sound.contains("--embed-metadata")
 }
 
@@ -109,7 +109,8 @@ test "languages keep only what yt-dlp takes" {
 test "a link is never an option, and nothing typed reaches a template" (seed: u64, mut t: std.Tape) {
     let url = t.utf8(40)
     let typed = t.utf8(40)
-    let r = Recipe { url: url.clone(), format: .Some(typed.clone()), subtitles: true, subtitle_language: typed, ..recipe(if t.bool() { .Audio } else { .Video }, t.utf8(10)) }
+    let r = Plan { subtitles: true, subtitle_language: typed.clone(), ..exact(if t.bool() { .Audio } else { .Video }, t.utf8(10), typed) }
+    r.saved.url = .Some(url.clone())
     assert link_args(url) == ["--", url]
     let args = download_args(r, "", "2026.12.12")
     assert !args.contains("--")

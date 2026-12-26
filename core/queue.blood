@@ -84,13 +84,28 @@ fn Engine.unfinished(e: Engine) -> Vec<Plan> {
 
 /// Reads `queue.json`. Names become paths and links go to yt-dlp, so both are made safe again.
 pub fn read_queue(text: str) -> Vec<Plan> fails { Damaged } {
-    let plans = std.json.decode<Vec<Plan>>(text) catch { _ => fail Damaged {} }
+    let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => fail Damaged {} }
+    let list = doc.root()
+    if !list.is_array() { fail Damaged {} }
     let out: Vec<Plan> = []
-    for p in plans {
+    let it = list.elems()
+    while it.next(list) is .Some(n) {
         if out.len() == MAX_ACTIVE { break }
-        let .Ok(link) = check_link(p.recipe.url) else { continue }
-        let subfolder = if p.subfolder.is_empty() { "" } else { clean_name(p.subfolder) }
-        out.push(Plan { name: clean_name(p.name), subfolder, recipe: Recipe { url: link.url, ..p.recipe.clone() }, ..p.clone() })
+        let .Some(record) = n.get("saved") else { fail Damaged {} }
+        let saved = read_record(record)
+        let .Ok(link) = check_link(or_empty(saved.url)) else { continue }
+        saved.url = .Some(link.url)
+        saved.file_name = .Some(clean_name(or_empty(saved.file_name)))
+        let subfolder = text_of(n, "subfolder")
+        out.push(Plan {
+            saved
+            subfolder: if subfolder.is_empty() { "" } else { clean_name(subfolder) }
+            split_chapters: bool_at(n, "splitChapters") ?? false
+            subtitles: bool_at(n, "subtitles") ?? false
+            subtitle_language: text_of(n, "subtitleLanguage")
+            embed_metadata: bool_at(n, "embedMetadata") ?? true
+            embed_thumbnail: bool_at(n, "embedThumbnail") ?? true
+        })
     }
     out
 }
@@ -146,22 +161,22 @@ fn Engine.launch(mut e: Engine, at: u64, slot: u64) {
         run
         slot
         program: e.tools.yt_dlp.clone()
-        args: download_args(plan.recipe, e.tools.ffmpeg, e.tools.yt_dlp_version)
-        url: plan.recipe.url.clone()
-        info: e.take_info(plan.recipe)
-        base: plan.folder
+        args: download_args(plan, e.tools.ffmpeg, e.tools.yt_dlp_version)
+        url: or_empty(plan.saved.url)
+        info: e.take_info(plan)
+        base: or_empty(plan.saved.output_dir)
         folder: plan.subfolder
-        name: plan.name
+        name: or_empty(plan.saved.file_name)
         work
     }))
 }
 
 /// What the look-up found out about this download, once: a second try starts from the link.
 /// Subtitles are not in it, for yt-dlp only looks for them when they are asked for.
-fn Engine.take_info(mut e: Engine, r: Recipe) -> str {
-    if !(e.info is .Some(i) && i.url == r.url) { return "" }
+fn Engine.take_info(mut e: Engine, p: Plan) -> str {
+    if !(e.info is .Some(i) && p.saved.url == .Some(i.url.clone())) { return "" }
     let .Some(i) = std.mem.replace(mut e.info, .None) else { return "" }
-    if r.subtitles || e.now.ns >= i.until { "" } else { i.text }
+    if p.subtitles || e.now.ns >= i.until { "" } else { i.text }
 }
 
 fn Engine.moved(mut e: Engine, run: u64, step: Step) {

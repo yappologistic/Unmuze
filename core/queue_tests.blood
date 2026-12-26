@@ -34,7 +34,7 @@ test "what did not finish comes back at the next start, in order" (seed: u64) {
     assert [t.plan.clone() for t in next.e.tasks] == [l.1.clone() for l in left]
     assert next.queue.items.all { i => i.status == .Waiting } && downloads(next.jobs) == 0
     next.end_job(next.job({ j => j is .FindTools { .. } }), 0)
-    assert next.fetch(next.job({ j => j is .Download(_) })).name == left[0].1.name
+    assert next.fetch(next.job({ j => j is .Download(_) })).name == or_empty(left[0].1.saved.file_name)
     next.settle()
     assert next.queue.items.all { i => i.status == .Completed } && (next.e.unsaved().all { f => f.0 != path_in("/data", "queue.json") })
 }
@@ -42,8 +42,10 @@ test "what did not finish comes back at the next start, in order" (seed: u64) {
 test "the folders of the library and of the kept queue are swept as well" {
     let e = Engine.new()
     let plan = test_plan("Song", "")
+    let usb = plan.clone()
+    usb.saved.output_dir = .Some("/usb")
     let there = saved_from(plan, "1", path_in(path_in("/films", "Trip"), "a.mp4"), 0)
-    let queue: Vec<Plan> = [Plan { folder: "/usb", ..plan.clone() }, Plan { folder: "/usb", subfolder: "Trip", ..plan.clone() }, plan]
+    let queue: Vec<Plan> = [usb.clone(), Plan { subfolder: "Trip", ..usb }, plan]
     let out = e.start(Start { hello: hello(), settings: default_settings("/music"), records: [there.clone(), there], queue, problems: [], salt: 1 }, Now { ns: 1, ms: 1 })
     let found: Vec<str> = []
     for x in out { if x is .Run(.Sweep { dirs, .. }) { found = dirs.clone() } }
@@ -51,18 +53,23 @@ test "the folders of the library and of the kept queue are swept as well" {
     assert found == [path_in("/films", "Trip"), "/music", "/usb", path_in("/usb", "Trip")]
 }
 
+priv fn plan_of(url: str, name: str, subfolder: str) -> Plan {
+    let p = Plan { subfolder: subfolder.clone(), ..test_plan(name, "") }
+    p.saved.url = .Some(url.clone())
+    p
+}
+
 test "a queue that was changed by hand cannot leave its folder or start anything else" {
-    let plan = test_plan("Song", "")
-    let good = Plan { recipe: Recipe { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", ..plan.recipe.clone() }, ..plan }
-    let bad = Plan { name: "../../.bashrc", subfolder: "/etc/../x", ..good.clone() }
-    let odd = [Plan { recipe: Recipe { url: u.clone(), ..good.recipe.clone() }, ..good.clone() } for u in ["--exec=rm", "file:///etc/passwd", "https://example.com/a.mp4", ""]]
+    let good = plan_of("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "Song", "")
+    let bad = plan_of("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "../../.bashrc", "/etc/../x")
+    let odd = [plan_of(u, "Song", "") for u in ["--exec=rm", "file:///etc/passwd", "https://example.com/a.mp4", ""]]
     let all: Vec<Plan> = [bad.clone()]
     all.append_move(move odd)
     all.push(good.clone())
     let read = read_queue(std.json.encode(all))?
     assert read.len() == 2 && read[1] == good
-    assert read[0].name == clean_name(bad.name) && read[0].subfolder == clean_name(bad.subfolder)
-    assert !read[0].name.contains("/") && !read[0].subfolder.contains("/") && !read[0].subfolder.starts_with(".")
+    assert read[0].saved.file_name == .Some(clean_name("../../.bashrc")) && read[0].subfolder == clean_name(bad.subfolder)
+    assert !or_empty(read[0].saved.file_name).contains("/") && !read[0].subfolder.contains("/") && !read[0].subfolder.starts_with(".")
     for text in ["", "{}", "[1]", "[{\"title\":\"x\"}]", "[{"] { assert (try read_queue(text)).is_err() }
     assert read_queue(std.json.encode(Vec.filled(MAX_ACTIVE + 3, good)))?.len() == MAX_ACTIVE
 }

@@ -5,21 +5,6 @@ namespace unmuze_core
 /// Longer playlists are cut here. Channels and mixes can go on without an end.
 pub const MAX_ENTRIES: u64 = 5000
 
-/// Everything yt-dlp has to know about one download. Kept as its `Plan` is.
-@derive(std.Json, std.Eq, std.Show)
-@std.Json(rename_all: "camelCase")
-pub struct Recipe {
-    pub url: str
-    pub mode: Mode
-    pub preset: str
-    pub format: Option<str>
-    pub split_chapters: bool
-    pub subtitles: bool
-    pub subtitle_language: str
-    pub embed_metadata: bool
-    pub embed_thumbnail: bool
-}
-
 /// What to show after a line of output.
 @derive(std.Eq, std.Show)
 pub struct Step {
@@ -103,8 +88,10 @@ pub fn link_args(url: str) -> [str; 2] { ["--", url.clone()] }
 /// Downloads one item into the folder the program is started in, as `media.<ending>`, with
 /// chapters as `part 001 Title.<ending>` and subtitles as `media.<language>.srt`. The folder and
 /// the final name are left out on purpose: yt-dlp expands `$HOME`, `%PATH%` and `~` in them.
-pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
+pub fn download_args(r: Plan, ffmpeg: str, version: str) -> Vec<str> {
     let args: Vec<str> = []
+    let preset = or_empty(r.saved.quality)
+    let mode = r.saved.mode
     // `--print` alone would send half of the lines to standard error.
     add(mut args, ["--ignore-config", "--no-quiet", "--no-warnings", "--newline", "--progress", "--progress-delta", "0.1"])
     add(mut args, ["--no-playlist", "--playlist-items", "1", "--no-overwrites"])
@@ -131,25 +118,25 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
         add(mut args, ["--embed-metadata", "--parse-metadata", "%(uploader|)s:%(meta_artist)s"])
     }
     // WAV files have no place for a picture, and yt-dlp would call the whole download failed.
-    if r.embed_thumbnail && preset_extension(r.preset, r.mode) != "wav" {
+    if r.embed_thumbnail && preset_extension(preset, mode) != "wav" {
         add(mut args, ["--embed-thumbnail", "--convert-thumbnails", "jpg"])
     }
     if r.split_chapters {
         add(mut args, ["--split-chapters", "-o", "chapter:part %(section_number)03d %(section_title).80B.%(ext)s"])
     }
-    let format = if r.format is .Some(id) { clean_format_id(id) } else { Option<str>.None }
-    match r.mode {
+    let format = if r.saved.selected_format_id is .Some(id) { clean_format_id(id) } else { Option<str>.None }
+    match mode {
         .Audio => {
             // The small file takes sound that is AAC already. Made from another, it would be larger.
             let source = if format is .Some(id) {
                 "$id/bestaudio/best"
-            } else if r.preset == "balanced" {
+            } else if preset == "balanced" {
                 "ba[acodec^=aac]/ba[acodec^=mp4a.40.]/bestaudio/best"
             } else {
                 "bestaudio/best"
             }
-            let quality = if r.preset == "balanced" { "5" } else { "0" }
-            add(mut args, ["-f", source, "-x", "--audio-format", preset_extension(r.preset, r.mode), "--audio-quality", quality])
+            let quality = if preset == "balanced" { "5" } else { "0" }
+            add(mut args, ["-f", source, "-x", "--audio-format", preset_extension(preset, mode), "--audio-quality", quality])
         }
         .Video => {
             if r.subtitles {
@@ -157,7 +144,7 @@ pub fn download_args(r: Recipe, ffmpeg: str, version: str) -> Vec<str> {
                 add(mut args, ["--sub-format", "srt/best", "--convert-subs", "srt"])
             }
             // The largest up to the limit, or else the smallest above it.
-            if size_limit(r.preset) is .Some(side) { add(mut args, ["-S", "res:$side"]) }
+            if size_limit(preset) is .Some(side) { add(mut args, ["-S", "res:$side"]) }
             let source = if format is .Some(id) { "$id+bestaudio/$id/best" } else { "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b" }
             add(mut args, ["-f", source, "--merge-output-format", "mp4"])
         }

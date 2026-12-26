@@ -151,7 +151,7 @@ priv fn default_over(old: PlatformDefault, saved: Option<std.json.DocNode>) -> P
 
 priv fn str_at(n: std.json.DocNode, key: str) -> Option<str> { n.get(key)?.as_str() }
 
-priv fn bool_at(n: std.json.DocNode, key: str) -> Option<bool> { n.get(key)?.as_bool() }
+pub fn bool_at(n: std.json.DocNode, key: str) -> Option<bool> { n.get(key)?.as_bool() }
 
 priv fn whole_at(n: std.json.DocNode, key: str) -> Option<u64> { n.get(key)?.as_u64() }
 

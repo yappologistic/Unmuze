@@ -30,14 +30,15 @@ pub fn status_message(s: Status) -> str {
 
 /// The row of a download that has just been queued.
 pub fn waiting_row(id: str, plan: Plan) -> Download {
+    let s = plan.saved.clone()
     Download {
         id: id.clone(),
-        title: plan.title.clone(),
-        creator: plan.creator.clone(),
-        thumbnail: plan.thumbnail.clone(),
-        mode: plan.recipe.mode,
-        format_label: plan.format_label.clone(),
-        playlist_label: plan.playlist_label.clone(),
+        title: s.title.clone(),
+        creator: or_empty(s.creator),
+        thumbnail: or_empty(s.thumbnail),
+        mode: s.mode,
+        format_label: format_label(s.mode, or_empty(s.quality), s.selected_format_id),
+        playlist_label: playlist_label(s),
         status: .Waiting,
         message: status_message(.Waiting),
         suggestion: "",

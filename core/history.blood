@@ -31,7 +31,7 @@ pub struct Saved {
 pub const PLATFORMS: [Platform; 8] = [.YouTube, .SoundCloud, .TikTok, .Instagram, .Twitter, .Pinterest, .Spotify, .Unsupported]
 
 /// Text that is there, or nothing: 0.5 wrote both `null` and "".
-priv fn some_text(text: str) -> Option<str> {
+pub fn some_text(text: str) -> Option<str> {
     if text.is_empty() { .None } else { .Some(text.clone()) }
 }
 
@@ -40,20 +40,17 @@ priv fn some_count(n: std.json.DocNode, key: str) -> Option<u64> {
     if x < 1.0 { .None } else { .Some((x + 0.5).to_u64()) }
 }
 
-priv fn read_record(n: std.json.DocNode) -> Option<Saved> {
-    let id = text_of(n, "id")
-    let path = text_of(n, "path")
-    if id.is_empty() || path.is_empty() { return .None }
+pub fn read_record(n: std.json.DocNode) -> Saved {
     let title = text_of(n, "title")
-    .Some(Saved {
-        id,
+    Saved {
+        id: text_of(n, "id"),
         url: some_text(text_of(n, "url")),
         title: if title.is_empty() { "Untitled media" } else { title },
         creator: some_text(text_of(n, "creator")),
         thumbnail: some_text(text_of(n, "thumbnail")),
         duration: some_count(n, "duration"),
         platform: named(text_of(n, "platform"), PLATFORMS) ?? .Unsupported,
-        path,
+        path: text_of(n, "path"),
         mode: if text_of(n, "mode") == "video" { .Video } else { .Audio },
         quality: some_text(text_of(n, "quality")),
         file_name: some_text(text_of(n, "fileName")),
@@ -63,7 +60,7 @@ priv fn read_record(n: std.json.DocNode) -> Option<Saved> {
         playlist_index: some_count(n, "playlistIndex"),
         playlist_total: some_count(n, "playlistTotal"),
         completed_at: text_of(n, "completedAt"),
-    })
+    }
 }
 
 /// Reads `history.json`. A record without an id or a path is left out, and the others stay.
@@ -75,7 +72,8 @@ pub fn read_history(text: str) -> Vec<Saved> fails { Damaged } {
     let it = list.elems()
     while it.next(list) is .Some(n) {
         if out.len() == MAX_RECORDS { break }
-        let .Some(record) = read_record(n) else { continue }
+        let record = read_record(n)
+        if record.id.is_empty() || record.path.is_empty() { continue }
         if !(out.any { r => r.id == record.id }) { out.push(record) }
     }
     out
@@ -98,26 +96,7 @@ pub fn remember(mut records: Vec<Saved>, move record: Saved) {
 
 /// The record of a download that is done.
 pub fn saved_from(plan: Plan, id: str, path: str, now_ms: i64) -> Saved {
-    let listed = !plan.playlist_title.is_empty()
-    Saved {
-        id: id.clone(),
-        url: .Some(plan.recipe.url.clone()),
-        title: plan.title.clone(),
-        creator: some_text(plan.creator),
-        thumbnail: some_text(plan.thumbnail),
-        duration: plan.duration,
-        platform: plan.platform,
-        path: path.clone(),
-        mode: plan.recipe.mode,
-        quality: .Some(plan.recipe.preset.clone()),
-        file_name: some_text(plan.name),
-        output_dir: some_text(plan.folder),
-        selected_format_id: plan.recipe.format.clone(),
-        playlist_title: some_text(plan.playlist_title),
-        playlist_index: if listed { .Some(plan.playlist_index) } else { .None },
-        playlist_total: if listed { .Some(plan.playlist_total) } else { .None },
-        completed_at: iso_time(now_ms),
-    }
+    Saved { id: id.clone(), path: path.clone(), completed_at: iso_time(now_ms), ..plan.saved.clone() }
 }
 
 /// "2026-06-18T06:41:23.378Z", as 0.5 wrote it.
@@ -185,10 +164,10 @@ priv fn matches_query(record: Saved, words: Vec<str>) -> bool {
 }
 
 /// "Road trip · 3 of 12", or empty.
-pub fn playlist_label(title: str, index: u64, total: u64) -> str {
-    if title.is_empty() { return "" }
-    if index == 0 || total == 0 { return title.clone() }
-    "$title · $index of $total"
+pub fn playlist_label(r: Saved) -> str {
+    let title = or_empty(r.playlist_title)
+    if !title.is_empty() && r.playlist_index is .Some(index) && r.playlist_total is .Some(total) { title.push(" · $index of $total") }
+    title
 }
 
 pub fn count_label(n: u64, one: str) -> str {
@@ -204,7 +183,7 @@ priv fn row_of(record: Saved, at: Option<Local>, today: i64, missing: Set<str>) 
         duration: duration_label(record.duration),
         mode: record.mode,
         format_label: format_label(record.mode, or_empty(record.quality), record.selected_format_id),
-        playlist_label: playlist_label(or_empty(record.playlist_title), record.playlist_index ?? 0, record.playlist_total ?? 0),
+        playlist_label: playlist_label(record),
         saved_label: saved_label(at, today),
         missing: missing.contains(record.path),
         has_source: record.url is .Some(_),
