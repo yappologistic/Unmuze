@@ -443,6 +443,11 @@ pub fn missing_program_problem() -> Problem {
     )
 }
 
+/// The same for a link that is looked up. Nobody has to come back to it.
+pub fn no_look_problem() -> Problem {
+    problem("yt-dlp is missing.", "This link is looked up as soon as the tools are there.")
+}
+
 pub fn missing_ffmpeg_problem() -> Problem {
     problem(
         "FFmpeg is missing.",

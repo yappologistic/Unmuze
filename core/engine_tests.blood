@@ -624,7 +624,7 @@ test "downloads wait for the look at the tools, and fail when there are none" {
     w.send(.Inspect)
     assert !(w.jobs.any { j => j is .Inspect { .. } })
     w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-    assert w.e.draft.view().problem == .Some(missing_program_problem())
+    assert w.e.draft.view().problem == .Some(no_look_problem())
 }
 
 test "the same link typed again during its look-up does not lose the answer" {

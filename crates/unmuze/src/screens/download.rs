@@ -145,7 +145,7 @@ fn start(state: &State, look: &Look, draft: &Draft) -> El {
         .child(match &draft.problem {
             // Only what was asked for and went wrong. While a link is typed one line is enough.
             Some(problem) if draft.can_inspect || draft.stage == DraftStage::Blocked => {
-                trouble(look, draft, problem)
+                trouble(look, draft, problem, missing)
             }
             _ => said(state, look, draft),
         })
@@ -211,8 +211,9 @@ fn went(look: &Look, row: El, sent: &Sent) -> El {
         .child(show.mr(-TEXT_PAD))
 }
 
-/// Why a link leads to nothing, and what to do about it.
-fn trouble(look: &Look, draft: &Draft, problem: &Problem) -> El {
+/// Why a link leads to nothing, and what to do about it. While the tools are `missing` that is above
+/// it on the page: no other try helps before.
+fn trouble(look: &Look, draft: &Draft, problem: &Problem, missing: bool) -> El {
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
     let again = draft.can_inspect.then(|| {
@@ -227,12 +228,13 @@ fn trouble(look: &Look, draft: &Draft, problem: &Problem) -> El {
         .mt(14.0)
         .gap(8.0)
         .flex_wrap()
-        .children(again);
+        .children(again)
+        .child(another.on_press(clear));
     let both = rest(rune::col())
         .gap(2.0)
         .child(message)
         .children((!problem.suggestion.is_empty()).then_some(suggestion))
-        .child(buttons.child(another.on_press(clear)));
+        .children((!missing).then_some(buttons));
     rune::row()
         .key("problem")
         .w_full()

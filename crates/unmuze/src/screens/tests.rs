@@ -383,6 +383,17 @@ fn a_button_does_not_answer_while_its_work_is_done() {
     }
 }
 
+/// The button that helps then is the one above it, which installs them.
+#[test]
+fn a_link_without_the_tools_offers_no_other_try() {
+    let mut runtime = open("download-failed", (1120.0, 760.0));
+    let there = |runtime: &_| ["again", "another"].map(|key| by_key(runtime, key).is_some());
+    assert_eq!(there(&runtime), [true; 2]);
+    hear(&mut runtime, Event::Tools(scenes::tools_missing()));
+    hear(&mut runtime, Event::Draft(fixtures::draft_early()));
+    assert_eq!(there(&runtime), [false; 2]);
+}
+
 /// Return and Escape are pressed before a question is read.
 #[test]
 fn a_question_begins_at_the_answer_that_changes_nothing() {

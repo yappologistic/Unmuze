@@ -35,9 +35,12 @@ pub(crate) fn setup(state: &State, look: &Look) -> Option<El> {
         .child(button);
     let parts = tools.items.iter();
     let parts = parts.flat_map(|tool| [part(look, tools, tool), hairline(look)]);
+    let failed = tools.problem.is_some() && !tools.installing;
+    let sign = failed.then(|| rune::icon(&icons::CIRCLE_ALERT, 20.0).color(scheme.error));
+    let title = words(title, type_scale::TITLE, scheme.on_surface).role("heading");
     let head = below(4.0)
         .mb(16.0)
-        .child(words(title, type_scale::TITLE, scheme.on_surface).role("heading"))
+        .child(beside(8.0).children(sign).child(rest(title)))
         .child(words(detail, type_scale::TEXT, quiet));
     let all = below(0.0).key("setup").role("status").child(head);
     Some(all.child(hairline(look)).children(parts).child(foot))

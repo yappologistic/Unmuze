@@ -134,7 +134,7 @@ fn inspect(program: str, args: Vec<str>, link: Link, on: Launcher) -> InspectEnd
     let ran = capture_program(p, INSPECT_OUTPUT, on)
     match ran.end {
         .Stopped => .Stopped
-        .NotStarted => .Failed(missing_program_problem())
+        .NotStarted => .Failed(no_look_problem())
         .TimedOut => .Failed(problem("The site took too long to answer.", "Check your internet connection and try again."))
         .TooLarge => .Failed(problem("This playlist is too large to list.", "Paste the link of a smaller playlist or of one item."))
         .Done { code } if code != 0 => .Failed(failure_from(ran.err, false))

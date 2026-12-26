@@ -164,6 +164,17 @@ pub(crate) fn draft_failed() -> Draft {
     }
 }
 
+/// It waits for the tools.
+pub(crate) fn draft_early() -> Draft {
+    Draft {
+        problem: Some(Problem {
+            message: "yt-dlp is missing.".into(),
+            suggestion: "This link is looked up as soon as the tools are there.".into(),
+        }),
+        ..draft_failed()
+    }
+}
+
 pub(crate) fn draft_blocked() -> Draft {
     Draft {
         url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC".into(),

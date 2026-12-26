@@ -167,7 +167,7 @@ fn Engine.check_tools(mut e: Engine, sure: bool) {
 /// A program that did not start was removed or damaged since the last look, so the page is out of
 /// date.
 fn Engine.doubt_tools(mut e: Engine, why: Problem) {
-    if why == missing_program_problem() || why == missing_ffmpeg_problem() { e.check_tools(true) }
+    if ([missing_program_problem(), missing_ffmpeg_problem(), no_look_problem()].any { p => p == why }) { e.check_tools(true) }
 }
 
 fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
@@ -184,7 +184,7 @@ fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
         e.check_tools(true)
     }
     // Someone pasted a link first and got the tools then. They should not have to ask twice.
-    if e.tools.view.ready && !before && e.draft.view().problem == .Some(missing_program_problem()) { e.inspect() }
+    if e.tools.view.ready && !before && e.draft.view().problem == .Some(no_look_problem()) { e.inspect() }
     e.pump_look()
     e.pump_queue()
 }
@@ -274,7 +274,7 @@ fn Engine.tool_reply(mut e: Engine, reply: HostReply) {
                     "It is not the file that Unmuze knows, so it was thrown away. Try again later.",
                 ))
             } else {
-                .Some(problem("The tool could not be downloaded.", reason_of(reply)))
+                .Some(problem("${tool_label(asset.tool)} could not be downloaded.", reason_of(reply)))
             })
         }
     }

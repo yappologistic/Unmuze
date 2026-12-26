@@ -133,7 +133,7 @@ test "a person's question and a program that is gone have the tools started" {
     w.send(.InstallTools)
     assert w.e.tools.install is .None
     w.settle()
-    for why in [missing_program_problem(), missing_ffmpeg_problem()] {
+    for why in [missing_program_problem(), missing_ffmpeg_problem(), no_look_problem()] {
         w.queue_one()
         let run = w.fetch(0).run
         let _ = w.jobs.swap_remove(0)?
@@ -225,7 +225,7 @@ test "a link that came before the tools is looked up when they are there" {
         w.send(.CancelInstall)
         w.answer(0, .Failed("no"))
         w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-        assert w.draft.problem == .Some(missing_program_problem())
+        assert w.draft.problem == .Some(no_look_problem())
         if !wanted { w.send(.SetUrl("")) }
         // Still no tools: nothing to try again.
         w.send(.CheckTools)
@@ -280,7 +280,7 @@ test "the next tool is on its way while one is set up, and each gets its turn" {
         w.settle()
         assert w.e.tools.install is .None && w.tools.problem == match end {
             "both" => Option<Problem>.None
-            "no fetch" => .Some(problem("The tool could not be downloaded.", "The disk is full."))
+            "no fetch" => .Some(problem("FFmpeg could not be downloaded.", "The disk is full."))
             _ => .Some(problem("It broke.", "Try again."))
         }
     }

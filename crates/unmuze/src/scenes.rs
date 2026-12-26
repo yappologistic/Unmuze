@@ -139,6 +139,10 @@ const OWN: &[Scene] = &[
     }),
     ("setup", |state| begin(state, tools_missing())),
     ("setup-failed", |state| begin(state, tools_failed())),
+    ("setup-link", |state| {
+        begin(state, tools_missing());
+        put(state, Event::Draft(fixtures::draft_early()));
+    }),
     ("setup-installing", |state| begin(state, tools_installing())),
     ("stopped", |state| {
         page(state, Page::Help);

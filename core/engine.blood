@@ -387,7 +387,7 @@ fn Engine.pump_look(mut e: Engine) {
     let .Some(l) = e.look.clone() else { return }
     if l.awaits != .Turn { return }
     let yt_dlp = e.tools.tool(.YtDlp)
-    if yt_dlp.path.is_empty() { return e.fail_look(missing_program_problem()) }
+    if yt_dlp.path.is_empty() { return e.fail_look(no_look_problem()) }
     if is_short_pin(l.link.url) {
         match pin_hop(l.at) {
             .Refused => return e.fail_look(pin_problem())
