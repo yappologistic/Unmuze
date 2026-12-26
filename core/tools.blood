@@ -158,6 +158,8 @@ fn Engine.check_tools(mut e: Engine, sure: bool) {
         return
     }
     e.tools.view.checking = true
+    // What went wrong with an install is old news once a person has done something about it.
+    if sure { e.tools.view.problem = .None }
     e.dirty.tools = true
     let tools_dir = e.tools_dir()
     e.run(.FindTools { tools_dir, os: e.hello.os.clone(), arch: e.hello.arch.clone(), sure })

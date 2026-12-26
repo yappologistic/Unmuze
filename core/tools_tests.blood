@@ -242,12 +242,19 @@ test "a file with another checksum is not used" {
     assert !(w.jobs.any { j => j is .SetUpTool { .. } }) && w.e.tools.view.problem is .Some(_)
 }
 
-test "a tool that cannot be set up ends the install, and the page says why" {
-    let w = world_to_install()
-    let good = right_file(w)
-    w.answer(0, good)
-    w.end_job(w.job({ j => j is .SetUpTool { .. } }), 1)
-    assert w.e.tools.install is .None && w.tools.problem == .Some(problem("It broke.", "Try again.")) && w.calls.is_empty()
+test "a tool that cannot be set up ends the install, and the page says why until something is done" {
+    for next in [Msg.CheckTools, Msg.InstallTools] {
+        let w = world_to_install()
+        let good = right_file(w)
+        w.answer(0, good)
+        w.end_job(w.job({ j => j is .SetUpTool { .. } }), 1)
+        let why = Option<Problem>.Some(problem("It broke.", "Try again."))
+        assert w.e.tools.install is .None && w.tools.problem == why && w.calls.is_empty()
+        w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
+        assert w.tools.problem == why
+        w.send(next.clone())
+        assert w.tools.problem is .None
+    }
 }
 
 test "an installation can be cancelled at every step" {
