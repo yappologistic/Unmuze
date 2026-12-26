@@ -198,9 +198,6 @@ fn write_messages(mut stdin: ChildStdin, waiting: &Receiver<Msg>) {
         if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
             return;
         }
-        if message == Msg::Quit {
-            return;
-        }
     }
 }
 
@@ -333,6 +330,34 @@ mod tests {
     fn damaged_lines_are_skipped_and_the_next_one_counts() {
         let input = b"{\"ready\":{\"version\":\"1\"}}\n\nnonsense\n{\"ready\":{}}\n{\"later\":1}\n\xff\xfe\n{\"ready\":{\"version\":\"2\"}}\r\n{\"ready\":{\"version\":\"cut";
         assert_eq!(events(input), [ready("1"), ready("2")]);
+    }
+
+    /// However the lines arrive, in whatever parts, the same comes out.
+    #[test]
+    fn lines_do_not_depend_on_how_they_arrive() {
+        let mut seed = 0x9e37_79b9_u64;
+        let mut pick = |below: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % u64::from(below)).unwrap()
+        };
+        for _ in 0..2000 {
+            let text: Vec<u8> = (0..pick(60)).map(|_| b"\nab"[pick(3)]).collect();
+            let limit = 1 + pick(8);
+            let mut input = BufReader::with_capacity(1 + pick(9), Cursor::new(&text));
+            let mut line = Vec::new();
+            let mut lines: Vec<_> = text.split(|byte| *byte == b'\n').collect();
+            // What no newline ends is a line that broke off.
+            lines.pop();
+            for whole in lines {
+                let got = read_line(&mut input, &mut line, limit).unwrap();
+                let cut = whole.len() > limit;
+                assert_eq!(got, if cut { Line::Long } else { Line::Whole });
+                assert_eq!(line, &whole[..whole.len().min(limit)]);
+            }
+            assert_eq!(read_line(&mut input, &mut line, limit).unwrap(), Line::End);
+        }
     }
 
     #[test]
