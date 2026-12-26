@@ -108,6 +108,29 @@ test "a playlist folder goes again when nothing was saved to it" {
     }
 }
 
+/// How often of 300 times an item finds no place in the folder that another one tidies up.
+fn turned_away(base: str, id: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let lost: u64 = 0
+    for _ in 0..300u64 {
+        let made = try prepare_dirs(base, "Trip", id)
+        let dir = path_in(base, "Trip")
+        if made.is_err() || !is_dir(work_dir(dir, id)) { lost += 1 }
+        drop_work(dir, base, id)
+    }
+    lost
+}
+
+test "items of one playlist do not take the folder from each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let base = t.path().clone()
+        let (a, b, c) = all { turned_away(base, "1"), turned_away(base, "2"), turned_away(base, "3") }
+        assert a + b + c == 0
+        assert read_all(base)?.is_empty()
+    }
+}
+
 test "a damaged file is put aside whole, and a missing one is no trouble" {
     provide { std.sys.MemFs } {
         assert read_saved("/d/settings.json") == .Missing

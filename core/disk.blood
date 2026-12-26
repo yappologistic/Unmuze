@@ -95,24 +95,30 @@ pub enum DirError {
     Outside
 }
 
+/// How often a playlist's folder is made again when another item of it removed it just then.
+const PREPARE_TRIES: u64 = 50
+
 /// Makes the folder a download saves to, and its work folder in there. `folder` is the playlist's
 /// folder name, or empty.
 pub fn prepare_dirs(base: str, folder: str, id: str) -> str needs { std.sys.Fs } fails { DirError } {
     if !is_dir(base) { fail .Missing }
     let dir = if folder.is_empty() { base.clone() } else { path_in(base, folder) }
-    try {
-        std.sys.Fs.make_dir_all(dir)?
-        let root = std.sys.Fs.resolve(base)?
-        let real = std.sys.Fs.resolve(dir)?
-        if !folder.is_empty() && !std.path.is_under_in(std.path.host_flavor(), real, root) { fail .Outside }
-        std.sys.Fs.remove_tree(work_dir(dir, id))?
-        std.sys.Fs.create_dir(work_dir(dir, id))?
-    } catch {
-        std.sys.IoError { .. } => fail .Refused
-        DirError.Outside => fail .Outside
-        _ => ?
+    for _ in 0..PREPARE_TRIES {
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            let root = std.sys.Fs.resolve(base)?
+            let real = std.sys.Fs.resolve(dir)?
+            if !folder.is_empty() && !std.path.is_under_in(std.path.host_flavor(), real, root) { fail .Outside }
+            std.sys.Fs.remove_tree(work_dir(dir, id))?
+            std.sys.Fs.create_dir(work_dir(dir, id))?
+        } catch {
+            std.sys.IoError { .. } => continue
+            DirError.Outside => fail .Outside
+            _ => ?
+        }
+        return dir
     }
-    dir
+    fail .Refused
 }
 
 /// Removes the work folder, and the playlist's folder when nothing was saved to it. On Windows a
@@ -123,8 +129,8 @@ pub fn drop_work(dir: str, base: str, id: str) needs { std.sys.Fs, std.sys.Clock
         std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS.to_i64() })
     }
     if dir == base { return }
-    let left = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
-    if left.is_empty() { let _ = try std.sys.Fs.remove_tree(dir) }
+    // Not the whole tree: another item may put its work folder in there right now.
+    let _ = try std.sys.Fs.remove(dir)
 }
 
 /// Leftovers a program may keep next to the media: half files, pictures, notes.
