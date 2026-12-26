@@ -43,7 +43,7 @@ pub enum Job {
     /// See if a file is there before the window opens it.
     Aim { path: str, reveal: bool }
     Forget { path: str }
-    Sweep { output_dir: str, update_dir: str }
+    Sweep { dirs: Vec<str>, update_dir: str }
     Inspect { run: u64, program: str, args: Vec<str>, link: Link }
     Download(Fetch)
     /// `sure` starts even the ones that need no proof.
@@ -117,8 +117,9 @@ fn do_job(move job: Job, back: std.sync.Sink<Input>, on: Launcher)
             let _ = try std.sys.Fs.remove(path)
             return
         }
-        .Sweep { output_dir, update_dir } => {
-            for dir in [output_dir, on.temp.clone()] { sweep_work(dir, std.sys.Clock.wall()) }
+        .Sweep { dirs, update_dir } => {
+            for dir in dirs { sweep_work(dir, std.sys.Clock.wall()) }
+            sweep_work(on.temp, std.sys.Clock.wall())
             let _ = try std.sys.Fs.remove_tree(update_dir)
             return
         }

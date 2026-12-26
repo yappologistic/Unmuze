@@ -39,6 +39,18 @@ test "what did not finish comes back at the next start, in order" (seed: u64) {
     assert next.queue.items.all { i => i.status == .Completed } && (next.e.unsaved().all { f => f.0 != path_in("/data", "queue.json") })
 }
 
+test "the folders of the library and of the kept queue are swept as well" {
+    let e = Engine.new()
+    let plan = test_plan("Song", "")
+    let there = saved_from(plan, "1", path_in(path_in("/films", "Trip"), "a.mp4"), 0)
+    let queue: Vec<Plan> = [Plan { folder: "/usb", ..plan.clone() }, Plan { folder: "/usb", subfolder: "Trip", ..plan.clone() }, plan]
+    let out = e.start(Start { hello: hello(), settings: default_settings("/music"), records: [there.clone(), there], queue, problems: [], salt: 1 }, Now { ns: 1, ms: 1 })
+    let found: Vec<str> = []
+    for x in out { if x is .Run(.Sweep { dirs, .. }) { found = dirs.clone() } }
+    found.sort()
+    assert found == [path_in("/films", "Trip"), "/music", "/usb", path_in("/usb", "Trip")]
+}
+
 test "a queue that was changed by hand cannot leave its folder or start anything else" {
     let plan = test_plan("Song", "")
     let good = Plan { recipe: Recipe { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", ..plan.recipe.clone() }, ..plan }
