@@ -117,9 +117,8 @@ fn menu(look: &Look, key: &str, actions: Vec<Action>) -> El {
         .raise()
         .role("menu")
         .focus_group()
-        .modal(true, |state: &mut State| state.menu = None)
-        .on_unmount(State::menu_left(key));
-    let mut list = floating(list, look, Elevation::Level2);
+        .modal(true, |state: &mut State| state.menu = None);
+    let mut list = State::tie_menu(floating(list, look, Elevation::Level2), key);
     for (index, action) in actions.into_iter().enumerate() {
         let (ink, sign) = if action.danger {
             (scheme.error, scheme.error)

@@ -308,7 +308,6 @@ fn panel(look: &Look, library: &Library) -> El {
         .role("dialog")
         .label("Filter")
         .modal(true, |state: &mut State| state.menu = None)
-        .on_unmount(State::menu_left(MENU))
         .child(
             rune::col()
                 .w_full()
@@ -319,7 +318,7 @@ fn panel(look: &Look, library: &Library) -> El {
                 .scroll(ScrollSpec::default())
                 .children(parts),
         );
-    floating(panel, look, Elevation::Level2)
+    State::tie_menu(floating(panel, look, Elevation::Level2), MENU)
 }
 
 /// One of a few, all of them in sight. The panel stays open, because what is asked for can be more

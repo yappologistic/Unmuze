@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{ColorScheme, FileDialogOptions, Live, Tx, WakeKey};
+use rune::{ColorScheme, El, FileDialogOptions, Live, Tx, WakeKey};
 use rusty_glass::Stage;
 use unmuze_link::State as Core;
 use unmuze_link::protocol::{
@@ -236,16 +236,24 @@ impl State {
         };
     }
 
-    /// For [`El::on_unmount`](rune::El::on_unmount) of a menu. When nobody closed it, the row it
-    /// belongs to is gone, and what had the keyboard with it.
-    pub(crate) fn menu_left(key: &str) -> impl Fn(&mut Self, &mut Tx) + 'static {
-        let key = key.to_owned();
-        move |state, tx| {
-            if state.menu.as_deref() == Some(&*key) {
+    /// Ties a menu to `key`: it is open as long as it is drawn. When nobody closed it, the row it
+    /// belongs to is gone, and what had the keyboard with it. One that is only drawn at another
+    /// place goes and comes in one frame.
+    pub(crate) fn tie_menu(menu: El, key: &str) -> El {
+        let (came, gone) = (key.to_owned(), key.to_owned());
+        menu.on_mount(move |state: &mut Self, tx: &mut Tx| {
+            if state.menu.as_deref() == Some(&*came) {
+                tx.live_only();
+            } else {
+                state.menu = Some(came.clone());
+            }
+        })
+        .on_unmount(move |state: &mut Self, tx: &mut Tx| {
+            if state.menu.as_deref() == Some(&*gone) {
                 state.menu = None;
                 tx.focus(place_key(state.page), tx.focus_visible());
             }
-        }
+        })
     }
 
     /// Changes the settings. What is seen changes at once, and the core puts it in order and

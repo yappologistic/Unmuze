@@ -319,7 +319,6 @@ impl<'a> Select<'a> {
             .radius(corner::MENU)
             .raise()
             .modal(true, |state: &mut State| state.menu = None)
-            .on_unmount(State::menu_left(&self.key))
             .child(
                 rune::col()
                     .w_full()
@@ -328,7 +327,7 @@ impl<'a> Select<'a> {
                     .scroll(rune::ScrollSpec::default())
                     .child(list),
             );
-        floating(menu, look, Elevation::Level2)
+        State::tie_menu(floating(menu, look, Elevation::Level2), &self.key)
     }
 }
 

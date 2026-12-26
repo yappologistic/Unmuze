@@ -1,6 +1,6 @@
 //! The side, the line at the foot, and what is the same on every page.
 
-use unmuze_link::protocol::Queue;
+use unmuze_link::protocol::{Filter, Library, Queue};
 
 use super::*;
 
@@ -548,4 +548,27 @@ fn escape_closes_a_menu_before_a_message() {
     assert!(window.state.menu.is_none() && window.state.notice_shown);
     press(&mut window, Key::Escape, false);
     assert!(!window.state.notice_shown);
+}
+
+/// What stands beside the button changes with what is chosen in its menu, and the menu stays.
+#[test]
+fn a_menu_stays_when_only_its_place_changes() {
+    let mut window = window(SIZES[0], false, scene_named("library-filters"));
+    rest(&mut window);
+    if window.state.menu.is_none() {
+        window.click("filter");
+        rest(&mut window);
+    }
+    window.update(|state, tx| {
+        let mut library = Library::clone(&state.core.library);
+        library.filter = Filter::default();
+        state.apply(Event::Library(library), tx);
+    });
+    rest(&mut window);
+    assert_eq!(window.state.menu.as_deref(), Some("filter"));
+    let [x, y, width, height] = rect(&window, "filter/panel");
+    let elements = window.elements();
+    let focused = elements.iter().find(|el| el.focused).expect("a focus");
+    let [left, top, ..] = focused.rect;
+    assert!((x..x + width).contains(&left) && (y..y + height).contains(&top));
 }
