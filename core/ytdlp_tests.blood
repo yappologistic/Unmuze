@@ -244,7 +244,7 @@ test "errors of yt-dlp become words a person can use" {
     let missing = "No downloadable video was found at this URL."
     let unknown = "yt-dlp could not read this URL. Update managed tools and try again."
     let gone = "This media is not available. It may have been removed."
-    let rows: [(str, str); 29] = [
+    let rows: [(str, str); 33] = [
         ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),
         ("ERROR: Sign in to confirm you are not a bot", access.clone()),
         ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", access.clone()),
@@ -273,6 +273,10 @@ test "errors of yt-dlp become words a person can use" {
         ("ERROR: [soundcloud] 1: This video is DRM protected", "This media is protected against copying."),
         ("ERROR: [youtube] x: Premieres in 3 hours", "This media is not out yet."),
         ("ERROR: [youtube] x: This live event will begin in a few moments.", "This media is not out yet."),
+        ("ERROR: [download] Got error: 1048576 bytes read, 9437184 more expected. Giving up after 10 retries", "The site could not be reached."),
+        ("ERROR: [youtube] x: Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate is not yet valid", "The site could not be reached."),
+        ("ERROR: [twitter] 1: Requested tweet is unavailable", gone.clone()),
+        ("ERROR: [twitter] 1: Media #1 is not a video", missing.clone()),
         ("ERROR: [soundcloud] a/b: Unable to download webpage: HTTP Error 503: Service Unavailable", "The site could not be reached."),
         ("ERROR: Unable to download webpage: HTTPSConnection(host='x'): Failed to establish a new connection: [WinError 10061] No connection could be made", "The site could not be reached."),
     ]

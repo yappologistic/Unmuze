@@ -373,7 +373,7 @@ pub fn failure_from(stderr: str, broken: bool) -> Problem {
     }
     if has_any(text, [
         "no video formats", "no video could be found", "no formats", "requested format is not available", "no downloadable",
-        "no video found", "no media found", "no video in this post",
+        "no video found", "no media found", "no video in this post", "is not a video",
     ]) {
         return problem(
             "No downloadable video was found at this URL.",
@@ -390,12 +390,13 @@ pub fn failure_from(stderr: str, broken: bool) -> Problem {
         "getaddrinfo", "name resolution", "name or service not known", "timed out", "connection refused",
         "connection reset", "network is unreachable", "failed to resolve", "no route to host",
         "failed to establish", "remote end closed", "http error 5",
+        "connection aborted", "more expected", "did not get any data", "certificate verify failed",
     ]) {
         return problem("The site could not be reached.", "Check your internet connection and try again.")
     }
     if has_any(text, [
         "video unavailable", "http error 404", "http error 410", "has been removed", "no longer available", "does not exist",
-        "video is unavailable", "video not available",
+        " is unavailable", "video not available",
     ]) {
         return problem("This media is not available. It may have been removed.", "Open the URL in a browser to check that it still plays there.")
     }
