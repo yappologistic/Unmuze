@@ -122,8 +122,10 @@ pub fn download_args(r: Plan, ffmpeg: str, version: str) -> Vec<str> {
     if r.embed_metadata {
         add(mut args, ["--embed-metadata", "--parse-metadata", "%(uploader|)s:%(meta_artist)s"])
     }
-    // WAV files have no place for a picture, and yt-dlp would call the whole download failed.
-    if r.embed_thumbnail && preset_extension(preset, mode) != "wav" {
+    // WAV files have no place for a picture, and FFmpeg cannot split an Opus file that has one. In
+    // both cases yt-dlp would call the whole download failed.
+    let ending = preset_extension(preset, mode)
+    if r.embed_thumbnail && ending != "wav" && !(ending == "opus" && r.split_chapters) {
         add(mut args, ["--embed-thumbnail", "--convert-thumbnails", "jpg"])
     }
     if r.split_chapters {
