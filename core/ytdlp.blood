@@ -87,11 +87,9 @@ pub fn inspect_args(link: Link, ffmpeg: str, version: str) -> Vec<str> {
     args
 }
 
-/// The file in the work folder with what a look-up has found.
-pub const INFO_FILE: str = "found.json"
-
-/// Comes after `download_args` in place of a link. That saves asking the site a second time.
-pub const INFO_ARGS: [str; 2] = ["--load-info-json", INFO_FILE]
+/// Comes after `download_args` in place of a link, with a file of what a look-up has found. That
+/// saves asking the site a second time.
+pub fn info_args(path: str) -> [str; 2] { ["--load-info-json", path.clone()] }
 
 /// For a stream that lacks a piece at the source as well. Undoes what `download_args` says.
 pub const WITH_GAPS: str = "--skip-unavailable-fragments"

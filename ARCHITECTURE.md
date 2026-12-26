@@ -68,9 +68,9 @@ one for files, one for looking up links, three for downloads and one for tools. 
 flag that each job looks at many times a second; the program it runs is ended with everything it
 started.
 
-A download of one item starts from what its look-up found, a file in its work folder, so the site is
-asked once. When that has expired, it starts from the link. Each program gets a folder of its
-own for temporary files, which goes with it.
+A download of one item starts from what its look-up found, so the site is asked once. When that has
+expired, it starts from the link. Each program gets a folder of its own for temporary files, which
+only this person can read and which goes with it. What the look-up found lies in there.
 
 The other files are rules without side effects: `links`, `formats`, `names`, `media`, `ytdlp`,
 `settings`, `history`, `queue_rules`, `tool_rules` and `update_rules`, each with its tests beside it.

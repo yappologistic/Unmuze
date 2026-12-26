@@ -124,6 +124,8 @@ fn Launcher.temp_of(on: Launcher, slot: u64) -> str {
     work_dir(on.temp, hex16(on.salt << 8 | slot))
 }
 
+const INFO_FILE: str = "found.json"
+
 const TEMP_NAMES: [str; 3] = ["TMPDIR", "TEMP", "TMP"]
 
 pub fn Launcher.new(path: str) -> Launcher needs { std.sys.Env, std.sys.Random } {
@@ -142,6 +144,9 @@ pub struct Program {
     pub path: str
     pub args: Vec<str>
     pub cwd: str = ""
+    /// What it finds as `INFO_FILE` in its folder for temporary files. The addresses in it can hold
+    /// keys, so nobody else may read that folder, and it lies where no cloud looks.
+    pub info: str = ""
     pub limit_ns: u64
     pub slot: u64
 }
@@ -153,7 +158,8 @@ fn command_of(p: Program, on: Launcher, temp: str) -> std.sys.Command needs { st
     for a in p.args { std.sys.arg(mut cmd, a) }
     std.sys.in_dir(mut cmd, p.cwd)
     let _ = try std.sys.Fs.remove_tree(temp)
-    if (try std.sys.Fs.create_dir(temp)).is_ok() {
+    if (try std.sys.Fs.create_dir_mode(temp, 0o700)).is_ok() {
+        if !p.info.is_empty() { let _ = try std.sys.write_text(path_in(temp, INFO_FILE), p.info) }
         let env = on.env.clone()
         for name in TEMP_NAMES { env.push("$name=$temp") }
         cmd.env = .Some(env)

@@ -204,9 +204,9 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
 fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.Sink<Input>, on: Launcher) -> Ran
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let args = f.args.clone()
-    let told = !info.is_empty() && (try std.sys.write_text(path_in(work, INFO_FILE), info)).is_ok()
-    for a in if told { INFO_ARGS } else { link_args(f.url) } { args.push(a.clone()) }
-    let p = Program { path: f.program.clone(), args, cwd: work.clone(), limit_ns: DOWNLOAD_LIMIT, slot: f.slot }
+    let found = path_in(on.temp_of(f.slot), INFO_FILE)
+    for a in if info.is_empty() { link_args(f.url) } else { info_args(found) } { args.push(a.clone()) }
+    let p = Program { path: f.program.clone(), args, cwd: work.clone(), info: info.clone(), limit_ns: DOWNLOAD_LIMIT, slot: f.slot }
     let lines = Lines.new()
     let ran = run_program(p, on) { piece =>
         // One read can hold many lines. Only a change of status and the last one matter.
@@ -219,7 +219,11 @@ fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.S
                 last = .Some(step.clone())
             }
         }
-        if last is .Some(step) { let _ = back.send(.Report(.Moved { run: f.run, step: step.clone() })) }
+        if last is .Some(step) {
+            // It has read it.
+            if !info.is_empty() { let _ = try std.sys.Fs.remove(found) }
+            let _ = back.send(.Report(.Moved { run: f.run, step: step.clone() }))
+        }
         !meter.offline
     }
     lines.finish() { line => let _ = meter.read(line) }
