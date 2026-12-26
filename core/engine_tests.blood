@@ -663,6 +663,15 @@ test "an error page, an older version and a file from elsewhere install nothing"
         w.send(.InstallUpdate)
         assert w.jobs.is_empty() && !(w.calls.any { c => c.1 is .FetchFile { .. } })
     }
+    // A release that was taken back is not installed either.
+    let w = new_world()
+    for version in ["0.7.0", "0.6.0"] {
+        w.send(.CheckUpdate)
+        w.answer(0, .Text { status: 200, body: RELEASE.replace("0.7.0", version) })
+    }
+    assert w.update.stage == .Current && !w.update.can_install && w.update.notes == ""
+    w.send(.InstallUpdate)
+    assert w.jobs.is_empty()
 }
 
 test "a copy that does not update itself opens the page" {
