@@ -113,7 +113,8 @@ fn tools_foot(look: &Look, now: &Tools, using: bool) -> El {
 pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
     let scheme = &look.scheme;
     let now = &*state.core.update;
-    let mut rows = vec![update_row(look, now)];
+    let running = state.core.queue.active > 0;
+    let mut rows = vec![update_row(look, now, running)];
     if !now.notes.is_empty() && now.stage == UpdateStage::Available {
         let title = line(
             format!("New in {}", now.version),
@@ -143,8 +144,9 @@ pub(super) fn updates(state: &State, look: &Look, settings: &Settings) -> Vec<El
     vec![part(look, "Versions of Unmuze", rows)]
 }
 
-/// The version, and the one thing to do about it.
-fn update_row(look: &Look, now: &Update) -> El {
+/// The version, and the one thing to do about it. The queue is not kept over a restart, which is
+/// said while something in it is `running`.
+fn update_row(look: &Look, now: &Update, running: bool) -> El {
     let check = |label| {
         Button::new(look, "update/check", label)
             .busy(now.stage == UpdateStage::Checking)
@@ -185,7 +187,9 @@ fn update_row(look: &Look, now: &Update) -> El {
     } else {
         &*now.current
     };
-    let detail = if now.message.is_empty() {
+    let detail = if running && now.stage == UpdateStage::Installed {
+        "The new version is in place. Restarting stops the downloads that still run."
+    } else if now.message.is_empty() {
         "Updates are signed, and checked before they are installed."
     } else {
         &*now.message
