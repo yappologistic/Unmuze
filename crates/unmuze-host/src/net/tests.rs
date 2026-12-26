@@ -48,7 +48,9 @@ impl Server {
             )
             .unwrap();
         let config = Arc::new(config);
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        // On the address that a client tries first. On Windows that is `::1`, and there a refusal
+        // takes longer than the short limits of these tests.
+        let listener = TcpListener::bind("localhost:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let (tell, asked) = channel();
         let reply = Arc::new(reply);
@@ -479,7 +481,7 @@ fn proxy(to: u16) -> (u16, Receiver<String>) {
             request.read_line(&mut line).unwrap();
             let _ = tell.send(line.split(' ').nth(1).unwrap().to_owned());
             while request.read_line(&mut line).unwrap() > 2 {}
-            let mut far = TcpStream::connect(("127.0.0.1", to)).unwrap();
+            let mut far = TcpStream::connect(("localhost", to)).unwrap();
             near.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
             let (mut from, mut into) = (far.try_clone().unwrap(), near.try_clone().unwrap());
             thread::spawn(move || io::copy(&mut from, &mut into));
