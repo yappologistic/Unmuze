@@ -5,7 +5,8 @@ use std::rc::Rc;
 use rune::{Cx, El, GrowthSpec, LiveText};
 use unmuze_link::protocol::{Download, Msg, Queue, Status};
 
-use super::more::{Action, more, on_hover, opens, see_through};
+use super::deeds::{Deeds, opens};
+use super::more::more;
 use super::names::{facts, name};
 use super::running::{Run, is_active, is_measured, is_running};
 use super::table::{COLUMNS, FORMAT, MORE, WIDEST, figures, heading, picture, plain};
@@ -14,8 +15,7 @@ use crate::icons;
 use crate::theme::Look;
 use crate::type_scale;
 use crate::widgets::{
-    Button, Frame, IconButton, Kind, line, list_row, live_progress, placeholder, thumbnail, words,
-    working,
+    Button, Frame, Kind, line, list_row, live_progress, placeholder, thumbnail, words, working,
 };
 
 /// A line of the page: a heading, or the download at a place of the queue.
@@ -86,8 +86,7 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
         let action = Button::new(look, "to-download", "Add a link")
             .kind(Kind::Filled)
             .icon(&icons::PLUS)
-            .on_press(|state: &mut State| state.go(Page::Download))
-            .el();
+            .on_press(|state: &mut State| state.go(Page::Download));
         return frame.centred().el(placeholder(
             look,
             "Nothing in the queue",
@@ -140,9 +139,7 @@ pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
     }
     let all = Button::new(look, "cancel-all", "Cancel all")
         .kind(Kind::Outlined)
-        .ground(see_through(look.scheme.on_surface))
-        .on_press(|state: &mut State| state.send(Msg::CancelAll))
-        .el();
+        .on_press(|state: &mut State| state.send(Msg::CancelAll));
     frame.actions(all).el(list)
 }
 
@@ -154,9 +151,7 @@ fn head(look: &Look, part: Part, count: usize) -> El {
     let end = (part == Part::Finished).then(|| {
         Button::new(look, "clear-finished", "Clear finished")
             .kind(Kind::Text)
-            .ground(see_through(look.scheme.on_surface))
             .on_press(|state: &mut State| state.send(Msg::ClearFinished))
-            .el()
     });
     heading(look, part.name(), count, end)
 }
@@ -319,81 +314,35 @@ fn moving(look: &Look, item: &Download, run: &Run) -> El {
 const DEEDS: f32 = 112.0;
 
 fn buttons(state: &State, look: &Look, item: &Download) -> El {
-    let id = item.id.clone();
-    let send = move |msg: fn(String) -> Msg| {
-        let id = id.clone();
-        move |state: &mut State| state.send(msg(id.clone()))
-    };
-    let key = |name: &str| format!("{name}/{}", item.id);
-    let quiet = see_through(look.scheme.on_surface_variant);
+    let deeds = Deeds::new(look, &item.id, 0);
+    let row = rune::row().gap(4.0).items_center();
     if is_active(item.status) {
-        let (name, label, msg): (_, _, fn(String) -> Msg) = if item.status == Status::Waiting {
+        let waits = item.status == Status::Waiting;
+        let (name, label, msg): (_, _, fn(String) -> Msg) = if waits {
             ("remove", "Remove", |id| Msg::Remove { id })
         } else {
             ("cancel", "Cancel", |id| Msg::Cancel { id })
         };
-        let button = IconButton::new(look, key(name), &icons::X, label)
-            .ground(quiet)
-            .on_press(send(msg))
-            .el();
+        let button = Button::sign(look, deeds.key(name), &icons::X, label);
         // What waits has its kind of file in the column of what has ended.
-        let free = item.status == Status::Waiting && look.room(WIDEST) >= COLUMNS;
-        let free = free.then(|| rune::el().w(DEEDS));
-        return rune::row().gap(4.0).children(free).child(button);
+        let free = waits && look.room(WIDEST) >= COLUMNS;
+        return row
+            .children(free.then(|| rune::el().w(DEEDS)))
+            .child(button.on_press(deeds.send(msg)));
     }
-    let mut actions = Vec::new();
-    let mut deeds = rune::row().gap(4.0).items_center().justify_end();
-    if item.path.is_some() {
-        let open = Button::new(look, key("open"), "Open")
-            .kind(Kind::Text)
-            .ground(see_through(look.scheme.on_surface))
-            .on_press(send(|id| Msg::OpenFile { id }))
-            .el();
-        let folder = IconButton::new(look, key("folder"), &icons::FOLDER_OPEN, "Show in folder")
-            .ground(quiet)
-            .on_press(send(|id| Msg::OpenFolder { id }))
-            .el();
-        deeds = deeds.child(on_hover(open)).child(on_hover(folder));
-        // For fingers, which hover over nothing.
-        actions.push(Action::new(
-            &icons::EXTERNAL_LINK,
-            "Open",
-            send(|id| Msg::OpenFile { id }),
-        ));
-        actions.push(Action::new(
-            &icons::FOLDER_OPEN,
-            "Show in folder",
-            send(|id| Msg::OpenFolder { id }),
-        ));
-        actions.push(Action::new(
-            &icons::COPY,
-            "Copy path",
-            send(|id| Msg::CopyPath { id }),
-        ));
+    let shown = row.min_w(DEEDS).justify_end();
+    let (shown, mut lines) = if item.path.is_some() {
+        let mut lines = deeds.lines();
+        lines.push(deeds.copy_path());
+        (shown.children(deeds.buttons(Kind::Text)), lines)
     } else {
-        deeds = deeds.child(
-            Button::new(look, key("retry"), "Try again")
-                .kind(Kind::Text)
-                .ground(see_through(look.scheme.on_surface))
-                .on_press(send(|id| Msg::Retry { id }))
-                .el(),
-        );
-    }
-    actions.push(Action::new(
-        &icons::LINK,
-        "Copy link",
-        send(|id| Msg::CopySource { id }),
-    ));
-    actions.push(Action::new(
-        &icons::X,
-        "Remove from list",
-        send(|id| Msg::Remove { id }),
-    ));
-    rune::row()
-        .gap(4.0)
-        .items_center()
-        .child(deeds.min_w(DEEDS))
-        .child(more(state, look, &key("more"), &item.title, 0, actions))
+        let retry = deeds.send(|id| Msg::Retry { id });
+        let retry = deeds.button("retry", "Try again", Kind::Text, retry);
+        (shown.child(retry), Vec::new())
+    };
+    lines.extend([deeds.copy_link(), deeds.remove(|id| Msg::Remove { id })]);
+    let more = more(state, look, &deeds.key("more"), &item.title, 0, lines);
+    rune::row().gap(4.0).items_center().child(shown).child(more)
 }
 
 #[cfg(test)]

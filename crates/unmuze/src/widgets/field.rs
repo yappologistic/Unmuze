@@ -2,7 +2,7 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use rune::{Color, El, Icon, TextEdit, Tx};
+use rune::{El, Icon, TextEdit, Tx};
 
 use crate::theme::{Look, corner};
 use crate::type_scale;
@@ -21,7 +21,6 @@ pub(crate) struct TextField<'a> {
     trailing: Option<El>,
     invalid: bool,
     height: f32,
-    fill: Color,
 }
 
 impl<'a> TextField<'a> {
@@ -42,8 +41,7 @@ impl<'a> TextField<'a> {
             suffix: None,
             trailing: None,
             invalid: false,
-            height: look.field(),
-            fill: look.scheme.surface_container_highest,
+            height: look.control(),
         }
     }
 
@@ -75,13 +73,9 @@ impl<'a> TextField<'a> {
         self
     }
 
+    /// As high as this. Without it the field is as high as the other controls.
     pub(crate) fn height(mut self, points: f32) -> Self {
         self.height = points;
-        self
-    }
-
-    pub(crate) fn fill(mut self, fill: Color) -> Self {
-        self.fill = fill;
         self
     }
 
@@ -96,6 +90,7 @@ impl<'a> TextField<'a> {
         let look = self.look;
         let scheme = &look.scheme;
         let quiet = scheme.on_surface_variant;
+        let fill = scheme.surface_container_highest;
         let large = self.height > 44.0;
         let font = if large {
             type_scale::BODY_LARGE
@@ -119,7 +114,7 @@ impl<'a> TextField<'a> {
             .on_submit(done);
         // A long text goes on below the edge. Whoever types in it sees all that is there.
         let soft = (!self.edit.focused && !self.edit.text.is_empty()).then(|| {
-            let stops = [(0.0, self.fill.alpha(0.0)), (1.0, self.fill)];
+            let stops = [(0.0, fill.alpha(0.0)), (1.0, fill)];
             let (angle, left, right) = if from_the_right(&self.edit.text) {
                 (-FRAC_PI_2, Some(0.0), None)
             } else {
@@ -156,7 +151,7 @@ impl<'a> TextField<'a> {
                 None => 12.0,
             })
             .radius(if large { corner::MENU } else { corner::CONTROL })
-            .fill(self.fill)
+            .fill(fill)
             .focus_within_ring(2.0, -2.0, line)
             .children(
                 self.icon

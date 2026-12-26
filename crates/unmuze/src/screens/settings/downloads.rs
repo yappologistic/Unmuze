@@ -5,17 +5,17 @@ use unmuze_link::protocol::{
     Choice, Mode, PlatformDefault, PlatformDefaults, Settings, SettingsView,
 };
 
+use super::super::options::plain;
 use super::{setting, toggle};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
-use crate::widgets::{Button, IconButton, Kind, Row, Segments, Select, part};
+use crate::widgets::{Button, Kind, Row, Segments, Select, part};
 
 pub(super) fn view(state: &State, look: &Look, view: &SettingsView) -> Vec<El> {
     let now = &view.settings;
     let folder = Button::new(look, "folder", "Change")
         .kind(Kind::Outlined)
-        .ground(look.scheme.on_surface.alpha(0.0))
         .on_press(|state: &mut State, tx: &mut Tx| {
             let now = state
                 .core
@@ -27,8 +27,7 @@ pub(super) fn view(state: &State, look: &Look, view: &SettingsView) -> Vec<El> {
             State::pick_folder(tx, "Where downloads go", &now, |state, folder, _| {
                 state.change(|settings| settings.default_output_folder = folder);
             });
-        })
-        .el();
+        });
     let default = quality(
         state,
         look,
@@ -98,11 +97,7 @@ fn file_names(state: &State, look: &Look, now: &str) -> El {
         ("creatorTitle", "Creator - Title"),
         ("titleCreator", "Title - Creator"),
     ]
-    .map(|(value, label)| Choice {
-        value: value.to_owned(),
-        label: label.to_owned(),
-        detail: String::new(),
-    });
+    .map(|(value, label)| plain(value, label));
     Select::new(state, look, "pattern", "File names", &patterns, now)
         .width(200.0)
         .on_choose(|state, value, _| {
@@ -252,11 +247,9 @@ fn sites_head(look: &Look, open: bool) -> El {
     } else {
         (&icons::CHEVRON_DOWN, "Show the sites")
     };
-    let button = IconButton::new(look, "sites", sign, label)
-        .ground(look.scheme.on_surface_variant.alpha(0.0))
+    let button = Button::sign(look, "sites", sign, label)
         .expanded(open)
-        .on_press(|state: &mut State| state.settings.sites = !state.settings.sites)
-        .el();
+        .on_press(|state: &mut State| state.settings.sites = !state.settings.sites);
     Row::new(look, "setting/sites", "Different for each site")
         .detail("YouTube, SoundCloud and the others")
         .trail(button)

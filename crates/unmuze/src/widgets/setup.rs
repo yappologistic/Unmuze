@@ -43,7 +43,7 @@ pub(crate) fn setup(state: &State, look: &Look) -> Option<El> {
         .items_center()
         .gap(24.0)
         .child(words(promise, type_scale::META, quiet).grow(1.0))
-        .child(button.el());
+        .child(button);
     let parts = tools.items.iter().flat_map(|tool| {
         let part = part(look, tools, tool);
         [part, hairline(look)]
@@ -90,7 +90,7 @@ pub(crate) fn renewal(state: &State, look: &Look) -> Option<El> {
         .gap(16.0)
         .items_center()
         .child(words(said, type_scale::TEXT, scheme.on_surface_variant).grow(1.0))
-        .child(button.el());
+        .child(button);
     let bar = tools
         .installing
         .then(|| progress(look, "Getting the new version", tools.fraction));

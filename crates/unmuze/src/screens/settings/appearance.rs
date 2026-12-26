@@ -11,7 +11,7 @@ use crate::app::State;
 use crate::icons;
 use crate::theme::{self, ACCENTS, Look, corner};
 use crate::type_scale;
-use crate::widgets::{IconButton, Kind, Row, TextField, line, part};
+use crate::widgets::{Button, Kind, Row, TextField, line, part, radio, radios};
 
 pub(super) fn view(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
     let now = &settings.appearance;
@@ -161,19 +161,13 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
             .fill(color)
             .children(on.then(|| rune::icon(&icons::CHECK, 14.0).color(Color::WHITE)));
         let ring = scheme.primary.alpha(if on { 1.0 } else { 0.0 });
-        rune::row()
+        radio(rune::row(), name, on)
             .key(format!("accent/{hex}"))
             .size(28.0, 28.0)
             .center()
             .radius(14.0)
             .border(2.0, ring)
-            .role("radio")
-            .label(*name)
             .help(*name)
-            .checked(on)
-            .focus_selected(on)
-            .focusable(true)
-            .press_on_return()
             .press_scale(0.92)
             .on_press(move |state: &mut State| {
                 state.settings.accent = TextEdit::new(*hex);
@@ -182,12 +176,9 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
             })
             .child(dot)
     });
-    let swatches = rune::row()
+    let swatches = radios(rune::row(), "Accent")
         .key("accents")
         .gap(2.0)
-        .role("radiogroup")
-        .label("Accent")
-        .focus_group()
         .children(swatches);
     let field = TextField::new(
         look,
@@ -196,7 +187,6 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
         "Accent as a hex colour",
     )
     .placeholder("#2f7fc8")
-    .height(look.control())
     .invalid(state.settings.accent_wrong)
     .el(
         |state: &mut State| &mut state.settings.accent,
@@ -313,11 +303,10 @@ fn preview(state: &State, look: &Look) -> El {
 /// The size of everything, in steps. A slider would run away from under the pointer.
 fn scale(look: &Look, now: u32) -> El {
     let step = |key, icon, label, to: u32| {
-        IconButton::new(look, key, icon, label)
+        Button::sign(look, key, icon, label)
             .kind(Kind::Tonal)
             .disabled(!(80..=150).contains(&to))
             .on_press(move |state: &mut State, tx: &mut Tx| state.step_scale(to, tx))
-            .el()
     };
     let left = |state: &mut State, inside: bool, tx: &mut Tx| {
         if inside || !state.settle_scale() {

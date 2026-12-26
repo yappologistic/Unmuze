@@ -12,7 +12,7 @@ use crate::app::{Ask, State};
 use crate::icons;
 use crate::theme::{self, Look, MARGIN, corner};
 use crate::type_scale;
-use crate::widgets::{Frame, RING, Row, Segments, line, switch};
+use crate::widgets::{Frame, Row, Segments, line, radio, ring_inside, switch};
 
 mod appearance;
 mod downloads;
@@ -144,7 +144,7 @@ fn sections(look: &Look, open: Section, beside: bool) -> El {
             } else {
                 (share(0.0), share(states::HOVER), scheme.on_surface_variant)
             };
-            let name = rune::row()
+            let name = radio(ring_inside(rune::row(), look), section.name(), on)
                 .key(format!("sections/{index}"))
                 .h(look.control())
                 .px(12.0)
@@ -152,13 +152,7 @@ fn sections(look: &Look, open: Section, beside: bool) -> El {
                 .radius(corner::CONTROL)
                 .fill(fill)
                 .hover_fill(over)
-                .focus_ring(RING[0], -RING[0], scheme.primary)
                 .role("tab")
-                .label(section.name())
-                .checked(on)
-                .focus_selected(on)
-                .focusable(true)
-                .press_on_return()
                 .on_press(move |state: &mut State, tx: &mut Tx| state.settings.open(section, tx))
                 .child(line(section.name(), type_scale::LABEL, ink));
             if beside { name.w_full() } else { name }

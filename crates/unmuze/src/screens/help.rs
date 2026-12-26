@@ -141,28 +141,24 @@ fn entry(look: &Look, beside: bool, name: El, text: El) -> El {
 }
 
 fn links(look: &Look) -> El {
-    let ground = look.scheme.on_surface.alpha(0.0);
     let button = |key, icon, label| {
         Button::new(look, key, label)
             .kind(Kind::Outlined)
-            .ground(ground)
             .icon(icon)
     };
     let link = |key, icon, label, address: &'static str| {
-        button(key, icon, label)
-            .on_press(move |state: &mut State, tx: &mut Tx| {
-                if tx.open_url(address).is_err() {
-                    state.say("The system did not open the page.", tx);
-                }
-            })
-            .el()
+        button(key, icon, label).on_press(move |state: &mut State, tx: &mut Tx| {
+            if tx.open_url(address).is_err() {
+                state.say("The system did not open the page.", tx);
+            }
+        })
     };
-    let settings = button("help/settings", &icons::SETTINGS, "Tools and updates")
-        .on_press(|state: &mut State, tx: &mut Tx| {
+    let settings = button("help/settings", &icons::SETTINGS, "Tools and updates").on_press(
+        |state: &mut State, tx: &mut Tx| {
             state.go(Page::Settings);
             state.settings.open(super::settings::Section::Tools, tx);
-        })
-        .el();
+        },
+    );
     rune::row()
         .w_full()
         .py(12.0)

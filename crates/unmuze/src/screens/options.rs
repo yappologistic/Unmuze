@@ -3,16 +3,17 @@
 
 use std::f32::consts::PI;
 
-use rune::{Align, El, TextStyle, Transition, Tx};
-use rusty_glass::material3::state;
+use rune::{Align, El, Transition, Tx};
 use unmuze_link::protocol::{Choice, Draft, Mode, Msg, Options};
 
+use super::table::{self, number};
 use crate::app::State;
 use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
-    Button, Kind, RING, Select, TextField, hairline, line, list_row, spinner, switch, words,
+    Button, Kind, Select, TextField, hairline, line, list_row, radio, radios, ring_inside, spinner,
+    states, switch, words,
 };
 
 /// Languages of subtitles, as the core writes them, and their names.
@@ -27,11 +28,6 @@ const LANGUAGES: [(&str, &str); 8] = [
     ("all", "All available"),
 ];
 
-/// Numbers that stand below each other.
-pub(super) const NUMBERS: TextStyle = TextStyle {
-    features: "'tnum' 1",
-    ..type_scale::SECOND
-};
 /// The columns of the form and of the qualities.
 pub(super) const LABEL: f32 = 72.0;
 const NAME: f32 = 92.0;
@@ -40,10 +36,7 @@ const SIZE: f32 = 88.0;
 
 /// A row of the page that is pressed.
 pub(super) fn pressed(look: &Look, height: f32, on: bool) -> El {
-    list_row(look, height, on)
-        .focus_ring(RING[0], -RING[0], look.scheme.primary)
-        .focusable(true)
-        .press_on_return()
+    ring_inside(list_row(look, height, on), look).focusable(true)
 }
 
 /// Audio or video as tabs over the qualities, or the name of the one there is. Both take the same
@@ -57,10 +50,7 @@ fn modes(look: &Look, options: &Options) -> El {
         .gap(20.0);
     let alone = options.modes.len() < 2;
     if !alone {
-        tabs = tabs
-            .role("radiogroup")
-            .label("Audio or video")
-            .focus_group();
+        tabs = radios(tabs, "Audio or video");
     }
     for (index, mode) in options.modes.iter().copied().enumerate() {
         let on = mode == options.mode;
@@ -81,15 +71,8 @@ fn modes(look: &Look, options: &Options) -> El {
             .child(rune::icon(icon, 18.0).color(ink))
             .child(line(name, type_scale::LABEL, ink).nowrap());
         if !alone {
-            tab = tab
-                .role("radio")
-                .label(name)
-                .checked(on)
+            tab = radio(tab, name, on)
                 .radius(6.0)
-                .focus_ring(RING[0], RING[1], scheme.primary)
-                .focus_selected(on)
-                .focusable(true)
-                .press_on_return()
                 .on_press(move |state: &mut State| state.send(Msg::SetMode { mode }));
             if on {
                 // It lies on the hairline below.
@@ -127,12 +110,9 @@ pub(super) fn offered(options: &Options) -> (Vec<Choice>, String) {
 pub(super) fn format(look: &Look, options: &Options) -> El {
     let exact = options.format.is_some();
     let (rows, now) = offered(options);
-    let list = rune::col()
+    let list = radios(rune::col(), "Quality")
         .key("presets")
         .w_full()
-        .role("radiogroup")
-        .label("Quality")
-        .focus_group()
         .children(rows.iter().map(|preset| {
             let on = !exact && preset.value == now;
             quality(look, preset, on)
@@ -194,12 +174,9 @@ fn quality(look: &Look, choice: &Choice, on: bool) -> El {
     if on {
         dot = dot.fill(scheme.on_primary);
     }
-    pressed(look, look.row_line(), on)
+    let label = format!("{} {}", choice.label, choice.detail);
+    radio(pressed(look, look.row_line(), on), &label, on)
         .key(format!("preset/{}", choice.value))
-        .role("radio")
-        .label(format!("{} {}", choice.label, choice.detail))
-        .checked(on)
-        .focus_selected(on)
         .on_press(move |state: &mut State| {
             let preset = value.clone();
             state.send(Msg::SetPreset { preset });
@@ -213,7 +190,7 @@ fn quality(look: &Look, choice: &Choice, on: bool) -> El {
                 .help_when_truncated(good),
         )
         .children((!kind.is_empty()).then(|| line(kind, type_scale::SECOND, quiet).w(KIND)))
-        .children(size.map(|size| line(size, NUMBERS, quiet).w(SIZE).align(Align::End)))
+        .children(size.map(|size| table::ending(number(size, quiet), SIZE)))
 }
 
 /// The name of a control in the first column, and the control in the second.
@@ -233,7 +210,6 @@ pub(super) fn name(state: &State, look: &Look, options: &Options) -> El {
     let control = TextField::new(look, "file-name", edit, "File name")
         .placeholder("Named by its title")
         .suffix(&*options.extension)
-        .height(look.control())
         .el(
             |state: &mut State| &mut state.pages.file_name.edit,
             |state: &mut State, _| {
@@ -285,22 +261,18 @@ pub(super) fn folder(look: &Look, options: &Options, room: bool) -> El {
         format!("{name} {shown} {change} the folder")
     };
     let from = now.clone();
-    let control = rune::row()
+    let control = states(rune::row(), look, fill, scheme.on_surface);
+    let control = ring_inside(control, look)
         .key("folder")
         .h(look.control())
         .px(12.0)
         .gap(8.0)
         .items_center()
         .radius(corner::CONTROL)
-        .fill(fill)
-        .hover_fill(state::layer(fill, scheme.on_surface, state::HOVER))
-        .press_fill(state::layer(fill, scheme.on_surface, state::PRESSED))
-        .focus_ring(RING[0], -RING[0], scheme.primary)
         .role("button")
         .label(label)
         .help(now.clone())
         .focusable(true)
-        .press_on_return()
         .on_press(move |_: &mut State, tx: &mut Tx| {
             State::pick_folder(tx, "Save to", &from, |state, dir, _| {
                 state.send(Msg::SetOutputDir { dir });
@@ -385,7 +357,8 @@ fn exact(state: &State, look: &Look, options: &Options) -> Option<El> {
     Some(field(look, "Format", menu).min_h(look.row_line() + 8.0))
 }
 
-fn plain(value: &str, label: &str) -> Choice {
+/// A choice about which there is nothing more to say.
+pub(super) fn plain(value: &str, label: &str) -> Choice {
     Choice {
         value: value.to_owned(),
         label: label.to_owned(),
@@ -574,7 +547,6 @@ fn ending(look: &Look, said: El, label: &str, ready: bool) -> El {
         .icon(&icons::DOWNLOAD)
         .disabled(!ready)
         .on_press(start)
-        .el()
         .h(look.field());
     rune::row()
         .key("act")

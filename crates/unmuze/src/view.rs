@@ -24,6 +24,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let scheme = &look.scheme;
     state.glass.set_env(look.env);
     cx.reduced_motion(look.env.reduced_motion);
+    cx.press_on_return();
     cx.focus_ring(widgets::RING[0], widgets::RING[1], scheme.primary);
     let ink = scheme.inverse_on_surface;
     cx.help_look(
@@ -151,7 +152,6 @@ fn snackbar(state: &State, look: &Look) -> El {
             .role("button")
             .label(label)
             .focusable(true)
-            .press_on_return()
     };
     let action = |label: &str| {
         let ink = scheme.inverse_primary;
@@ -252,7 +252,6 @@ fn stopped(look: &Look, dead: &Dead) -> El {
         .kind(Kind::Filled)
         .icon(&icons::ROTATE_CCW)
         .on_press(State::restart)
-        .el()
         .autofocus();
     let detail = (!dead.detail.is_empty()).then(|| {
         words(&*dead.detail, type_scale::BODY_SMALL, quiet)

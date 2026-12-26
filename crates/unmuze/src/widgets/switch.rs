@@ -50,7 +50,6 @@ pub(crate) fn switch<M>(
         .label(label)
         .checked(on)
         .focusable(true)
-        .press_on_return()
         .no_focus_ring()
         .press_group()
         .on_press(press)

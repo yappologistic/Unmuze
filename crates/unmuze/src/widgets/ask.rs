@@ -34,16 +34,13 @@ pub(crate) fn ask(look: &Look, ask: &Ask, from: Option<[f32; 4]>) -> El {
         .child(
             Button::new(look, "ask/no", "Cancel")
                 .kind(Kind::Text)
-                .ground(surface)
                 .on_press(|state: &mut State| state.answer(false))
-                .el()
                 .autofocus(),
         )
         .child(
             Button::new(look, "ask/yes", ask.yes.clone())
                 .kind(Kind::Danger)
-                .on_press(|state: &mut State| state.answer(true))
-                .el(),
+                .on_press(|state: &mut State| state.answer(true)),
         );
     let wide = (look.width - 48.0).clamp(200.0, 400.0);
     let panel = rune::col()

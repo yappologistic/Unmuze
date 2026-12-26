@@ -217,7 +217,8 @@ pub(crate) fn section(state: &mut State, section: Section) {
     *state.settings.section() = section;
 }
 
-fn look(state: &mut State, change: fn(&mut Appearance)) {
+/// The settings with another appearance.
+pub(crate) fn look(state: &mut State, change: fn(&mut Appearance)) {
     let mut view = settings();
     change(&mut view.settings.appearance);
     put(state, Event::Settings(view));

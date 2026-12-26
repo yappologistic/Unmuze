@@ -1,5 +1,6 @@
 //! The pages of the window.
 
+mod deeds;
 pub(crate) mod download;
 pub(crate) mod field;
 #[cfg(any(test, feature = "snap"))]
