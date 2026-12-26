@@ -204,8 +204,9 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
 fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.Sink<Input>, on: Launcher) -> Ran
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let args = f.args.clone()
-    for a in if info.is_empty() { link_args(f.url) } else { INFO_ARGS } { args.push(a.clone()) }
-    let p = Program { path: f.program.clone(), args, cwd: work.clone(), input: info.clone(), limit_ns: DOWNLOAD_LIMIT, slot: f.slot }
+    let told = !info.is_empty() && (try std.sys.write_text(path_in(work, INFO_FILE), info)).is_ok()
+    for a in if told { INFO_ARGS } else { link_args(f.url) } { args.push(a.clone()) }
+    let p = Program { path: f.program.clone(), args, cwd: work.clone(), limit_ns: DOWNLOAD_LIMIT, slot: f.slot }
     let lines = Lines.new()
     let ran = run_program(p, on) { piece =>
         // One read can hold many lines. Only a change of status and the last one matter.

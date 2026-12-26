@@ -48,10 +48,6 @@ fn play(part: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys
             }
         }
         "bad" => return 3
-        "echo" => {
-            wait_ms(300)
-            let _ = try std.sys.Stdio.write_out(read_all())
-        }
         "unpack" | "unpack and sit" => {
             let dir = std.sys.temp_dir()
             let _ = try std.sys.write_text(std.path.join(dir, "unpacked"), "a lot")
@@ -61,12 +57,6 @@ fn play(part: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys
         _ => {}
     }
     0
-}
-
-fn read_all() -> str needs { std.sys.Stdio } {
-    let all = std.bytes.Bytes.new()
-    while (std.sys.Stdio.read_in(mut all) ?? 0) > 0 {}
-    std.text.from_utf8_lossy(all.view_of())
 }
 
 /// Sits for half a minute and does not listen to a polite stop.
@@ -246,7 +236,7 @@ pub fn main() -> u8 {
             return 0
         }
         if args.len() == 2 && args[0] == "--play" { return play(args[1]) }
-        let link = args.get_view(args.len().saturating_sub(1)) ?? ""
+        let link = args.get_cloned(args.len().saturating_sub(1)) ?? ""
         if args.contains("--dump-single-json") {
             describe(link)
             return 0
@@ -254,6 +244,6 @@ pub fn main() -> u8 {
         let ending = "mp4"
         for i in 1..args.len() { if args[i - 1] == "--audio-format" { ending = args[i].clone() } }
         let told = args.contains("--load-info-json")
-        fetch(if told { link_in(read_all()) } else { link.to_owned() }, told, args.contains("--skip-unavailable-fragments"), ending)
+        fetch(if told { link_in(std.sys.Fs.read_text(link) ?? "") } else { link }, told, args.contains("--skip-unavailable-fragments"), ending)
     }
 }
