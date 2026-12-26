@@ -378,10 +378,10 @@ impl State {
                 palette.at = (at + step) % count;
                 tx.scroll_into_view(row_key(palette.at));
             }
-            // The other places of the window are covered, and their keys rest.
+            // The rest is for the field. What the window does by a key rests while it is covered.
             _ => match keys::command(event) {
                 Some(Command::Close | Command::Palette) => self.palette = None,
-                command => return command.is_some(),
+                _ => return false,
             },
         }
         true

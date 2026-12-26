@@ -223,8 +223,6 @@ impl State {
         }
         if page != self.page {
             self.settle_scale();
-            // It begins at its top.
-            self.edge.set(0.0);
         }
         self.page = page;
     }
