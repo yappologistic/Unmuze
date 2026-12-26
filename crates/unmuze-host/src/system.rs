@@ -1,14 +1,18 @@
 //! What this copy runs on, how it was installed and where its files go.
 
 use std::env;
-use std::fs::File;
+use std::fs::{self, File, TryLockError};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// The folder of 0.5 and before. Everything a person has saved is in it.
 const DATA_FOLDER: &str = "app.unmuze.local";
 /// A file beside the program with one word: the package it came in.
 const MARKER: &str = "install-kind";
+/// A file in the data folder, empty, that is locked while a program works there.
+const LOCK: &str = "in-use";
 
 /// How this copy was installed, with the path an update replaces where there is one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +84,36 @@ impl System {
             download_dir,
         })
     }
+
+    /// Keeps every other Unmuze out of the data folder for as long as the answer lives. `None`
+    /// when one is still in there after `patience`.
+    pub fn hold(&self, patience: Duration) -> Option<Hold> {
+        let until = Instant::now() + patience;
+        // A folder that cannot be written to has nothing to lose, and the core says what is wrong.
+        let _ = fs::create_dir_all(&self.data_dir);
+        let mut open = File::options();
+        open.write(true).create(true).truncate(false);
+        let Ok(file) = open.open(self.data_dir.join(LOCK)) else {
+            return Some(Hold(None));
+        };
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Some(Hold(Some(file))),
+                Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(TryLockError::WouldBlock) => return None,
+                // Some network disks have no locks. An app that does not start is worse.
+                Err(TryLockError::Error(_)) => return Some(Hold(None)),
+            }
+        }
+    }
 }
+
+/// The locked file, where the disk has locks. It lets go when it is dropped, and the system does that
+/// for a program that crashed.
+#[derive(Debug)]
+pub struct Hold(pub Option<File>);
 
 fn marker(exe: &Path) -> Option<String> {
     let mut word = String::new();
@@ -158,7 +191,7 @@ fn download_dir(home: Option<&Path>) -> Option<PathBuf> {
 fn download_dir(home: Option<&Path>) -> Option<PathBuf> {
     let home = home?;
     let config = absolute("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
-    let named = std::fs::read_to_string(config.join("user-dirs.dirs")).ok();
+    let named = fs::read_to_string(config.join("user-dirs.dirs")).ok();
     let named = named.and_then(|text| user_dir(&text, "XDG_DOWNLOAD_DIR", home));
     Some(named.unwrap_or_else(|| home.join("Downloads")))
 }
@@ -236,6 +269,9 @@ mod windows_folders {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
     use super::*;
 
     fn linux(marker: Option<&str>, appimage: Option<&str>) -> Install {
@@ -323,5 +359,88 @@ mod tests {
         assert!(system.exe.is_absolute() && system.download_dir.is_absolute());
         assert!(system.data_dir.ends_with(DATA_FOLDER));
         assert_eq!(system.install, Install::Dev);
+    }
+
+    fn at(data_dir: PathBuf) -> System {
+        System {
+            data_dir,
+            ..System::detect().unwrap()
+        }
+    }
+
+    /// The other program of the next test: it is started there, and does nothing among the others.
+    #[test]
+    fn holds_the_folder_it_is_told() {
+        let Some(folder) = env::var_os("UNMUZE_TEST_HOLD") else {
+            return;
+        };
+        let hold = at(folder.into()).hold(Duration::ZERO);
+        println!("\n{}", if hold.is_some() { "held" } else { "in use" });
+        let _ = std::io::stdin().read(&mut [0]);
+    }
+
+    #[test]
+    fn two_programs_never_share_a_data_folder() {
+        const NOW: Duration = Duration::ZERO;
+        const SOON: Duration = Duration::from_secs(20);
+        let folder = env::temp_dir().join(format!("unmuze-hold-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        // A folder that is not there yet, as at the first start.
+        let system = at(folder.join("data"));
+        let other = || {
+            let mut other = Command::new(env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("system::tests::holds_the_folder_it_is_told")
+                .env("UNMUZE_TEST_HOLD", &system.data_dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut lines = BufReader::new(other.stdout.take().unwrap()).lines();
+            let said = lines
+                .by_ref()
+                .map(Result::unwrap)
+                .find(|line| line == "held" || line == "in use");
+            (other, said.unwrap(), lines)
+        };
+
+        // One that crashes while it holds the folder leaves it free.
+        let (mut first, said, _lines) = other();
+        assert_eq!(said, "held");
+        assert!(system.hold(NOW).is_none());
+        first.kill().unwrap();
+        first.wait().unwrap();
+        // Windows takes a moment to see it.
+        let mine = system.hold(SOON).unwrap();
+        assert!(mine.0.is_some());
+        let (mut second, said, _lines) = other();
+        assert_eq!(said, "in use");
+        drop(second.stdin.take());
+        second.wait().unwrap();
+        drop(mine);
+
+        // One that is about to end is waited for, and no longer than it takes.
+        let (mut third, said, _lines) = other();
+        assert_eq!(said, "held");
+        let closing = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(third.stdin.take());
+            third.wait().unwrap();
+        });
+        let began = Instant::now();
+        assert!(system.hold(SOON).unwrap().0.is_some());
+        assert!(began.elapsed() < SOON);
+        closing.join().unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_folder_without_locks_is_used_all_the_same() {
+        // A file stands where the folder should be, so nothing can be written there.
+        let file = env::temp_dir().join(format!("unmuze-no-hold-{}", std::process::id()));
+        fs::write(&file, "").unwrap();
+        let hold = at(file.clone()).hold(Duration::from_mins(1)).unwrap();
+        assert!(hold.0.is_none());
+        fs::remove_file(&file).unwrap();
     }
 }

@@ -25,10 +25,13 @@ use ureq::config::Config;
 use ureq::http::{StatusCode, Uri, header};
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::unversioned::resolver::DefaultResolver;
-use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector};
+use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, NextTimeout};
 use ureq::{Agent, Proxy, Timeout};
 
 const CONNECT: Duration = Duration::from_secs(15);
+/// How long the first of several addresses has to itself. A network may offer IPv6 and lose all
+/// that goes there, and ureq would wait ten of the fifteen seconds for it.
+const FIRST: Duration = Duration::from_secs(1);
 /// The longest wait for a server that says nothing.
 const STALL: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: u32 = 10;
@@ -297,8 +300,44 @@ impl Connector for Shared {
         details: &ConnectionDetails<'_>,
         chained: Option<()>,
     ) -> std::result::Result<Option<Self::Out>, ureq::Error> {
-        self.0.connect(details, chained)
+        // A proxy makes the connection itself, in its own time.
+        let turns = turns(&details.addrs).filter(|_| details.config.proxy().is_none());
+        let Some((first, rest)) = turns else {
+            return self.0.connect(details, chained);
+        };
+        let over = |to: &[SocketAddr], after| {
+            let mut addrs = details.resolver.empty();
+            for addr in to {
+                addrs.push(*addr);
+            }
+            let timeout = NextTimeout {
+                after,
+                ..details.timeout
+            };
+            let details = ConnectionDetails {
+                addrs,
+                timeout,
+                current_time: Arc::clone(&details.current_time),
+                run_connector: Arc::clone(&details.run_connector),
+                register_shutdown: Arc::clone(&details.register_shutdown),
+                ..*details
+            };
+            self.0.connect(&details, chained)
+        };
+        over(&[first], details.timeout.after.min(FIRST.into()))
+            .or_else(|_| over(&rest, details.timeout.after))
     }
+}
+
+/// The address to try alone, and the order after that: the other family, and the first once more
+/// at the end, in case it is only far away.
+fn turns(addrs: &[SocketAddr]) -> Option<(SocketAddr, Vec<SocketAddr>)> {
+    let (first, others) = addrs
+        .split_first()
+        .filter(|(_, others)| !others.is_empty())?;
+    let mut rest = [others, &[*first]].concat();
+    rest.sort_by_key(|addr| addr.is_ipv4() == first.is_ipv4());
+    Some((*first, rest))
 }
 
 /// Lets a connection through when it leads to the public internet. Every redirect comes by here,

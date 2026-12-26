@@ -243,7 +243,7 @@ fn dropping(look: &Look) -> El {
 
 /// The core is gone, and with it everything that works. One way on.
 fn stopped(look: &Look, dead: &Dead) -> El {
-    const TITLE: &str = "Unmuze stopped working";
+    const TITLE: &str = "Unmuze is not working";
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
     let again = Button::new(look, "stopped/again", "Start again")
