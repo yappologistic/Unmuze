@@ -238,11 +238,10 @@ fn toggle(
 /// Some values of a setting with the words for them.
 type Values = [(&'static str, &'static str)];
 
-/// Segments for a setting that is one of `values`.
+/// A row that is one of `values`.
 fn one_of(
     look: &Look,
-    key: &str,
-    label: &str,
+    [key, title, detail]: [&str; 3],
     values: &'static Values,
     now: &str,
     set: fn(&mut Settings, String),
@@ -251,15 +250,16 @@ fn one_of(
         .iter()
         .position(|(value, _)| *value == now)
         .unwrap_or_default();
-    let mut segments = Segments::new(look, key, label, selected);
+    let mut segments = Segments::new(look, key, title, selected);
     for (_, name) in values {
         segments = segments.item(*name);
     }
-    segments.on_choose(move |state: &mut State, index, _| {
+    let control = segments.on_choose(move |state: &mut State, index, _| {
         if let Some((value, _)) = values.get(index) {
             state.change(|settings| set(settings, (*value).to_owned()));
         }
-    })
+    });
+    setting(look, key, title, detail, control)
 }
 
 #[cfg(test)]

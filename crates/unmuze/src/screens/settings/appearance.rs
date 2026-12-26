@@ -6,7 +6,7 @@ use rusty_glass::components::{Ground, Slider};
 use unmuze_link::protocol::Settings;
 
 use super::theme_tiles::theme_tiles;
-use super::{BESIDE, form, one_of, setting, toggle};
+use super::{one_of, setting, toggle};
 use crate::app::State;
 use crate::icons;
 use crate::theme::{self, ACCENTS, Look, corner};
@@ -15,102 +15,6 @@ use crate::widgets::{Button, Kind, Row, TextField, line, part, radio, radios};
 
 pub(super) fn view(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
     let now = &settings.appearance;
-    let style = one_of(
-        look,
-        "style",
-        "Colours",
-        &[
-            ("content", "Clear"),
-            ("tonalSpot", "Calm"),
-            ("vibrant", "Vivid"),
-            ("expressive", "Playful"),
-            ("neutral", "Grey"),
-        ],
-        &now.style,
-        |settings, style| settings.appearance.style = style,
-    );
-    let coloured = match now.style.as_str() {
-        "vibrant" => "The accent over the whole window",
-        "expressive" => "Several colours over the whole window",
-        "tonalSpot" => "Greys, and a softer accent",
-        "neutral" => "Greys, and no accent",
-        _ => "Greys, and the accent on small things",
-    };
-    let contrast = one_of(
-        look,
-        "contrast",
-        "Contrast",
-        &[
-            ("standard", "Standard"),
-            ("medium", "Medium"),
-            ("high", "High"),
-        ],
-        &now.contrast,
-        |settings, contrast| settings.appearance.contrast = contrast,
-    );
-    let motion = one_of(
-        look,
-        "motion",
-        "Motion",
-        &[("system", "System"), ("full", "Full"), ("reduced", "Less")],
-        &now.motion,
-        |settings, motion| settings.appearance.motion = motion,
-    );
-    let density = one_of(
-        look,
-        "density",
-        "Spacing",
-        &[("comfortable", "Comfortable"), ("compact", "Compact")],
-        &now.density,
-        |settings, density| settings.appearance.density = density,
-    );
-    let start = one_of(
-        look,
-        "start",
-        "First page",
-        &[
-            ("download", "Download"),
-            ("queue", "Queue"),
-            ("library", "Library"),
-        ],
-        &now.start_page,
-        |settings, page| settings.appearance.start_page = page,
-    );
-    let backdrop = one_of(
-        look,
-        "backdrop",
-        "Background",
-        &[
-            ("picture", "Cover"),
-            ("accent", "Accent"),
-            ("plain", "Plain"),
-        ],
-        &now.backdrop,
-        |settings, backdrop| settings.appearance.backdrop = backdrop,
-    );
-    let behind = match now.backdrop.as_str() {
-        "plain" => "One even colour",
-        "accent" => "Faint light in the accent",
-        _ => "Faint light from the open cover",
-    };
-    let navigation = one_of(
-        look,
-        "navigation",
-        "Pages",
-        &[("side", "At the side"), ("bottom", "At the bottom")],
-        &now.navigation,
-        |settings, place| settings.appearance.navigation = place,
-    );
-    let names = toggle(
-        look,
-        [
-            "labels",
-            "Names of the pages",
-            "Beside or below their signs",
-        ],
-        now.labels,
-        |settings, on| settings.appearance.labels = on,
-    );
     let theme = Row::new(look, "setting/theme", "Theme")
         .below(theme_tiles(look, now, &settings.theme))
         .el();
@@ -121,15 +25,47 @@ pub(super) fn view(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
             [
                 theme,
                 accent(state, look, &now.accent),
-                setting(look, "style", "Colours", coloured, style),
-                setting(look, "contrast", "Contrast", "", contrast),
+                one_of(
+                    look,
+                    ["style", "Colours", coloured(&now.style)],
+                    &[
+                        ("content", "Clear"),
+                        ("tonalSpot", "Calm"),
+                        ("vibrant", "Vivid"),
+                        ("expressive", "Playful"),
+                        ("neutral", "Grey"),
+                    ],
+                    &now.style,
+                    |settings, style| settings.appearance.style = style,
+                ),
+                one_of(
+                    look,
+                    ["contrast", "Contrast", ""],
+                    &[
+                        ("standard", "Standard"),
+                        ("medium", "Medium"),
+                        ("high", "High"),
+                    ],
+                    &now.contrast,
+                    |settings, contrast| settings.appearance.contrast = contrast,
+                ),
             ],
         ),
         part(
             look,
             "Light and glass",
             [
-                setting(look, "backdrop", "Background", behind, backdrop),
+                one_of(
+                    look,
+                    ["backdrop", "Background", behind(&now.backdrop)],
+                    &[
+                        ("picture", "Cover"),
+                        ("accent", "Accent"),
+                        ("plain", "Plain"),
+                    ],
+                    &now.backdrop,
+                    |settings, backdrop| settings.appearance.backdrop = backdrop,
+                ),
                 glass(state, look, now.glass),
             ],
         ),
@@ -137,15 +73,72 @@ pub(super) fn view(state: &State, look: &Look, settings: &Settings) -> Vec<El> {
             look,
             "Window",
             [
-                setting(look, "start", "First page", "", start),
-                setting(look, "navigation", "Pages", "", navigation),
-                names,
-                setting(look, "density", "Spacing", "", density),
+                one_of(
+                    look,
+                    ["start", "First page", ""],
+                    &[
+                        ("download", "Download"),
+                        ("queue", "Queue"),
+                        ("library", "Library"),
+                    ],
+                    &now.start_page,
+                    |settings, page| settings.appearance.start_page = page,
+                ),
+                one_of(
+                    look,
+                    ["navigation", "Pages", ""],
+                    &[("side", "At the side"), ("bottom", "At the bottom")],
+                    &now.navigation,
+                    |settings, place| settings.appearance.navigation = place,
+                ),
+                toggle(
+                    look,
+                    [
+                        "labels",
+                        "Names of the pages",
+                        "Beside or below their signs",
+                    ],
+                    now.labels,
+                    |settings, on| settings.appearance.labels = on,
+                ),
+                one_of(
+                    look,
+                    ["density", "Spacing", ""],
+                    &[("comfortable", "Comfortable"), ("compact", "Compact")],
+                    &now.density,
+                    |settings, density| settings.appearance.density = density,
+                ),
                 setting(look, "scale", "Size", "", scale(look, now.scale)),
-                setting(look, "motion", "Motion", "", motion),
+                one_of(
+                    look,
+                    ["motion", "Motion", ""],
+                    &[("system", "System"), ("full", "Full"), ("reduced", "Less")],
+                    &now.motion,
+                    |settings, motion| settings.appearance.motion = motion,
+                ),
             ],
         ),
     ]
+}
+
+/// What a style does with the accent.
+fn coloured(style: &str) -> &'static str {
+    match style {
+        "vibrant" => "The accent over the whole window",
+        "expressive" => "Several colours over the whole window",
+        "tonalSpot" => "Greys, and a softer accent",
+        "neutral" => "Greys, and no accent",
+        _ => "Greys, and the accent on small things",
+    }
+}
+
+/// What lies behind the pages.
+fn behind(backdrop: &str) -> &'static str {
+    match backdrop {
+        "plain" => "One even colour",
+        "accent" => "Faint light in the accent",
+        _ => "Faint light from the open cover",
+    }
 }
 
 /// The colour everything is made from: some to choose from, and a field for any other.
@@ -251,12 +244,7 @@ fn glass(state: &State, look: &Look, now: u32) -> El {
         .gap(8.0)
         .child(slider)
         .child(preview(state, look));
-    let row = Row::new(look, "setting/glass", "Glass").detail(detail);
-    if form(look) >= BESIDE {
-        row.trail(both).el()
-    } else {
-        row.below(both).el()
-    }
+    setting(look, "glass", "Glass", detail, both)
 }
 
 /// Something like a picture in the colours of the scheme, with a bar of glass over it.
