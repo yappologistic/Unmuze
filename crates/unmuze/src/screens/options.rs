@@ -313,7 +313,7 @@ pub(super) fn folder(look: &Look, options: &Options, room: bool) -> El {
                 .shrink(),
         )
         .child(path.min_w(0.0).grow(1.0).flex_basis(0.0))
-        .child(line(change, type_scale::LABEL, scheme.on_surface).nowrap());
+        .child(line(change, type_scale::LABEL, scheme.on_surface).shrink_by(0.0));
     field(look, "Folder", control)
 }
 

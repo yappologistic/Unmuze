@@ -243,6 +243,22 @@ fn a_field_takes_no_more_than_it_can_use() {
     }
 }
 
+/// The name of the folder gives way, not the word that says what a press does.
+#[test]
+fn the_folder_can_be_changed_in_a_narrow_list() {
+    let width = |width| {
+        let window = window((width, 560.0), false, |state| {
+            fixtures::get("playlist").unwrap()(state);
+        });
+        let elements = window.elements();
+        let change = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some("Change"));
+        change.unwrap().rect[2]
+    };
+    assert_eq!(width(900.0), width(1120.0));
+}
+
 #[test]
 fn escape_closes_a_question_and_keeps_everything() {
     let mut window = window((1120.0, 3000.0), false, settings);
