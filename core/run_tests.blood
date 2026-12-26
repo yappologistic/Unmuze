@@ -201,11 +201,11 @@ test "chapters and subtitles arrive, bad output does no harm" {
         }
         assert names_in(path_in(home, "out")).len() == 8
         // Without a connection it is over at once, and not tried a second time.
-        for kind in ["away", "none", "cuts"] {
+        for kind in ["away", "none", "cuts", "torn"] {
             let begun = std.sys.Clock.now()
             assert r.download(video(kind))
             assert r.expect({ e => has_status(e, .Failed) })
-            assert r.last_queue().items[0].message == (if kind == "cuts" { short_problem() } else { unreachable_problem() }).message
+            assert r.last_queue().items[0].message == (if kind == "cuts" || kind == "torn" { short_problem() } else { unreachable_problem() }).message
             assert std.sys.Clock.now() - begun < 20 * SECOND
         }
         // What is missing is no reason to throw the rest away, but it is said.

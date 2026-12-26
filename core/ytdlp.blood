@@ -37,6 +37,10 @@ pub struct Meter {
     pub offline: bool = false
     /// A piece of a stream was left out.
     pub gaps: bool = false
+    /// The pieces that the source says it does not have.
+    lost: Set<str> = Set.new()
+    /// A piece was left out that the source never called gone: the connection failed.
+    pub torn: bool = false
     /// The name of the finished file, empty until yt-dlp has put it in place.
     pub file: str = ""
 }
@@ -213,7 +217,13 @@ pub const WAITING: str = "Waiting for the connection"
 
 /// Reads one line of standard output. Most lines change nothing.
 pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
-    if line.starts_with("[download]") && line.contains(" Skipping fragment ") { m.gaps = true }
+    if line.starts_with("[download]") && line.contains(" Skipping fragment ") {
+        m.gaps = true
+        if !m.lost.contains(piece_of(line, " Skipping fragment ")) { m.torn = true }
+    }
+    if has_any(line, ["Got error: HTTP Error 404", "Got error: HTTP Error 410"]) && line.contains(" Retrying fragment ") {
+        let _ = m.lost.insert(piece_of(line, " Retrying fragment "))
+    }
     if line.contains("[download] Got error: ") { return trouble_step(mut m, line) }
     let space = line.find(" ") catch { NotFound => return .None }
     let word = line[0..space]
@@ -234,6 +244,9 @@ pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
         _ => .None
     }
 }
+
+/// The number after `mark`.
+priv fn piece_of(line: str, mark: str) -> str { (after(line, mark).split(" "))[0].clone() }
 
 /// The last part of a path of any system.
 priv fn file_name(path: str) -> str {

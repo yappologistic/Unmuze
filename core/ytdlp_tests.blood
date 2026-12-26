@@ -61,6 +61,18 @@ test "a download without a connection says so, and gives up where nothing has a 
     assert other.read("[download] Got error: HTTP Error 404: Not Found. Retrying fragment 3 (1/10)...") is .None && !other.offline
 }
 
+test "a piece is only missing at the source when the source says so" {
+    let said = "[download] Got error: HTTP Error 404: Not Found. Retrying fragment 4 (1/10)..."
+    let left = "[download] fragment not found; Skipping fragment 4 ..."
+    let next = "[download] fragment not found; Skipping fragment 41 ..."
+    let new = Meter {}
+    let _ = new.read(said)
+    let _ = new.read(left)
+    assert new.gaps && !new.torn
+    let _ = new.read(next)
+    assert new.torn
+}
+
 test "an exact format is asked for by its name, if it is a name" {
     let r = exact(.Audio, "audio-mp3", "251")
     assert has_pair(download_args(r, "", "2026.12.12"), "-f", "251/bestaudio/best")

@@ -182,6 +182,7 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
         .Done { code } => {
             if code == REJECTED { return .Failed(live_problem()) }
             if code != 0 && !meter.has_file() { return .Failed(failure_from(ran.err, meter.broken)) }
+            if meter.torn { return .Failed(short_problem()) }
         }
     }
     if on.stops.is_set(f.slot) { return .Stopped }
