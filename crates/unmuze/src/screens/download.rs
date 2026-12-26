@@ -183,7 +183,7 @@ fn said(state: &State, look: &Look, draft: &Draft) -> El {
         Some(problem) => {
             let text = format!("{} {}", problem.message, problem.suggestion);
             let sign = sign(&icons::CIRCLE_ALERT, look.scheme.error);
-            (Some(sign), text, ink)
+            (Some(sign), text.trim_end().to_owned(), ink)
         }
         None => (None, SOURCES.to_owned(), quiet),
     };

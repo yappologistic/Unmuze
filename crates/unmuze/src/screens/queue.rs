@@ -202,7 +202,7 @@ fn second(look: &Look, item: &Download) -> Vec<El> {
             .gap(6.0)
             .items_start()
             .children(sign)
-            .child(words(&*item.message, font, ink).max_lines(3));
+            .child(rest(words(&*item.message, font, ink)));
         let then = words(&*item.suggestion, font, quiet).key("then");
         let then = (!item.suggestion.is_empty()).then_some(then);
         return iter::once(why).chain(then).collect();
