@@ -197,15 +197,26 @@ fn each_state_of_an_update_offers_the_one_thing_to_do() {
 
 #[test]
 fn a_restart_says_what_becomes_of_the_downloads_where_there_are_some() {
-    for active in [0, 1] {
+    let kept = "The new version is in place. The downloads that still run begin again after it.";
+    let lost = "The new version is in place. Restarting stops the downloads that still run.";
+    for (active, library, said) in [
+        (0, true, None),
+        (0, false, None),
+        (1, true, Some(kept)),
+        (1, false, Some(lost)),
+    ] {
         let mut runtime = open("settings-update", (760.0, 560.0));
+        let mut settings = scenes::settings();
+        settings.settings.keep_history = library;
+        hear(&mut runtime, Event::Settings(settings));
         let mut update = Update::clone(&runtime.state.core.update);
         update.stage = UpdateStage::Installed;
         hear(&mut runtime, Event::Update(update));
         hear(&mut runtime, Event::Queue(scenes::running(active)));
-        let said =
-            "The new version is in place. The downloads that still run begin again after it.";
-        assert_eq!(texts(&runtime).contains(&said.into()), active > 0);
+        let texts = texts(&runtime);
+        for one in [kept, lost] {
+            assert_eq!(texts.contains(&one.into()), said == Some(one), "{one}");
+        }
     }
 }
 
