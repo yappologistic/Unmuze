@@ -191,7 +191,9 @@ fn fetch(link: str, told: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.S
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.contains("--version") || args.contains("-version") {
+        // Each of the two only knows its own word.
+        let asked = if (std.sys.Process.self_path() ?? "").contains("ffmpeg") { "-version" } else { "--version" }
+        if args.contains(asked) {
             say("2026.12.12")
             return 0
         }

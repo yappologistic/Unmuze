@@ -56,7 +56,7 @@ test "a new tool takes the old one's place only when it starts" {
         std.sys.Fs.copy_file("build/${program_file("fake-tool")}", temp)?
         std.sys.write_text(path_in(own, "part-0"), "the rest of a broken download")?
         assert set_up_tool(asset, dir, temp, Launcher.new("")) is .None
-        assert version_of(tool_path(dir, asset), Launcher.new("")) == "2026.12.12"
+        assert version_of(asset.tool, tool_path(dir, asset), Launcher.new("")) == "2026.12.12"
         assert names_in(home) == [asset.version] && names_in(own) == [asset.executable]
     }
 }

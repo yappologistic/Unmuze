@@ -16,17 +16,11 @@ fn tool_path(tools_dir: str, a: Asset) -> str {
     path_in(tool_dir(tools_dir, a), a.executable)
 }
 
-fn version_of(path: str, on: Launcher) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    for flag in version_args() {
-        let p = Program { path: path.clone(), args: [flag.clone()], limit_ns: VERSION_LIMIT, slot: TOOLS_SLOT }
-        let ran = capture_program(p, VERSION_OUTPUT, on)
-        if ran.end == RunEnd.Done(0) {
-            let version = read_version(std.text.from_utf8_lossy(ran.out.view_of()))
-            if !version.is_empty() { return version }
-        }
-        if (ran.end is .Stopped | .NotStarted) { return "" }
-    }
-    ""
+/// What the program at `path` says it is, or nothing when it does not work.
+fn version_of(id: ToolId, path: str, on: Launcher) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let p = Program { path: path.clone(), args: [version_arg(id)], limit_ns: VERSION_LIMIT, slot: TOOLS_SLOT }
+    let ran = capture_program(p, VERSION_OUTPUT, on)
+    if ran.end == RunEnd.Done(0) { read_version(std.text.from_utf8_lossy(ran.out.view_of())) } else { "" }
 }
 
 /// Ours first, then the one on PATH. The search skips relative folders of PATH, and on Windows the
@@ -46,13 +40,13 @@ fn find_tool(id: ToolId, tools_dir: str, os: str, arch: str, sure: bool, on: Lau
         for version in our_versions(tools_dir, asset) {
             let path = tool_path(tools_dir, Asset { version: version.clone(), ..asset.clone() })
             let pinned = version == asset.version
-            if (pinned && !sure && size_of(path) == asset.max_bytes) || !version_of(path, on).is_empty() {
+            if (pinned && !sure && size_of(path) == asset.max_bytes) || !version_of(id, path, on).is_empty() {
                 return FoundTool { id, source: if pinned { .Ours } else { .OursOld }, path, version: version.clone() }
             }
         }
     }
     let on_path = provide { std.sys.Env.Fixed(path_only(on.path)) } { std.sys.which(tool_name(id), .BinaryOnly) }
-    if on_path is .Some(path) { system_tool(id, path, version_of(path, on)) } else { missing_tool(id) }
+    if on_path is .Some(path) { system_tool(id, path, version_of(id, path, on)) } else { missing_tool(id) }
 }
 
 /// The versions of a tool that are in our folder: the pinned one, then the latest of those that an
@@ -75,7 +69,7 @@ fn set_up_tool(asset: Asset, tools_dir: str, temp: str, on: Launcher) -> Option<
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let path = tool_path(tools_dir, asset)
     let ready = try make_runnable(temp)
-    if ready.is_ok() && version_of(temp, on).is_empty() {
+    if ready.is_ok() && version_of(asset.tool, temp, on).is_empty() {
         let _ = try std.sys.Fs.remove(temp)
         return .Some(problem(
             "The new copy of ${tool_label(asset.tool)} does not start.",

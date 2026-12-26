@@ -84,9 +84,12 @@ pub fn tool_asset(id: ToolId, os: str, arch: str) -> Option<Asset> {
     .None
 }
 
-/// The arguments that make a tool tell its version, to be tried in this order.
-pub fn version_args() -> Vec<str> {
-    ["--version", "-version"]
+/// The argument that makes a tool tell its version.
+pub fn version_arg(id: ToolId) -> str {
+    match id {
+        .YtDlp => "--version"
+        .Ffmpeg => "-version"
+    }
 }
 
 /// The version in what a tool printed: "2026.12.12", or "n8.0.1-1" out of FFmpeg's sentence.

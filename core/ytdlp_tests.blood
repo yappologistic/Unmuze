@@ -156,7 +156,7 @@ test "a download in two streams is one bar and names its steps" {
         if messages.is_empty() || messages[messages.len() - 1] != message { messages.push(message) }
     }
     assert messages == ["Downloading", "Joining picture and sound", "Adding title and creator", "Adding artwork", "Splitting chapters"]
-    assert m.file == "media.mp4"
+    assert m.file == "media.mp4" && m.has_file()
 }
 
 test "streams weigh as much as they are big" {

@@ -162,6 +162,8 @@ fn World.check(w: World) {
     // A cancelled one stays until its program is gone.
     assert ended <= MAX_FINISHED + DOWNLOAD_SLOTS && w.e.dropped.len() <= DOWNLOAD_SLOTS
     assert w.queue.active.to_u64() + ended == w.e.rows.len()
+    // The counts of one list never reach the next.
+    assert w.queue.active > 0 || (w.e.tally.ended() == 0 && w.queue.fraction == 0.0)
     assert (w.e.rows.count { r => is_running(r.status) }) <= downloads(w.jobs)
     assert (w.e.draft.stage is .Checking(_)) == (w.e.look is .Some(_))
     assert w.calls.len() <= MAX_CALLS + 4
