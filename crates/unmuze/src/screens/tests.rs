@@ -24,7 +24,7 @@ fn open(scene: &str, size: (f32, f32)) -> Runtime<State> {
 }
 
 fn open_in(scene: &str, size: (f32, f32), dark: bool) -> Runtime<State> {
-    let fill = fixtures::get(scene).unwrap();
+    let (_, fill) = scenes::ALL.iter().find(|(name, _)| *name == scene).unwrap();
     let mut runtime = crate::app().headless_runtime(size, Env::new(dark, 1.0));
     runtime.state.bridge = Some(Bridge::off());
     fill(&mut runtime.state);
@@ -375,6 +375,61 @@ fn a_button_does_not_answer_while_its_work_is_done() {
         let button = by_key(&runtime, "setup/install").unwrap();
         assert_eq!(button.disabled, checking);
     }
+}
+
+/// Return and Escape are pressed before a question is read.
+#[test]
+fn a_question_begins_at_the_answer_that_changes_nothing() {
+    for key in [Key::Enter, Key::Escape] {
+        let mut runtime = open("library-clear", (1120.0, 760.0));
+        let no = by_key(&runtime, "ask/no").unwrap();
+        assert!(no.focused);
+        press(&mut runtime, key);
+        assert!(runtime.state.ask.is_none());
+        assert_eq!(sent(&runtime), []);
+    }
+}
+
+/// The core cleans a name, and must not do so under the hands of who types it.
+#[test]
+fn a_name_that_was_cleaned_is_shown_when_the_field_is_left() {
+    let mut runtime = open("download-audio", (1120.0, 760.0));
+    runtime.click("file-name");
+    write(&mut runtime, "?");
+    let mut draft = fixtures::draft_single(0, Mode::Audio);
+    draft.options.file_name = "cleaned".into();
+    hear(&mut runtime, Event::Draft(draft));
+    let text = |runtime: &Runtime<State>| runtime.state.pages.file_name.text().to_owned();
+    assert!(text(&runtime).ends_with('?'), "{}", text(&runtime));
+    press(&mut runtime, Key::Tab);
+    settle(&mut runtime);
+    assert_eq!(text(&runtime), "cleaned");
+}
+
+/// There is nothing to go back to otherwise.
+#[test]
+fn a_section_can_be_reset_where_it_was_changed() {
+    for changed in [false, true] {
+        let mut runtime = open("settings", (1120.0, 760.0));
+        let mut view = scenes::settings();
+        view.appearance_changed = changed;
+        hear(&mut runtime, Event::Settings(view));
+        runtime.click("settings/more");
+        settle(&mut runtime);
+        let texts = texts(&runtime);
+        assert_eq!(texts.contains(&"Reset the appearance".into()), changed);
+        assert!(texts.contains(&"Reset all settings".into()));
+    }
+}
+
+/// It is what tells that something is above.
+#[test]
+fn the_line_below_the_head_is_there_as_soon_as_something_is_above_it() {
+    let mut runtime = open("library", (1120.0, 760.0));
+    assert!(runtime.state.edge.get() < 0.5);
+    runtime.wheel(600.0, 500.0, -12.0);
+    settle(&mut runtime);
+    assert!(runtime.state.edge.get() > 0.5);
 }
 
 /// Its own cross does the same.

@@ -274,6 +274,17 @@ mod tests {
         local.on_settings(&view);
         assert_eq!(local.accent.text, view.settings.appearance.accent);
 
+        // The same colour without its sign is left as it was written.
+        let short = view
+            .settings
+            .appearance
+            .accent
+            .trim_start_matches('#')
+            .to_owned();
+        local.accent = TextEdit::new(short.clone());
+        local.on_settings(&view);
+        assert_eq!(local.accent.text, short);
+
         "#12".clone_into(&mut local.accent.text);
         local.accent.focused = true;
         local.on_settings(&view);
