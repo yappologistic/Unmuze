@@ -12,7 +12,7 @@ mod tests;
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -31,8 +31,6 @@ use ureq::{Agent, Proxy, Timeout};
 const CONNECT: Duration = Duration::from_secs(15);
 /// The longest wait for a server that says nothing.
 const STALL: Duration = Duration::from_secs(30);
-/// For a small answer as a whole, so a server that drips cannot hold a worker.
-const SMALL: Duration = Duration::from_secs(60);
 const MAX_REDIRECTS: u32 = 10;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 const CHUNK: usize = 64 * 1024;
@@ -194,10 +192,10 @@ impl Client {
                 .timeout_resolve(Some(connect))
                 .timeout_connect(Some(connect))
                 .timeout_per_read(Some(stall))
-                .timeout_per_write(Some(stall))
+                // Also when the server drips.
                 .timeout_recv_response(Some(stall * 2))
         };
-        let texts = config().timeout_global(Some(SMALL)).build();
+        let texts = config().timeout_global(Some(stall * 2)).build();
         let connector = Shared(Arc::new(DefaultConnector::new()));
         let pictures = agent(&texts, outside.chain(connector.clone()));
         Self {
@@ -318,15 +316,16 @@ impl Connector for Outside {
         chained: Option<()>,
     ) -> std::result::Result<Option<()>, ureq::Error> {
         // Behind a proxy there are no addresses, and only the name can be judged.
-        let outside = self.proxy.as_ref() == Some(details.uri)
-            || details.uri.host().is_some_and(is_public_name)
-                && details.addrs.iter().all(|addr| is_public(addr.ip()));
-        if outside {
+        if self.proxy.as_ref() == Some(details.uri) || is_outside(details.uri, &details.addrs) {
             Ok(chained)
         } else {
             Err(ureq::Error::HostNotFound)
         }
     }
+}
+
+fn is_outside(uri: &Uri, leads_to: &[SocketAddr]) -> bool {
+    uri.host().is_some_and(is_public_name) && leads_to.iter().all(|addr| is_public(addr.ip()))
 }
 
 /// An address in the public internet, or a name that can stand for one. `2130706433` and
@@ -402,20 +401,14 @@ fn read(agent: &Agent, url: &str, tell: &SyncSender<Step>) -> std::result::Resul
     if tell.send(Step::Head(head)).is_err() {
         return Ok(());
     }
-    // Without a limit of its own: every reader here counts for itself.
-    let mut body = response
-        .into_body()
-        .into_with_config()
-        .limit(u64::MAX)
-        .reader();
+    // Without a limit: whoever takes the parts counts them.
+    let mut body = response.into_body().into_reader();
     loop {
         let mut part = vec![0; CHUNK];
-        let got = match body.read(&mut part) {
-            Ok(0) => return Ok(()),
-            Ok(got) => got,
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error.into()),
-        };
+        let got = body.read(&mut part)?;
+        if got == 0 {
+            return Ok(());
+        }
         part.truncate(got);
         if tell.send(Step::Part(part)).is_err() {
             return Ok(());

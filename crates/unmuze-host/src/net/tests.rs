@@ -216,7 +216,8 @@ fn a_damaged_download_leaves_no_file() {
                 "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100\r\nabc"
             )
         }
-        "/said-too-big" => body(tls, "200 OK", "", &[1; 1001]),
+        // It is not waited for.
+        "/said-too-big" => write!(tls, "HTTP/1.1 200 OK\r\nContent-Length: 1001\r\n\r\n"),
         "/is-too-big" => {
             write!(tls, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")?;
             for _ in 0..11 {
@@ -270,10 +271,13 @@ fn a_header_without_an_end_is_refused() {
 
 #[test]
 fn cancel_ends_a_waiting_fetch_at_once() {
-    let server = Server::start(|_, tls| {
+    let (hung_up, ended) = channel();
+    let server = Server::start(move |_, tls| {
         write!(tls, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc")?;
         tls.flush()?;
-        thread::sleep(Duration::from_secs(20));
+        // Until the client hangs up, which is at once and not when it is tired of waiting.
+        let _ = tls.read(&mut [0]);
+        let _ = hung_up.send(());
         Ok(())
     });
     // Longer than the test may take, so only the cancel can end it.
@@ -289,6 +293,7 @@ fn cancel_ends_a_waiting_fetch_at_once() {
         fetch.join().unwrap().unwrap_err()
     });
     assert_eq!(error, "Stopped.");
+    ended.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(begin.elapsed() < Duration::from_secs(5));
     assert!(!dest.exists());
 
@@ -312,6 +317,39 @@ fn cancel_ends_a_fast_fetch_that_is_ahead_of_the_disk() {
         .fetch_file(&url, &dest, 1_000_000, &cancel, &mut slow_disk);
     assert_eq!(fetch.unwrap_err(), "Stopped.");
     assert!(!dest.exists());
+}
+
+/// Whoever waits is woken by the cancel itself. Nothing else ends a connection that is being made.
+#[test]
+fn cancel_wakes_whoever_waits() {
+    let (wake, steps) = sync_channel(AHEAD);
+    let client = Client::build(RootCerts::from(Vec::new()), None, CONNECT, CONNECT);
+    let agent = client.pictures;
+    let cancel = Cancel::default();
+    assert!(cancel.watch(Fetch { agent, wake }));
+    cancel.cancel();
+    assert!(matches!(steps.try_recv(), Ok(Step::End(Err(_)))));
+}
+
+/// Never silent for long, and never done.
+#[test]
+fn a_server_that_drips_holds_nobody() {
+    let server = Server::start(|path, tls| {
+        write!(tls, "HTTP/1.1 200 OK\r\nConnection: close\r\n")?;
+        write!(tls, "{}", if path == "/body" { "\r\n" } else { "X-Head: " })?;
+        for _ in 0..100 {
+            tls.write_all(b"x")?;
+            tls.flush()?;
+            thread::sleep(STALL / 4);
+        }
+        Ok(())
+    });
+    let begin = Instant::now();
+    let error = server.text("/body", 1000).unwrap_err();
+    assert!(error.contains("stopped answering"), "{error}");
+    let error = server.file("/head", &dest("drips"), 1000).unwrap_err();
+    assert!(error.contains("stopped answering"), "{error}");
+    assert!(begin.elapsed() < STALL * 8);
 }
 
 /// Accepts and never answers: neither the handshake nor anything else gets anywhere.
@@ -519,6 +557,25 @@ fn the_public_internet_is_known_by_its_addresses() {
     ] {
         assert!(!is_public_name(private), "{private}");
     }
+}
+
+/// A name is not enough: it may lead home, and one of its addresses is one too many.
+#[test]
+fn a_public_name_that_leads_home_is_refused() {
+    let uri = Uri::from_static("https://a.b/c");
+    let at = |addrs: &[&str]| -> Vec<SocketAddr> {
+        addrs.iter().map(|addr| addr.parse().unwrap()).collect()
+    };
+    assert!(is_outside(
+        &uri,
+        &at(&["1.1.1.1:443", "[2606:4700::1]:443"])
+    ));
+    assert!(!is_outside(&uri, &at(&["1.1.1.1:443", "192.168.1.1:443"])));
+    assert!(!is_outside(&uri, &at(&["[::1]:443"])));
+    assert!(!is_outside(
+        &Uri::from_static("https://localhost/"),
+        &at(&["1.1.1.1:443"])
+    ));
 }
 
 /// Random addresses against the list of the special ones, written down a second time as IANA does:
