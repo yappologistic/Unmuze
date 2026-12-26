@@ -34,7 +34,7 @@ test "what did not finish comes back at the next start, in order" (seed: u64) {
     assert [t.plan.clone() for t in next.e.tasks] == [l.1.clone() for l in left]
     assert next.queue.items.all { i => i.status == .Waiting } && downloads(next.jobs) == 0
     next.end_job(next.job({ j => j is .FindTools { .. } }), 0)
-    assert next.fetch(next.job({ j => j is .Download(_) })).name == or_empty(left[0].1.saved.file_name)
+    assert next.fetch(next.job({ j => j is .Download(_) })).plan == left[0].1
     next.settle()
     assert next.queue.items.all { i => i.status == .Completed } && (next.e.unsaved().all { f => f.0 != path_in("/data", "queue.json") })
 }

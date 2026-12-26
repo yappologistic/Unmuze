@@ -26,12 +26,9 @@ pub struct Fetch {
     slot: u64
     program: str
     args: Vec<str>
-    url: str
-    /// What yt-dlp said about `url` a moment ago, or empty.
+    plan: Plan
+    /// What yt-dlp said about its link a moment ago, or empty.
     info: str
-    base: str
-    folder: str
-    name: str
     work: str
 }
 
@@ -66,7 +63,7 @@ pub fn Job.lane(j: Job) -> Lane {
 }
 
 pub enum InspectEnd {
-    /// `info` is the whole answer, or empty when that is too long to keep.
+    /// `info` is the whole answer when its download can start from it, or empty.
     Found { what: Inspection, info: str }
     Failed(Problem)
     Stopped
@@ -143,15 +140,22 @@ fn inspect(program: str, args: Vec<str>, link: Link, on: Launcher) -> InspectEnd
         .Done { code } if code != 0 => .Failed(failure_from(ran.err, false))
         .Done { .. } => {
             let text = std.text.from_utf8_lossy(ran.out.view_of())
-            .Found { what: read_inspection(text, link), info: if text.len() <= INFO_LIMIT { text } else { "" } }
+            let what = read_inspection(text, link)
+            .Found { info: info_for(what, text), what }
         }
     }
 }
 
+/// Of several items only the first is wanted, and yt-dlp would load them all.
+fn info_for(what: Inspection, text: str) -> str {
+    if what is .Single(item) && item.alone && text.len() <= INFO_LIMIT { text.clone() } else { "" }
+}
+
 fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    let dir = prepare_dirs(f.base, f.folder, f.work) catch { e => return .Failed(folder_problem(e)) }
-    defer drop_work(dir, f.base, f.work)
+    let base = or_empty(f.plan.saved.output_dir)
+    let dir = prepare_dirs(base, f.plan.subfolder, f.work) catch { e => return .Failed(folder_problem(e)) }
+    defer drop_work(dir, base, f.work)
     let work = work_dir(dir, f.work)
     let meter = Meter.new()
     let ran = run_yt_dlp(f, work, mut meter, f.info, back, on)
@@ -163,7 +167,7 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
         // but it may lead to another file by now, so nothing of the first try is kept. What a site
         // has lost for good is left out, and the queue says so.
         remove_soon(work)
-        let _ = prepare_dirs(f.base, f.folder, f.work) catch { e => return .Failed(folder_problem(e)) }
+        let _ = prepare_dirs(base, f.plan.subfolder, f.work) catch { e => return .Failed(folder_problem(e)) }
         meter.begin_again()
         let again = f.clone()
         if gaps { again.args.push(WITH_GAPS.clone()) }
@@ -182,7 +186,7 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     }
     if on.stops.is_set(f.slot) { return .Stopped }
     let bare = f.args.contains("--write-subs") && !(names_in(work).any { n => subtitle_name("", n) is .Some(_) })
-    let path = place_files(work, dir, f.name, meter.file) catch {
+    let path = place_files(work, dir, or_empty(f.plan.saved.file_name), meter.file) catch {
         PlaceError.Nothing => return .Failed(problem("The download ended without a file.", "Try again, or choose another format."))
         PlaceError.Refused => return .Failed(problem("The file could not be saved.", "Check the free space and your rights in that folder."))
     }
@@ -203,7 +207,7 @@ fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.S
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let args = f.args.clone()
     let found = path_in(on.temp_of(f.slot), INFO_FILE)
-    for a in if info.is_empty() { link_args(f.url) } else { info_args(found) } { args.push(a.clone()) }
+    for a in if info.is_empty() { link_args(or_empty(f.plan.saved.url)) } else { info_args(found) } { args.push(a.clone()) }
     let p = Program { path: f.program.clone(), args, cwd: work.clone(), info: info.clone(), limit_ns: DOWNLOAD_LIMIT, slot: f.slot }
     let lines = Lines.new()
     let ran = run_program(p, on) { piece =>

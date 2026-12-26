@@ -129,9 +129,7 @@ pub struct Install {
 
 pub struct ToolState {
     view: Tools
-    yt_dlp: str
-    yt_dlp_version: str
-    ffmpeg: str
+    found: Vec<FoundTool>
     /// Something changed while a look was under way.
     look_again: bool
     install: Option<Install>
@@ -142,14 +140,17 @@ pub struct ToolState {
 pub fn ToolState.new() -> ToolState {
     ToolState {
         view: Tools { checked: false, ready: false, checking: false, installing: false, fraction: 0.0, message: "", problem: .None, items: [] }
-        yt_dlp: ""
-        yt_dlp_version: ""
-        ffmpeg: ""
+        found: []
         look_again: false
         install: .None
         sent_ns: 0
         unsent: false
     }
+}
+
+/// The program to start, without a path when there is none.
+fn ToolState.tool(t: ToolState, id: ToolId) -> FoundTool {
+    t.found.find({ f => f.id == id }) ?? missing_tool(id)
 }
 
 /// Downloads and lookups wait until it is known which program to start.
@@ -183,17 +184,8 @@ fn Engine.doubt_tools(mut e: Engine, why: Problem) {
 }
 
 fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
-    let items: Vec<Tool> = []
-    for f in found {
-        items.push(tool_view(f, e.hello.os, e.hello.arch))
-        match f.id {
-            .YtDlp => {
-                e.tools.yt_dlp = f.path.clone()
-                e.tools.yt_dlp_version = f.version.clone()
-            }
-            .Ffmpeg => e.tools.ffmpeg = f.path.clone()
-        }
-    }
+    let items = [tool_view(f, e.hello.os, e.hello.arch) for f in found]
+    e.tools.found = found.clone()
     let before = e.tools.view.ready
     e.tools.view.ready = items.all { t => t.ready }
     e.tools.view.items = move items
@@ -336,12 +328,8 @@ fn Engine.tool_set_up(mut e: Engine, trouble: Option<Problem>) {
 /// also not before the tools are looked at again.
 fn Engine.use_new_tool(mut e: Engine, asset: Asset) {
     let path = tool_path(e.tools_dir(), asset)
-    match asset.tool {
-        .YtDlp => {
-            e.tools.yt_dlp = path
-            e.tools.yt_dlp_version = asset.version.clone()
-        }
-        .Ffmpeg => e.tools.ffmpeg = path
+    for f in mut e.tools.found {
+        if f.id == asset.tool { f = FoundTool { id: f.id, source: .Ours, path: path.clone(), version: asset.version.clone() } }
     }
 }
 

@@ -213,7 +213,7 @@ test "a new tool is used at once, since the old one is gone" {
         assert w.tools.checking == (round == 1)
         w.pass(SECOND)
         assert w.looks_with() == tool_path(w.e.tools_dir(), asset)
-        assert w.e.tools.yt_dlp_version == asset.version
+        assert w.e.tools.tool(.YtDlp).version == asset.version
     }
 }
 
@@ -276,7 +276,7 @@ test "the next tool is on its way while one is set up, and each gets its turn" {
         if end != "no start" { w.end_job(w.job({ j => j is .SetUpTool { .. } }), 0) }
         assert (w.jobs.count { j => j is .SetUpTool { .. } }) == (if end == "both" { 1 } else { 0 })
         // The one that is there is used, and what the window said about the other is shown.
-        assert w.e.tools.yt_dlp.contains("2026.12.12") == (end != "no start")
+        assert w.e.tools.tool(.YtDlp).path.contains("2026.12.12") == (end != "no start")
         w.settle()
         assert w.e.tools.install is .None && w.tools.problem == match end {
             "both" => Option<Problem>.None

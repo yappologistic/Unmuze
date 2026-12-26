@@ -147,8 +147,9 @@ fn Engine.pump_queue(mut e: Engine) {
 }
 
 fn Engine.launch(mut e: Engine, at: u64, slot: u64) {
-    if e.tools.yt_dlp.is_empty() { return e.finish_row(at, .Failed, .Some(missing_program_problem())) }
-    if e.tools.ffmpeg.is_empty() { return e.finish_row(at, .Failed, .Some(missing_ffmpeg_problem())) }
+    let (yt_dlp, ffmpeg) = (e.tools.tool(.YtDlp), e.tools.tool(.Ffmpeg))
+    if yt_dlp.path.is_empty() { return e.finish_row(at, .Failed, .Some(missing_program_problem())) }
+    if ffmpeg.path.is_empty() { return e.finish_row(at, .Failed, .Some(missing_ffmpeg_problem())) }
     let run = e.new_run()
     let work = e.new_id()
     e.slots[slot] = run
@@ -160,13 +161,10 @@ fn Engine.launch(mut e: Engine, at: u64, slot: u64) {
     e.run(.Download(Fetch {
         run
         slot
-        program: e.tools.yt_dlp.clone()
-        args: download_args(plan, e.tools.ffmpeg, e.tools.yt_dlp_version)
-        url: or_empty(plan.saved.url)
+        program: yt_dlp.path
+        args: download_args(plan, ffmpeg.path, yt_dlp.version)
         info: e.take_info(plan)
-        base: or_empty(plan.saved.output_dir)
-        folder: plan.subfolder
-        name: or_empty(plan.saved.file_name)
+        plan
         work
     }))
 }
@@ -183,14 +181,11 @@ fn Engine.moved(mut e: Engine, run: u64, step: Step) {
     let .Some(at) = e.tasks.find_index({ t => t.run == run }) else { return }
     if !is_running(step.status) || !is_running(e.rows[at].status) { return }
     e.tasks[at].heard_ns = e.now.ns
-    let turned = e.rows[at].status != step.status || e.rows[at].message != step.message
-    let same = e.rows[at].fraction == step.fraction && e.rows[at].speed == step.speed && e.rows[at].eta == step.eta
-    if same && !turned { return }
-    e.rows[at].status = step.status
-    e.rows[at].message = step.message.clone()
-    e.rows[at].fraction = step.fraction
-    e.rows[at].speed = step.speed.clone()
-    e.rows[at].eta = step.eta.clone()
+    let Step { status, message, fraction, speed, eta } = step.clone()
+    let next = Download { status, message, fraction, speed, eta, ..e.rows[at].clone() }
+    if next == e.rows[at] { return }
+    let turned = next.status != e.rows[at].status || next.message != e.rows[at].message
+    e.rows[at] = move next
     if turned || e.now.ns >= e.tasks[at].sent_ns + STEP_NS { e.send_progress(at) } else { e.tasks[at].unsent = true }
 }
 
