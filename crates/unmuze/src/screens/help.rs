@@ -13,7 +13,7 @@ const RELEASES: &str = "https://github.com/yappologistic/Unmuze/releases";
 const ISSUES: &str = "https://github.com/yappologistic/Unmuze/issues";
 
 /// The keys of a shortcut, and what it does.
-const KEYS: [(&str, &str); 9] = [
+const KEYS: [(&str, &str); 12] = [
     ("Ctrl V", "Look up the link you copied"),
     ("Ctrl K", "Paste a link or search everything"),
     ("Ctrl L", "Go to the link field"),
@@ -21,6 +21,9 @@ const KEYS: [(&str, &str); 9] = [
     ("Ctrl 1 to 5", "Open a page"),
     ("Ctrl ,", "Open Settings"),
     ("Ctrl B", "Fold the side"),
+    ("Ctrl A", "Choose all of a playlist"),
+    ("Shift", "Press a second item to choose all between"),
+    ("Delete", "Remove what is picked in the library"),
     ("Tab", "Next control"),
     ("Esc", "Close what is open"),
 ];
@@ -178,4 +181,20 @@ fn links(look: &Look) -> El {
             RELEASES,
         ))
         .child(link("help/source", &icons::GLOBE, "Source code", SOURCE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guide_has_the_same_keys() {
+        let guide = include_str!("../../../../docs/features.md");
+        let rows = guide.lines().filter(|line| line.starts_with("| "));
+        let listed: Vec<&str> = rows.filter_map(|row| row.split('|').nth(1)).collect();
+        for (keys, _) in KEYS {
+            let first = keys.split(" to ").next().unwrap().replace(' ', "+");
+            assert!(listed.iter().any(|row| row.contains(&first)), "{first}");
+        }
+    }
 }
