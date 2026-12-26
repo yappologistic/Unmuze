@@ -16,13 +16,13 @@ const SAYS: &[(&str, &[&str])] = &[
     (
         "download-unsupported",
         &[
-            "This platform is not supported. Paste a public YouTube, SoundCloud, TikTok, Instagram, Twitter/X or Pinterest link.",
+            "This app currently supports permitted public YouTube, SoundCloud, TikTok, Instagram, Twitter/X, and Pinterest URLs.",
         ],
     ),
     ("download-checking", &["Looking the link up", "Cancel"]),
     (
         "download-failed",
-        &["Check the connection and try again.", "Try again"],
+        &["Check your internet connection and try again.", "Try again"],
     ),
     ("download-blocked", &["Try another link"]),
     (
@@ -68,7 +68,7 @@ const SAYS: &[(&str, &[&str])] = &[
     ("download-audio-only", &["SoundCloud", "More options"]),
     (
         "download-no-folder",
-        &["No folder yet", "Choose an output folder before saving."],
+        &["No folder yet", "Choose a folder before saving."],
     ),
     ("download-sent", &["In the queue", "Show queue", "Paste"]),
     (
@@ -83,7 +83,7 @@ const SAYS: &[(&str, &[&str])] = &[
             "Download 9 items",
         ],
     ),
-    ("playlist-none", &["0 of 5 chosen", "Nothing selected"]),
+    ("playlist-none", &["0 of 5 chosen", "Nothing chosen"]),
     ("playlist-one", &["Choose none", "Download 1 item"]),
     ("playlist-5000", &["5000 of 5000 chosen"]),
     ("queue-empty", &["Nothing in the queue", "Add a link"]),
@@ -102,7 +102,7 @@ const SAYS: &[(&str, &[&str])] = &[
         ],
     ),
     ("queue-one", &["Downloading", "64%"]),
-    ("queue-unmeasured", &["Looking the link up", "Up next"]),
+    ("queue-unmeasured", &["Checking the link", "Up next"]),
     (
         "queue-finished",
         &["Finished", "Clear finished", "Open", "Saved"],
@@ -114,8 +114,8 @@ const SAYS: &[(&str, &[&str])] = &[
             "Copy link",
             "Remove from list",
             "Try again",
-            "The connection was lost at 38 of 91 MB",
-            "Check the connection, then try again. What is there already is used again.",
+            "A part of the media could not be downloaded.",
+            "Check your internet connection and try again.",
         ],
     ),
     ("library-empty", &["Nothing saved yet", "Add a link"]),

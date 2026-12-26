@@ -9,6 +9,7 @@ mod library;
 mod places;
 mod says;
 mod settings;
+mod words;
 
 use super::fixtures;
 use crate::app::{Page, State};

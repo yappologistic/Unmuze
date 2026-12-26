@@ -171,7 +171,7 @@ mod tests {
         let tools = scenes::tools_failed();
         for first in [true, false] {
             let (title, detail) = greeting(&tools, first);
-            assert_eq!(title, "The managed tool could not be downloaded.");
+            assert_eq!(title, "The media tool could not be downloaded.");
             assert!(detail.starts_with("Check your internet connection"));
         }
     }
