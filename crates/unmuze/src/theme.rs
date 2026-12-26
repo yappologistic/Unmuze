@@ -1,5 +1,7 @@
 //! From the saved appearance to colours, sizes and motion.
 
+use std::cell::RefCell;
+
 use rune::{Color, Cx};
 use rusty_glass::material3::{Hct, MotionScheme, Scheme, Seed, Style, state};
 use rusty_glass::{Env, Glass};
@@ -69,6 +71,7 @@ pub(crate) fn ratio(one: Color, other: Color) -> f32 {
 #[derive(Clone, Debug)]
 pub(crate) struct Look {
     pub(crate) scheme: Scheme,
+    ground: Ground,
     pub(crate) width: f32,
     pub(crate) height: f32,
     /// Pixels of the display to a point.
@@ -83,6 +86,29 @@ pub(crate) struct Look {
     pub(crate) labels: bool,
     /// The person wants the pages at the foot of the window.
     at_foot: bool,
+}
+
+/// What a window is made of, from the bottom up.
+#[derive(Clone, Copy, Debug)]
+struct Ground {
+    desk: Color,
+    sheet: Color,
+    raised: Color,
+}
+
+impl Ground {
+    fn of(scheme: &Scheme) -> Self {
+        let surface = Hct::of(scheme.surface);
+        let at = |[light, dark]: [f64; 2]| {
+            let tone = if scheme.dark { dark } else { light };
+            Hct { tone, ..surface }.color()
+        };
+        Self {
+            desk: at(DESK),
+            sheet: at(SHEET),
+            raised: at(RAISED),
+        }
+    }
 }
 
 impl Look {
@@ -112,26 +138,17 @@ impl Look {
 
     /// What everything lies on: the bar at the top, the side and the line at the foot.
     pub(crate) fn desk(&self) -> Color {
-        self.surface(DESK)
+        self.ground.desk
     }
 
     /// What a page is written on.
     pub(crate) fn sheet(&self) -> Color {
-        self.surface(SHEET)
+        self.ground.sheet
     }
 
     /// What floats over the page and is written on: menus, dialogs, the palette.
     pub(crate) fn raised(&self) -> Color {
-        self.surface(RAISED)
-    }
-
-    fn surface(&self, [light, dark]: [f64; 2]) -> Color {
-        let tone = if self.scheme.dark { dark } else { light };
-        Hct {
-            tone,
-            ..Hct::of(self.scheme.surface)
-        }
-        .color()
+        self.ground.raised
     }
 
     /// The line between two regions of the sheet.
@@ -283,14 +300,15 @@ impl Default for Around {
 pub(crate) fn look(appearance: &Appearance, theme: &str, around: &Around) -> Look {
     let mut env = around.env;
     let contrast = contrast(&appearance.contrast, env.increased_contrast);
-    let scheme = scheme(appearance, contrast, is_dark(theme, around.dark));
+    let wish = Wish::new(appearance, contrast, is_dark(theme, around.dark));
+    let (scheme, ground) = wish.colours();
     env.reduced_motion = less_motion(&appearance.motion, env.reduced_motion);
     env.increased_contrast |= contrast >= 1.0;
     env.strength = strength(appearance.glass);
     env.ring = scheme.on_surface;
     // The one button that matters is the strongest contrast on the page, and needs no colour for
     // it. Who chose more colour gets it there.
-    let main = if is_calm(&appearance.style) {
+    let main = if is_calm(wish.style) {
         (scheme.on_surface, scheme.surface)
     } else {
         (scheme.primary, scheme.on_primary)
@@ -298,6 +316,7 @@ pub(crate) fn look(appearance: &Appearance, theme: &str, around: &Around) -> Loo
     let (width, height) = around.size;
     Look {
         scheme,
+        ground,
         width,
         height,
         pixels: around.pixels,
@@ -372,30 +391,70 @@ fn style(name: &str) -> Style {
     }
 }
 
-fn scheme(appearance: &Appearance, contrast: f32, dark: bool) -> Scheme {
-    let seed = rune::hex(&appearance.accent)
-        .or_else(|| rune::hex(ACCENT))
-        .unwrap_or(Color::BLACK);
-    let style = style(&appearance.style);
-    let scheme = Seed::new(seed).style(style).contrast(contrast).scheme(dark);
-    if !is_calm(&appearance.style) {
-        return scheme;
-    }
-    let scheme = grey(scheme);
-    if contrast > 0.0 {
-        return scheme;
-    }
-    let most = match style {
-        Style::Content => f64::INFINITY,
-        Style::TonalSpot => 24.0,
-        _ => 0.0,
-    };
-    quiet(&scheme, seed, most)
+/// The window is grey, and the accent only on small things.
+fn is_calm(style: Style) -> bool {
+    !matches!(style, Style::Vibrant | Style::Expressive)
 }
 
-/// The window is grey, and the accent only on small things.
-fn is_calm(name: &str) -> bool {
-    !matches!(style(name), Style::Vibrant | Style::Expressive)
+/// All that the colours of a window are made from.
+#[derive(Clone, Copy, PartialEq)]
+struct Wish {
+    accent: Color,
+    style: Style,
+    contrast: f32,
+    dark: bool,
+}
+
+impl Wish {
+    fn new(appearance: &Appearance, contrast: f32, dark: bool) -> Self {
+        let accent = rune::hex(&appearance.accent).or_else(|| rune::hex(ACCENT));
+        Self {
+            accent: accent.unwrap_or(Color::BLACK),
+            style: style(&appearance.style),
+            contrast,
+            dark,
+        }
+    }
+
+    /// Its colours. Working them out takes a millisecond and the view runs for every key, so the
+    /// last few are kept: those of the window, and the light and the dark ones that the settings
+    /// show.
+    fn colours(self) -> (Scheme, Ground) {
+        const KEPT: usize = 4;
+        type Made = (Wish, (Scheme, Ground));
+        thread_local! {
+            static LAST: RefCell<Vec<Made>> = const { RefCell::new(Vec::new()) };
+        }
+        LAST.with_borrow_mut(|last| {
+            if let Some((_, made)) = last.iter().find(|(wish, _)| *wish == self) {
+                return *made;
+            }
+            let scheme = self.scheme();
+            let made = (scheme, Ground::of(&scheme));
+            last.truncate(KEPT - 1);
+            last.insert(0, (self, made));
+            made
+        })
+    }
+
+    fn scheme(self) -> Scheme {
+        let scheme = Seed::new(self.accent)
+            .style(self.style)
+            .contrast(self.contrast)
+            .scheme(self.dark);
+        if !is_calm(self.style) {
+            return scheme;
+        }
+        if self.contrast > 0.0 {
+            return grey(scheme);
+        }
+        let most = match self.style {
+            Style::Content => f64::INFINITY,
+            Style::TonalSpot => 24.0,
+            _ => 0.0,
+        };
+        quiet(&scheme, self.accent, most)
+    }
 }
 
 /// `scheme` with greys that are grey. Material tints every surface with the seed, which over a
@@ -510,6 +569,10 @@ mod tests {
 
     use super::*;
 
+    fn scheme(appearance: &Appearance, contrast: f32, dark: bool) -> Scheme {
+        Wish::new(appearance, contrast, dark).scheme()
+    }
+
     #[test]
     fn a_theme_that_is_not_known_follows_the_system() {
         for system in [false, true] {
@@ -561,6 +624,32 @@ mod tests {
         }
         assert_ne!(base, scheme(&appearance(), 1.0, false));
         assert_ne!(base, scheme(&appearance(), 0.0, true));
+    }
+
+    /// The colours that are kept are those of the wish, whatever was asked for before it.
+    #[test]
+    fn colours_that_are_kept_are_the_right_ones() {
+        let mut wishes = Vec::new();
+        for accent in ["#2f7fc8", "#b3264a"] {
+            for style in ["content", "tonalSpot", "vibrant"] {
+                let chosen = Appearance {
+                    accent: accent.to_owned(),
+                    style: style.to_owned(),
+                    ..appearance()
+                };
+                for (contrast, dark) in [(0.0, false), (0.0, true), (0.5, true), (1.0, true)] {
+                    let wish = Wish::new(&chosen, contrast, dark);
+                    wishes.push((wish, wish.scheme()));
+                }
+            }
+        }
+        // Steps of every length go round them all, so each is asked for soon and late.
+        let mut at = 0;
+        for step in 0..wishes.len() * 40 {
+            at = (at + step % 7) % wishes.len();
+            let (wish, fresh) = wishes[at];
+            assert!(wish.colours().0 == fresh, "{at} after {step}");
+        }
     }
 
     /// How the window looks with each accent, style, contrast and theme. Any colour can be typed
