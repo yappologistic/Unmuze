@@ -110,6 +110,10 @@ fn greeting(tools: &Tools, first: bool) -> (&str, &str) {
     if tools.installing {
         return ("Getting ready", &tools.message);
     }
+    // There is only one after an install that did not work, also for someone who is new here.
+    if let Some(problem) = &tools.problem {
+        return (&problem.message, &problem.suggestion);
+    }
     if first {
         return (
             "Welcome to Unmuze",
@@ -117,13 +121,10 @@ fn greeting(tools: &Tools, first: bool) -> (&str, &str) {
              the real ones.",
         );
     }
-    match &tools.problem {
-        Some(problem) => (&problem.message, &problem.suggestion),
-        None => (
-            "The tools are missing",
-            "Unmuze needs yt-dlp and FFmpeg to save anything.",
-        ),
-    }
+    (
+        &tools.message,
+        "Nothing can be saved without them. Unmuze gets them and checks that they are the real ones.",
+    )
 }
 
 /// "Install both, 88 MB": what the press costs.
@@ -192,6 +193,16 @@ mod tests {
     fn someone_with_a_library_is_not_welcomed_again() {
         let tools = scenes::tools_missing();
         assert_eq!(greeting(&tools, true).0, "Welcome to Unmuze");
-        assert_eq!(greeting(&tools, false).0, "yt-dlp and FFmpeg are missing.");
+        assert_eq!(greeting(&tools, false).0, "yt-dlp and FFmpeg are missing");
+    }
+
+    #[test]
+    fn an_install_that_failed_says_why_also_the_first_time() {
+        let tools = scenes::tools_failed();
+        for first in [true, false] {
+            let (title, detail) = greeting(&tools, first);
+            assert_eq!(title, "The managed tool could not be downloaded.");
+            assert!(detail.starts_with("Check your internet connection"));
+        }
     }
 }
