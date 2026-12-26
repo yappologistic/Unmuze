@@ -73,6 +73,7 @@ test "every download reports on one stream and stays in its folder" {
         let args = download_args(recipe(mode, "best"), "", "2026.12.12")
         // Without the second one, the lines about converting go to standard error and are lost.
         for flag in ["--ignore-config", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
+        assert has_pair(args, "--retry-sleep", "exp=1:5") && has_pair(args, "--concurrent-fragments", "4")
         assert has_pair(args, "-o", "media.%(ext)s") && has_pair(args, "--playlist-items", "1")
         for word in ["before_dl:unmuze-plan ", "download:unmuze-load ", "postprocess:unmuze-work ", "after_move:unmuze-file "] {
             assert (args.count { a => a.starts_with(word) }) == 1
