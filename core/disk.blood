@@ -156,34 +156,34 @@ pub enum PlaceError {
 /// its name there as far as the program told it. A name that is taken gets " (2)": nothing is ever
 /// overwritten.
 pub fn place_files(work: str, dir: str, stem: str, wanted: str) -> str needs { std.sys.Fs } fails { PlaceError } {
-    let leaves: Vec<str> = []
-    let main: Option<u64> = .None
+    let main = ""
     let main_rank: u64 = 0
+    let others: Vec<str> = []
     for e in std.sys.Fs.list(work) catch { std.sys.IoError { .. } => fail .Refused } {
         if e.kind != .File || is_leftover(e.name) { continue }
-        if read_part(e.name) is .None && subtitle_name(stem, e.name) is .None {
-            // Only one file is neither a chapter nor subtitles. Should there be more, then it is
-            // the one the program named, else the largest.
-            let rank = if e.name == wanted { std.u64.MAX } else { size_of(path_in(work, e.name)) }
-            if main is .Some(_) && rank <= main_rank { continue }
-            main = .Some(leaves.len())
-            main_rank = rank
+        if read_part(e.name) is .Some(_) || subtitle_name(stem, e.name) is .Some(_) {
+            others.push(e.name.clone())
+            continue
         }
-        leaves.push(e.name.clone())
+        // Only one file is neither a chapter nor subtitles. Should there be more, then it is the
+        // one the program named, else the largest. The rest are steps on the way.
+        let rank = if e.name == wanted { std.u64.MAX } else { size_of(path_in(work, e.name)) }
+        if !main.is_empty() && rank <= main_rank { continue }
+        main = e.name.clone()
+        main_rank = rank
     }
-    let .Some(first) = main else { fail .Nothing }
+    if main.is_empty() { fail .Nothing }
     for n in 1..10_000u64 {
         let name = numbered_name(stem, n)
-        let targets = [path_in(dir, placed_name(name, leaf)) for leaf in leaves]
-        let free = true
-        for t in targets { if std.sys.Fs.exists(t) ?? true { free = false } }
+        let target = path_in(dir, placed_name(name, main))
+        let beside = [path_in(dir, placed_name(name, leaf)) for leaf in others]
+        let free = !(std.sys.Fs.exists(target) ?? true)
+        for t in beside { if std.sys.Fs.exists(t) ?? true { free = false } }
         if !free { continue }
         // The main file goes first: when its name was taken in this moment, nothing has moved yet.
-        if !(move_new(path_in(work, leaves[first]), targets[first]) catch { std.sys.IoError { .. } => fail .Refused }) { continue }
-        for i in 0..leaves.len() {
-            if i != first { let _ = try move_new(path_in(work, leaves[i]), targets[i]) }
-        }
-        return targets[first].clone()
+        if !(move_new(path_in(work, main), target) catch { std.sys.IoError { .. } => fail .Refused }) { continue }
+        for i in 0..others.len() { let _ = try move_new(path_in(work, others[i]), beside[i]) }
+        return target
     }
     fail .Refused
 }
