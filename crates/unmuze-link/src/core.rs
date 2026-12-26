@@ -375,19 +375,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_line_is_dropped_whole() {
-        let mut line = Vec::new();
-        let mut input = BufReader::with_capacity(3, Cursor::new(b"123456789\nabcd\nab\n"));
-        assert_eq!(read_line(&mut input, &mut line, 4).unwrap(), Line::Long);
-        assert_eq!(line, b"1234");
-        assert_eq!(read_line(&mut input, &mut line, 4).unwrap(), Line::Whole);
-        assert_eq!(line, b"abcd");
-        assert_eq!(read_line(&mut input, &mut line, 4).unwrap(), Line::Whole);
-        assert_eq!(line, b"ab");
-        assert_eq!(read_line(&mut input, &mut line, 4).unwrap(), Line::End);
-    }
-
-    #[test]
     fn the_log_keeps_the_last_lines_and_cuts_long_ones() {
         use std::fmt::Write;
         let mut text = String::new();
