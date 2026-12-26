@@ -1,7 +1,6 @@
 //! `cargo xtask release <dir>`: signatures, `latest.json` and checksums for a folder of packages.
 
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -29,20 +28,23 @@ pub(crate) fn release(root: &Path, dir: &Path) -> Result {
         return Err(format!("{}: missing {}", dir.display(), missing.join(", ")));
     }
 
-    match std::env::var(KEY_VAR) {
-        Ok(key) if !key.trim().is_empty() => {
-            let password = std::env::var(PASSWORD_VAR).unwrap_or_default();
-            sign_all(root, dir, &packages, &version, &key, &password)?;
-            let notes = notes(root)?;
-            let date = output(cmd("date", root).args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]))?;
-            let latest = latest(dir, &packages, &version, &notes, date.trim())?;
-            write(&dir.join("latest.json"), latest)?;
-        }
-        _ => println!(
+    let key = std::env::var(KEY_VAR).unwrap_or_default();
+    if key.trim().is_empty() {
+        println!(
             "release: {KEY_VAR} is not set. The packages stay unsigned, and without latest.json \
              no installed app will offer them."
-        ),
+        );
+        return checksums(root, dir);
     }
+    let secret = SecretFile::new(root, &key)?;
+    for package in packages.iter().filter(|of| !of.targets.is_empty()) {
+        sign(root, &dir.join(&package.file), &version, &secret)?;
+    }
+    drop(secret);
+    let notes = notes(root)?;
+    let date = output(cmd("date", root).args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]))?;
+    let latest = latest(dir, &packages, &version, &notes, date.trim())?;
+    write(&dir.join("latest.json"), latest)?;
     checksums(root, dir)
 }
 
@@ -91,20 +93,13 @@ fn latest(
     date: &str,
 ) -> Result<String> {
     let mut platforms = Map::new();
-    for package in packages
-        .iter()
-        .filter(|package| !package.targets.is_empty())
-    {
-        let signature = read(&signature_path(dir, &package.file))?;
-        let url = format!(
-            "https://github.com/yappologistic/Unmuze/releases/download/v{version}/{}",
-            package.file
-        );
-        for target in package.targets {
-            platforms.insert(
-                (*target).into(),
-                json!({ "signature": signature, "url": url }),
-            );
+    let release = "https://github.com/yappologistic/Unmuze/releases/download";
+    for Package { file, targets } in packages {
+        for target in *targets {
+            let signature = read(&signature_path(dir, file))?;
+            let url = format!("{release}/v{version}/{file}");
+            let platform = json!({ "signature": signature, "url": url });
+            platforms.insert((*target).into(), platform);
         }
     }
     let latest: Value = json!({
@@ -120,24 +115,6 @@ fn signature_path(dir: &Path, file: &str) -> PathBuf {
     dir.join(format!("{file}.sig"))
 }
 
-fn sign_all(
-    root: &Path,
-    dir: &Path,
-    packages: &[Package],
-    version: &str,
-    key: &str,
-    password: &str,
-) -> Result {
-    let secret = SecretFile::new(root, key)?;
-    for package in packages
-        .iter()
-        .filter(|package| !package.targets.is_empty())
-    {
-        sign(root, dir, &package.file, version, &secret.path, password)?;
-    }
-    Ok(())
-}
-
 /// The part of a signature that is signed itself. The app refuses an update without the version,
 /// or with an older one: nobody signs `latest.json`, so its number proves nothing.
 fn comment(time: &str, file: &str, version: &str) -> String {
@@ -146,43 +123,28 @@ fn comment(time: &str, file: &str, version: &str) -> String {
 
 /// Signs one file and checks the result against the public key. The `.sig` holds the minisign
 /// signature once more in base64, as the updater of 0.5 expects it.
-fn sign(root: &Path, dir: &Path, file: &str, version: &str, key: &Path, password: &str) -> Result {
-    let plain = dir.join(format!("{file}.minisig"));
+fn sign(root: &Path, file: &Path, version: &str, key: &SecretFile) -> Result {
+    let dir = file.parent().unwrap_or(root);
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let plain = dir.join(format!("{name}.minisig"));
     let time = output(cmd("date", root).arg("+%s"))?;
-    let mut child = cmd("minisign", root)
-        .arg("-S")
-        .arg("-s")
-        .arg(key)
-        .args(["-c", "signature from tauri secret key", "-t"])
-        .arg(comment(time.trim(), file, version))
-        .arg("-x")
-        .arg(&plain)
-        .arg("-m")
-        .arg(dir.join(file))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("cannot start minisign: {error}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // A key without a password is not asked for one, and has closed its end already.
-        let _ = writeln!(stdin, "{password}");
-    }
-    let status = child.wait().map_err(|error| error.to_string())?;
-    if !status.success() {
-        return Err(format!(
-            "{file}: not signed. Do {KEY_VAR} and {PASSWORD_VAR} belong together?"
-        ));
-    }
-    output(
-        cmd("minisign", root)
-            .args(["-V", "-q", "-P", PUBLIC_KEY, "-x"])
-            .arg(&plain)
-            .arg("-m")
-            .arg(dir.join(file)),
-    )
-    .map_err(|_| format!("{file}: signed with a key that installed apps do not know"))?;
+    let minisign = |options: &[&str]| {
+        let mut minisign = cmd("minisign", root);
+        minisign.args(options).arg("-m").arg(file);
+        minisign.arg("-x").arg(&plain).stdout(Stdio::null());
+        minisign
+    };
+    let mut signing = minisign(&["-S", "-c", "signature from tauri secret key"]);
+    signing.arg("-t").arg(comment(time.trim(), &name, version));
+    // A key without a password is not asked for one, and does not read this.
+    let password = std::env::var(PASSWORD_VAR).unwrap_or_default();
+    crate::run::feed(signing.arg("-s").arg(&key.path), &format!("{password}\n")).map_err(|_| {
+        format!("{name}: not signed. Do {KEY_VAR} and {PASSWORD_VAR} belong together?")
+    })?;
+    crate::run::run(&mut minisign(&["-V", "-q", "-P", PUBLIC_KEY]))
+        .map_err(|_| format!("{name}: signed with a key that installed apps do not know"))?;
     let coded = output(cmd("base64", root).arg("-w0").arg(&plain))?;
-    write(&signature_path(dir, file), coded)?;
+    write(&signature_path(dir, &name), coded)?;
     fs::remove_file(&plain).map_err(|error| error.to_string())
 }
 
@@ -196,22 +158,10 @@ impl SecretFile {
         let path = PathBuf::from(output(cmd("mktemp", root).arg("--suffix=.key"))?.trim());
         let secret = Self { path };
         // The variable holds the key file in base64.
-        let mut child = cmd("base64", root)
-            .arg("-d")
-            .stdin(Stdio::piped())
-            .stdout(fs::File::create(&secret.path).map_err(|error| error.to_string())?)
-            .spawn()
-            .map_err(|error| format!("cannot start base64: {error}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(key.trim().as_bytes())
-                .map_err(|error| error.to_string())?;
-        }
-        if child.wait().is_ok_and(|status| status.success()) {
-            Ok(secret)
-        } else {
-            Err(format!("{KEY_VAR} is not base64"))
-        }
+        let file = fs::File::create(&secret.path).map_err(|error| error.to_string())?;
+        crate::run::feed(cmd("base64", root).arg("-d").stdout(file), key.trim())
+            .map_err(|_| format!("{KEY_VAR} is not base64"))?;
+        Ok(secret)
     }
 }
 

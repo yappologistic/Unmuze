@@ -127,24 +127,22 @@ fn has_word(line: &str, word: &str) -> bool {
 /// these files name it a second time.
 fn check_versions(root: &Path, found: &mut Vec<String>) -> Result {
     let version = version(root)?;
-    let core = read(&root.join("core/package.blood"))?;
-    if !core.contains(&format!("version: \"{version}\"")) {
-        found.push(format!("core/package.blood: its version is not {version}"));
-    }
-    let toolchain = read(&root.join(".github/actions/setup-blood/action.yml"))?;
-    if let Some(blood) = field(&core, "toolchain:")
-        && !toolchain.contains(&format!("BLOOD_VERSION: \"{blood}\""))
-    {
-        found.push(format!(
-            ".github/actions/setup-blood/action.yml: it does not install Blood {blood}"
-        ));
-    }
-    if !read(&root.join("packaging/linux/metainfo.xml"))?
-        .contains(&format!("<release version=\"{version}\""))
-    {
-        found.push(format!(
-            "packaging/linux/metainfo.xml: no release {version}"
-        ));
+    let core = "core/package.blood";
+    let blood = field(&read(&root.join(core))?, "toolchain:").unwrap_or_default();
+    for (file, words) in [
+        (core, format!("version: \"{version}\"")),
+        (
+            ".github/actions/setup-blood/action.yml",
+            format!("BLOOD_VERSION: \"{blood}\""),
+        ),
+        (
+            "packaging/linux/metainfo.xml",
+            format!("<release version=\"{version}\""),
+        ),
+    ] {
+        if !read(&root.join(file))?.contains(&words) {
+            found.push(format!("{file}: it does not say {words}"));
+        }
     }
     if crate::release::section(&read(&root.join("CHANGELOG.md"))?, &version).is_none() {
         found.push(format!(

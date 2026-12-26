@@ -6,19 +6,13 @@ use std::path::{Path, PathBuf};
 use crate::Result;
 use crate::run::{self, cmd, install, make_dir};
 
-/// The core's file name on this system.
-pub(crate) const PROGRAM: &str = if cfg!(windows) {
-    "unmuze-core.exe"
-} else {
-    "unmuze-core"
-};
-
 /// Builds the core to `core/build/` and puts a copy beside the app's own program, which is
 /// where the app looks for it.
 pub(crate) fn build(root: &Path, release: bool) -> Result {
     let core = root.join("core");
     make_dir(&core.join("build"))?;
-    let out = Path::new("build").join(PROGRAM);
+    let name = program("unmuze-core");
+    let out = Path::new("build").join(&name);
     let mut blood = cmd("blood", &core);
     blood
         .arg("build")
@@ -38,7 +32,7 @@ pub(crate) fn build(root: &Path, release: bool) -> Result {
 
     let beside = target(root)
         .join(if release { "release" } else { "debug" })
-        .join(PROGRAM);
+        .join(name);
     let next = beside.with_extension("new");
     install(&core.join(out), &next, 0o755)?;
     // A rename also works while an old copy is running, where writing over it would not.
@@ -47,18 +41,9 @@ pub(crate) fn build(root: &Path, release: bool) -> Result {
 
 /// Builds the program that plays yt-dlp and `FFmpeg` in the core's tests. No package has it.
 pub(crate) fn build_stand_in(root: &Path) -> Result {
-    let name = if cfg!(windows) {
-        "fake-tool.exe"
-    } else {
-        "fake-tool"
-    };
-    let out = Path::new("build").join(name);
     let mut blood = cmd("blood", &root.join("core"));
-    run::run(
-        blood
-            .args(["build", "unmuze_fake.main", "--dev", "-o"])
-            .arg(out),
-    )
+    blood.args(["build", "unmuze_fake.main", "--dev", "-o"]);
+    run::run(blood.arg(Path::new("build").join(program("fake-tool"))))
 }
 
 /// Builds both programs and starts the app.
@@ -76,6 +61,11 @@ pub(crate) fn run(root: &Path, args: &[&str]) -> Result {
         cargo.arg("--release");
     }
     run::run(cargo.arg("--").args(app))
+}
+
+/// The file name of a program on this system.
+pub(crate) fn program(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
 /// Where cargo puts what it builds.

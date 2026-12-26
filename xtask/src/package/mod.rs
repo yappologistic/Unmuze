@@ -57,12 +57,8 @@ fn build(root: &Path) -> Result<Programs> {
     run(&mut cargo)?;
     let release = core::target(root).join("release");
     Ok(Programs {
-        app: release.join(if cfg!(windows) {
-            "unmuze.exe"
-        } else {
-            "unmuze"
-        }),
-        core: release.join(core::PROGRAM),
+        app: release.join(core::program("unmuze")),
+        core: release.join(core::program("unmuze-core")),
     })
 }
 

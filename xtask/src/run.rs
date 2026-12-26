@@ -2,8 +2,9 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::io::{self, Write as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 
 use crate::Result;
 
@@ -16,59 +17,62 @@ pub(crate) fn cmd(program: &str, dir: &Path) -> Command {
 
 /// Runs a program and fails with its name when it does.
 pub(crate) fn run(command: &mut Command) -> Result {
-    let name = shown(command);
-    match command.status() {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("{name}: {status}")),
-        Err(error) => Err(missing(&name, &error)),
-    }
+    let ended = command.status();
+    judge(command, ended, |status| *status).map(drop)
 }
 
 /// Runs a program and keeps what it prints. Its errors still go to the terminal.
 pub(crate) fn output(command: &mut Command) -> Result<String> {
-    let name = shown(command);
-    match command.stderr(Stdio::inherit()).output() {
-        Ok(out) if out.status.success() => {
-            String::from_utf8(out.stdout).map_err(|_| format!("{name}: its output is not text"))
+    let ended = command.stderr(Stdio::inherit()).output();
+    let out = judge(command, ended, |out| out.status)?;
+    String::from_utf8(out.stdout).map_err(|_| format!("{}: its output is not text", shown(command)))
+}
+
+/// Runs a program and gives it something to read. Whether that fits, its status tells.
+pub(crate) fn feed(command: &mut Command, input: &str) -> Result {
+    let ended = command.stdin(Stdio::piped()).spawn().and_then(|mut child| {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input.as_bytes());
         }
-        Ok(out) => Err(format!("{name}: {}", out.status)),
-        Err(error) => Err(missing(&name, &error)),
-    }
+        child.wait()
+    });
+    judge(command, ended, |status| *status).map(drop)
 }
 
 /// Runs a program next to others: what it prints comes out in one piece, when it is over.
 pub(crate) fn quietly(command: &mut Command) -> Result {
-    let name = shown(command);
-    match command.output() {
-        Ok(out) => {
-            eprint!(
-                "--- {name}\n{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            if out.status.success() {
-                Ok(())
-            } else {
-                Err(format!("{name}: {}", out.status))
-            }
-        }
-        Err(error) => Err(missing(&name, &error)),
+    let ended = command.output();
+    if let Ok(out) = &ended {
+        eprint!(
+            "--- {}\n{}{}",
+            shown(command),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
+    judge(command, ended, |out| out.status).map(drop)
 }
 
-fn missing(name: &str, error: &std::io::Error) -> String {
-    format!("cannot start {name}: {error}")
+/// What a program left behind, or an error with its name.
+fn judge<T>(
+    command: &Command,
+    ended: io::Result<T>,
+    status: impl Fn(&T) -> ExitStatus,
+) -> Result<T> {
+    let name = shown(command);
+    let left = ended.map_err(|error| format!("cannot start {name}: {error}"))?;
+    match status(&left) {
+        good if good.success() => Ok(left),
+        bad => Err(format!("{name}: {bad}")),
+    }
 }
 
 /// The program and its first words, enough to find it again. Never the environment.
 fn shown(command: &Command) -> String {
-    let words = command.get_args().take(3).map(OsStr::to_string_lossy);
-    let mut shown = command.get_program().to_string_lossy().into_owned();
-    for word in words {
-        shown.push(' ');
-        shown.push_str(&word);
-    }
-    shown
+    let words = [command.get_program()].into_iter();
+    let words = words.chain(command.get_args().take(3));
+    let words: Vec<_> = words.map(OsStr::to_string_lossy).collect();
+    words.join(" ")
 }
 
 pub(crate) fn read(path: &Path) -> Result<String> {

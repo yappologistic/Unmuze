@@ -46,57 +46,65 @@ struct Crate {
 
 fn notices(root: &Path) -> Result<String> {
     let mut texts = Texts::default();
-    let mut list = String::new();
     // Crates of one project share licence and version; they share an entry too.
-    let mut entries: BTreeMap<(String, String, Vec<String>), Vec<String>> = BTreeMap::new();
+    let mut entries: BTreeMap<_, Vec<String>> = BTreeMap::new();
     for package in shipped(root)?.into_values() {
-        let files = license_files(&package)?;
-        let mut holders = BTreeSet::new();
-        let mut used = BTreeSet::new();
-        for file in files {
-            let text = fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
-            let (lines, body) = split_copyright(&String::from_utf8_lossy(&text));
-            holders.extend(lines);
-            used.insert(texts.number(body));
-        }
-        let used: Vec<String> = used
-            .iter()
-            .map(|number| format!("[{number}](#text-{number})"))
-            .collect();
-        let mut lines = vec![format!("{}, text {}", package.license, used.join(", "))];
-        lines.extend(holders);
-        entries
-            .entry((package.page.clone(), package.version.clone(), lines))
-            .or_default()
-            .push(package.name);
+        let terms = terms(&package, &mut texts)?;
+        let entry = entries.entry((package.page, package.version, terms));
+        entry.or_default().push(package.name);
     }
-    for ((page, version, lines), names) in &entries {
-        let _ = writeln!(list, "- **{}** {version}, <{page}>", names.join(", "));
-        for line in lines {
-            let _ = writeln!(list, "  - {line}");
-        }
-    }
-    let mut more: Vec<PathBuf> = fs::read_dir(root.join(LICENCES))
-        .map_err(|error| format!("{LICENCES}: {error}"))?
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .collect();
-    more.sort();
-    let mut others = String::new();
-    for file in more {
-        let title = file.file_stem().unwrap_or_default().to_string_lossy();
-        let text = read(&file)?;
-        let _ = write!(
-            others,
-            "\n### {title}\n\n```text\n{}\n```\n",
-            text.trim_end()
+    let mut list = String::new();
+    for ((page, version, terms), names) in &entries {
+        let _ = writeln!(
+            list,
+            "- **{}** {version}, <{page}>{terms}",
+            names.join(", ")
         );
     }
     let by_hand = read(&root.join(BY_HAND))?;
     Ok(format!(
-        "{}\n## Libraries in the app\n\n{list}\n## Licence texts\n{}{others}",
+        "{}\n## Libraries in the app\n\n{list}\n## Licence texts\n{}{}",
         by_hand.trim_start(),
-        texts.shown()
+        texts.shown(),
+        by_hand_texts(root)?
     ))
+}
+
+/// The licence of a crate, where its text stands, and who wrote it: one line each.
+fn terms(package: &Crate, texts: &mut Texts) -> Result<String> {
+    let mut holders = BTreeSet::new();
+    let mut used = BTreeSet::new();
+    for file in license_files(package)? {
+        let text = fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
+        let (lines, body) = split_copyright(&String::from_utf8_lossy(&text));
+        holders.extend(lines);
+        used.insert(texts.number(body));
+    }
+    let used = used.iter().map(|at| format!("[{at}](#text-{at})"));
+    let used = used.collect::<Vec<_>>().join(", ");
+    let mut terms = format!("\n  - {}, text {used}", package.license);
+    for holder in holders {
+        let _ = write!(terms, "\n  - {holder}");
+    }
+    Ok(terms)
+}
+
+fn by_hand_texts(root: &Path) -> Result<String> {
+    let mut files: Vec<PathBuf> = fs::read_dir(root.join(LICENCES))
+        .map_err(|error| format!("{LICENCES}: {error}"))?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .collect();
+    files.sort();
+    let mut shown = String::new();
+    for file in files {
+        let title = file.file_stem().unwrap_or_default().to_string_lossy();
+        shown.push_str(&block(&title, read(&file)?.trim_end()));
+    }
+    Ok(shown)
+}
+
+fn block(title: &str, text: &str) -> String {
+    format!("\n### {title}\n\n```text\n{text}\n```\n")
 }
 
 /// The crates that are linked into the app on any system: no build tools, no test helpers and no
@@ -113,41 +121,38 @@ fn shipped(root: &Path) -> Result<BTreeMap<String, Crate>> {
             target,
         ]))?;
         let metadata: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-        let packages: HashMap<&str, &Value> = list(&metadata, "packages")
-            .filter_map(|package| Some((package["id"].as_str()?, package)))
-            .collect();
-        let nodes: HashMap<&str, &Value> = metadata
-            .get("resolve")
-            .into_iter()
-            .flat_map(|resolve| list(resolve, "nodes"))
-            .filter_map(|node| Some((node["id"].as_str()?, node)))
-            .collect();
-
-        let mut todo: Vec<&str> = packages
-            .iter()
-            .filter(|(_, package)| package["name"] == "unmuze" && package["source"].is_null())
-            .map(|(id, _)| *id)
-            .collect();
-        let mut seen = BTreeSet::new();
-        while let Some(id) = todo.pop() {
-            let (Some(package), Some(node)) = (packages.get(id), nodes.get(id)) else {
-                continue;
-            };
-            if is_macro(package) || !seen.insert(id) {
-                continue;
-            }
-            todo.extend(
-                list(node, "deps")
-                    .filter(|dep| is_linked(dep))
-                    .filter_map(|dep| dep["pkg"].as_str()),
-            );
-            if !package["source"].is_null() {
-                let found = describe(package);
-                shipped.insert(format!("{} {}", found.name, found.version), found);
-            }
-        }
+        let found = linked(&metadata).into_iter().map(describe);
+        shipped.extend(found.map(|of| (format!("{} {}", of.name, of.version), of)));
     }
     Ok(shipped)
+}
+
+/// The crates of others that end up in the app, by the names and links in cargo's list.
+fn linked(metadata: &Value) -> Vec<&Value> {
+    let packages = by_id(list(metadata, "packages"));
+    let nodes = by_id(list(&metadata["resolve"], "nodes"));
+    let app = packages
+        .iter()
+        .filter(|(_, package)| package["name"] == "unmuze" && package["source"].is_null());
+    let mut todo: Vec<&str> = app.map(|(id, _)| *id).collect();
+    let mut seen = BTreeMap::new();
+    while let Some(id) = todo.pop() {
+        let (Some(package), Some(node)) = (packages.get(id), nodes.get(id)) else {
+            continue;
+        };
+        if !is_macro(package) && seen.insert(id, *package).is_none() {
+            let deps = list(node, "deps").filter(|dep| is_linked(dep));
+            todo.extend(deps.filter_map(|dep| dep["pkg"].as_str()));
+        }
+    }
+    let found = seen.into_values();
+    found.filter(|of| !of["source"].is_null()).collect()
+}
+
+fn by_id<'a>(items: impl Iterator<Item = &'a Value>) -> HashMap<&'a str, &'a Value> {
+    items
+        .filter_map(|item| Some((item["id"].as_str()?, item)))
+        .collect()
 }
 
 fn list<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> + use<'a> {
@@ -294,11 +299,10 @@ impl Texts {
     }
 
     fn shown(&self) -> String {
-        let mut shown = String::new();
-        for (index, text) in self.texts.iter().enumerate() {
-            let _ = write!(shown, "\n### Text {}\n\n```text\n{text}\n```\n", index + 1);
-        }
-        shown
+        let texts = self.texts.iter().zip(1..);
+        texts
+            .map(|(text, number)| block(&format!("Text {number}"), text))
+            .collect()
     }
 }
 
