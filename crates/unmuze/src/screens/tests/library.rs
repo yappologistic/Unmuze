@@ -353,3 +353,20 @@ fn a_filter_that_holds_is_shown_also_where_nothing_is_left_to_choose() {
         }
     }
 }
+
+#[test]
+fn one_is_not_said_like_many() {
+    for (count, said) in [
+        (1, ["1 download", "1 file gone"]),
+        (2, ["2 downloads", "2 files gone"]),
+    ] {
+        let mut runtime = open("library", (1120.0, 760.0));
+        let mut library = Library::clone(&runtime.state.core.library);
+        (library.total, library.shown, library.missing) = (count, count, count);
+        hear(&mut runtime, Event::Library(library));
+        let texts = texts(&runtime);
+        for words in said {
+            assert!(texts.contains(&words.into()), "{words} in {texts:?}");
+        }
+    }
+}
