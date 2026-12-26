@@ -362,6 +362,17 @@ fn what_cannot_start_does_not_start() {
             "{scene}"
         );
     }
+    // Return in the field for the name does what the button does.
+    for ready in [false, true] {
+        let mut runtime = open("download-audio", (1120.0, 760.0));
+        let mut draft = fixtures::draft_single(0, Mode::Audio);
+        draft.can_start = ready;
+        hear(&mut runtime, Event::Draft(draft));
+        runtime.click("file-name");
+        press(&mut runtime, Key::Enter);
+        let start = ready.then_some(Msg::Start);
+        assert_eq!(sent(&runtime), start.into_iter().collect::<Vec<_>>());
+    }
 }
 
 /// A second press would ask for the same work again.
@@ -422,6 +433,81 @@ fn a_section_can_be_reset_where_it_was_changed() {
     }
 }
 
+#[test]
+fn a_colour_is_taken_when_it_is_whole_and_the_field_says_when_it_is_none() {
+    let mut runtime = open("settings", (1120.0, 760.0));
+    runtime.click("accent");
+    press(&mut runtime, Key::Command('a'));
+    press(&mut runtime, Key::Backspace);
+    let hint = "Write a colour as six digits, such as #2f7fc8.";
+    // Three digits are a colour too.
+    for (letter, wrong) in [
+        ("#", true),
+        ("1", true),
+        ("2", true),
+        ("3", false),
+        ("4", true),
+        ("5", true),
+        ("6", false),
+    ] {
+        write(&mut runtime, letter);
+        assert_eq!(texts(&runtime).contains(&hint.into()), wrong, "{letter}");
+    }
+    let now = |runtime: &Runtime<State>| {
+        let settings = runtime.state.core.settings.as_ref().unwrap();
+        settings.settings.appearance.accent.clone()
+    };
+    assert_eq!(now(&runtime), "#123456");
+    for _ in 0..7 {
+        press(&mut runtime, Key::Backspace);
+    }
+    assert!(
+        !texts(&runtime).contains(&hint.into()),
+        "nothing is not wrong"
+    );
+    assert_eq!(now(&runtime), "#112233", "the last that was whole");
+}
+
+/// Every step of a slider is seen at once. Saving each would write the file a hundred times.
+#[test]
+fn the_glass_is_saved_when_the_slider_is_let_go() {
+    let mut runtime = open("settings", (1120.0, 2400.0));
+    let glass = |runtime: &Runtime<State>| runtime.state.appearance().glass;
+    let [x, y, width, height] = by_key(&runtime, "glass").unwrap().rect;
+    let (before, y) = (glass(&runtime), y + height * 0.5);
+    runtime.window_pointer_down(x + width * 0.3, y);
+    for share in [0.4, 0.6, 0.8] {
+        runtime.window_pointer_move(x + width * share, y);
+        runtime.frame(1.0 / 60.0);
+    }
+    assert_ne!(glass(&runtime), before);
+    assert_eq!(sent(&runtime), []);
+    runtime.window_pointer_up(x + width * 0.8, y);
+    runtime.frame(1.0 / 60.0);
+    assert!(matches!(&sent(&runtime)[..], [Msg::SetSettings(_)]));
+}
+
+#[test]
+fn the_size_ends_where_the_core_ends_it() {
+    for (now, key, disabled) in [
+        (80, "scale/less", true),
+        (80, "scale/more", false),
+        (150, "scale/less", false),
+        (150, "scale/more", true),
+    ] {
+        let mut runtime = open("settings", (1600.0, 2400.0));
+        let mut view = scenes::settings();
+        view.settings.appearance.scale = now;
+        hear(&mut runtime, Event::Settings(view));
+        settle(&mut runtime);
+        assert_eq!(
+            by_key(&runtime, key).unwrap().disabled,
+            disabled,
+            "{now} {key}"
+        );
+    }
+}
+
 /// It is what tells that something is above.
 #[test]
 fn the_line_below_the_head_is_there_as_soon_as_something_is_above_it() {
@@ -430,6 +516,16 @@ fn the_line_below_the_head_is_there_as_soon_as_something_is_above_it() {
     runtime.wheel(600.0, 500.0, -12.0);
     settle(&mut runtime);
     assert!(runtime.state.edge.get() > 0.5);
+}
+
+#[test]
+fn a_link_that_is_cleared_leaves_the_keyboard_in_its_field() {
+    let mut runtime = open("download-typed", (1120.0, 760.0));
+    runtime.click("clear");
+    settle(&mut runtime);
+    assert_eq!(sent(&runtime), [Msg::ClearDraft]);
+    assert_eq!(runtime.state.pages.link.text(), "");
+    assert!(by_key(&runtime, "link").unwrap().focused);
 }
 
 /// Its own cross does the same.
@@ -688,5 +784,14 @@ fn nothing_moves_while_nothing_happens() {
         let busy = items.any(|item| unknown(item.status)) || *scene == "download-checking";
         let moves = runtime.frame(1.0 / 60.0) || runtime.next_wake().is_some();
         assert_eq!(moves, busy, "{scene}");
+        if busy {
+            scenes::look(&mut runtime.state, |look| {
+                "reduced".clone_into(&mut look.motion);
+            });
+            runtime.invalidate();
+            settle(&mut runtime);
+            let moves = runtime.frame(1.0 / 60.0) || runtime.next_wake().is_some();
+            assert!(!moves, "{scene} with less motion");
+        }
     }
 }
