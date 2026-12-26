@@ -1,17 +1,18 @@
 //! The items of a playlist, and which of them are wanted.
 
 use rune::{Align, El, KeyEvent, Tx};
-use unmuze_link::protocol::{Draft, Entry, Msg, Options, Playlist};
+use unmuze_link::protocol::{Draft, Entry, Msg, Playlist};
 
-use super::download::{APART, is_wide, known, narrower, page};
-use super::names::{name, title};
-use super::options::{folded, folder, folder_name, foot, format, further, pressed, result, toggle};
-use super::pick::Share;
+use super::Pages;
+use super::download::{APART, form, is_wide, known, narrower, page};
+use super::names::{names, spoken, title};
+use super::options::{folded, folder, folder_name, foot, pressed, result, toggle};
+use super::pick::share;
 use super::table::{figures, picture, rows};
 use crate::app::State;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{OUT, check, hairline, line, thumbnail};
+use crate::widgets::{OUT, below, beside, check, ink, line, rest, thumbnail};
 
 /// From this height of the window on, all choices fit beside the list.
 const TALL: f32 = 700.0;
@@ -32,14 +33,18 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
     ];
     let known = known(look, &playlist.creator, &facts);
     let form = || {
-        rune::col()
-            .key("choices")
-            .gap(16.0)
-            .child(format(look, options))
-            .child(hairline(look))
-            .child(place(look, options))
-            .child(hairline(look))
-            .child(further(state, look, options).mt(-8.0))
+        let place = below(8.0).child(folder(look, options, false)).child(toggle(
+            look,
+            [
+                "own-folder",
+                "A folder of its own",
+                "Named after the playlist.",
+            ],
+            options.playlist_folder,
+            None,
+            |on| Msg::SetPlaylistFolder { on },
+        ));
+        form(state, look, options, place).key("choices")
     };
     let list = list(look, playlist);
     // Over the list, and always in sight.
@@ -48,17 +53,16 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
         // They stay in sight beside a long list, if all of them fit into the window.
         let stays = !state.pages.further && look.height >= TALL;
         // Close to the name, which stands in the row above.
-        let form = rune::col()
+        let form = below(16.0)
             .w(narrower(look))
             .mt(-8.0)
-            .gap(16.0)
             .child(known)
-            .child(form().w_full());
+            .child(form());
         rune::row()
             .w_full()
             .gap(APART)
             .items_start()
-            .child(list.min_w(0.0).grow(1.0))
+            .child(rest(list))
             .child(if stays { form.sticky_top(0.0) } else { form })
     } else {
         // The items are what the page is about, and would begin below the window. Without a folder
@@ -68,13 +72,9 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
             "" => result(options),
             folder => format!("{} to {folder}", result(options)),
         };
-        let choices = folded(
-            look,
-            ["form", "Format and folder", &now],
-            open,
-            |pages| pages.choices = !pages.choices,
-            || form().w_full().pt(4.0).pb(8.0),
-        );
+        let words = ["form", "Format and folder", &now];
+        let turn = |pages: &mut Pages| pages.choices = !pages.choices;
+        let choices = folded(look, words, open, turn, || form().pt(4.0).pb(8.0));
         // As wide as the fill of a row under the pointer, which goes below it.
         let picks = rune::row()
             .mx(-OUT)
@@ -82,41 +82,19 @@ pub(super) fn view(state: &State, look: &Look, draft: &Draft) -> El {
             .fill(look.sheet())
             .sticky_top(0.0)
             .child(picks());
-        rune::col()
-            .w_full()
-            .gap(12.0)
+        below(12.0)
             .child(heading(look, playlist, 2))
             .child(known.mt(-12.0))
             .child(choices)
-            .child(rune::col().w_full().gap(8.0).child(picks).child(list))
+            .child(below(8.0).child(picks).child(list))
     };
-    page(
-        state,
-        look,
-        wide.then(picks),
-        foot(look, draft),
-        content.key("found"),
-    )
+    let foot = foot(look, draft);
+    page(state, look, wide.then(picks), foot, content.key("found"))
 }
 
 fn heading(look: &Look, playlist: &Playlist, lines: usize) -> El {
     let ink = look.scheme.on_surface;
     title(&playlist.title, type_scale::TITLE, ink, lines)
-}
-
-fn place(look: &Look, options: &Options) -> El {
-    rune::col()
-        .w_full()
-        .gap(8.0)
-        .child(folder(look, options, false))
-        .child(toggle(
-            look,
-            "own-folder",
-            ["A folder of its own", "Named after the playlist."],
-            options.playlist_folder,
-            None,
-            |on| Msg::SetPlaylistFolder { on },
-        ))
 }
 
 fn list(look: &Look, playlist: &Playlist) -> El {
@@ -133,28 +111,23 @@ fn list(look: &Look, playlist: &Playlist) -> El {
         |state, at| entry_at(state, *at).map(|entry| key(entry.index)),
         |state, look, _, at| entry_at(state, *at).map(|entry| row(state, look, entry)),
     );
-    rune::col()
-        .on_key(|state: &mut State, event: &KeyEvent, _: &mut Tx| {
-            let all = event.is_command('a');
-            if all {
-                state.send(Msg::SelectAll { on: true });
-            }
-            all
-        })
-        .child(rows)
+    let whole = rune::col().on_key(|state: &mut State, event: &KeyEvent, _: &mut Tx| {
+        let all = event.is_command('a');
+        if all {
+            state.send(Msg::SelectAll { on: true });
+        }
+        all
+    });
+    whole.child(rows)
 }
 
-fn entries_of(state: &State) -> &[Entry] {
-    state
-        .core
-        .draft
-        .playlist
-        .as_ref()
-        .map_or(&[], |playlist| &playlist.entries)
+fn entries(draft: &Draft) -> &[Entry] {
+    let playlist = draft.playlist.as_ref();
+    playlist.map_or(&[], |playlist| &playlist.entries)
 }
 
 fn entry_at(state: &State, at: usize) -> Option<&Entry> {
-    entries_of(state).get(at)
+    entries(&state.core.draft).get(at)
 }
 
 fn key(index: u32) -> String {
@@ -164,42 +137,29 @@ fn key(index: u32) -> String {
 /// The box for all of them, in the row of controls over the list.
 fn all(look: &Look, playlist: &Playlist) -> El {
     let scheme = &look.scheme;
-    let share = Share::of(playlist.selected, playlist.entries.len());
-    let on = match share {
-        Share::None => Some(false),
-        Share::Some => None,
-        Share::All => Some(true),
+    let (chosen, entries) = (playlist.selected, playlist.entries.len());
+    let on = share(chosen, entries);
+    let count = format!("{chosen} of {entries} chosen");
+    // All of them, unless all are chosen already.
+    let (turn, press) = match on {
+        Some(true) => (false, "Choose none"),
+        _ => (true, "Choose all"),
     };
-    let count = format!("{} of {} chosen", playlist.selected, playlist.entries.len());
-    let press = if share == Share::All {
-        "Choose none"
-    } else {
-        "Choose all"
-    };
-    let bar = pressed(look, look.row_line(), false)
+    let bar = rest(pressed(look, look.row_line(), false))
         .key("all")
         .role("checkbox")
         .label(format!("{count} {press}"))
-        .on_press(move |state: &mut State| state.send(share.press()))
+        .on_press(move |state: &mut State| state.send(Msg::SelectAll { on: turn }))
         .child(check(look, on))
-        .child(
-            line(&*count, type_scale::TEXT, scheme.on_surface)
-                .min_w(0.0)
-                .grow(1.0),
-        )
+        .child(rest(line(count, type_scale::TEXT, scheme.on_surface)))
         .child(line(press, type_scale::LABEL, scheme.on_surface).nowrap());
     let bar = match on {
         Some(on) => bar.checked(on),
         None => bar.checked_mixed(),
     };
     // As wide as the list below it, with the name of the playlist over the choices.
-    let beside = is_wide(look).then(|| heading(look, playlist, 1).w(narrower(look)));
-    rune::row()
-        .w_full()
-        .gap(APART)
-        .items_center()
-        .child(bar.min_w(0.0).grow(1.0))
-        .children(beside)
+    let name = is_wide(look).then(|| heading(look, playlist, 1).w(narrower(look)));
+    beside(APART).w_full().child(bar).children(name)
 }
 
 fn row(state: &State, look: &Look, entry: &Entry) -> El {
@@ -207,59 +167,32 @@ fn row(state: &State, look: &Look, entry: &Entry) -> El {
     let quiet = scheme.on_surface_variant;
     let index = entry.index;
     // What is seen, in its order, so that the row can be called by any part of it.
-    let spoken = [
-        &*index.to_string(),
-        &entry.title,
-        &entry.creator,
-        &entry.duration,
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" ");
-    let ink = if entry.selected {
-        scheme.on_surface
-    } else {
-        quiet
-    };
-    let mut said =
-        rune::col()
-            .min_w(0.0)
-            .grow(1.0)
-            .child(name(&entry.title, type_scale::TEXT, ink));
-    if !entry.creator.is_empty() {
-        said = said.child(name(&entry.creator, type_scale::META, quiet));
-    }
+    let number = index.to_string();
+    let words = [&*number, &entry.title, &entry.creator, &entry.duration];
+    let ink = ink(look, entry.selected);
+    let mode = state.core.draft.options.mode;
+    let small = figures(type_scale::META);
     pressed(look, look.row(), false)
         .key(key(index))
         .role("option")
-        .label(spoken)
+        .label(spoken(&words))
         .checked(entry.selected)
         .on_press(move |state: &mut State, tx: &mut Tx| {
-            let core = std::sync::Arc::clone(&state.core.draft);
-            if let Some(playlist) = &core.playlist
-                && let Some(msg) =
-                    state
-                        .pages
-                        .anchor
-                        .press(&playlist.entries, index, tx.mods().shift)
-            {
+            let draft = std::sync::Arc::clone(&state.core.draft);
+            let shift = tx.mods().shift;
+            if let Some(msg) = state.pages.anchor.press(entries(&draft), index, shift) {
                 state.send(msg);
             }
         })
         .child(check(look, Some(entry.selected)))
-        .child(
-            line(index.to_string(), figures(type_scale::META), quiet)
-                .w(28.0)
-                .align(Align::End),
-        )
+        .child(line(&*number, small, quiet).w(28.0).align(Align::End))
         .child(thumbnail(
             state,
             look,
             &entry.thumbnail,
             picture(look),
-            state.core.draft.options.mode,
+            mode,
         ))
-        .child(said)
-        .child(line(&*entry.duration, figures(type_scale::META), quiet).nowrap())
+        .child(names(&entry.title, ink, &entry.creator, quiet))
+        .child(line(&*entry.duration, small, quiet).nowrap())
 }

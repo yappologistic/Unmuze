@@ -2,7 +2,7 @@
 
 use rune::{El, Icon, Key, KeyEvent, TextEdit, Tx};
 use rusty_glass::material3::{Elevation, state as states};
-use unmuze_link::protocol::{Filter, Mode, Msg, Record, Settings};
+use unmuze_link::protocol::{Download, Filter, Mode, Msg, Record, Settings};
 
 use crate::activity;
 use crate::app::{Page, State};
@@ -40,21 +40,12 @@ pub(crate) struct Palette {
     held: bool,
 }
 
-type Change = fn(&mut Settings);
-
-enum Does {
-    Go(Page),
-    LookUp(String),
-    Send(Box<Msg>),
-    Change(Change),
-    /// Looks for these words in the library.
-    Find(String),
-}
-
 enum Sign {
     Icon(&'static Icon),
     Picture(String, Mode),
 }
+
+type Does = Box<dyn FnOnce(&mut State, &mut Tx)>;
 
 struct Entry {
     sign: Sign,
@@ -68,52 +59,47 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(icon: &'static Icon, name: impl Into<String>, does: Does) -> Self {
+    fn new(
+        icon: &'static Icon,
+        name: impl Into<String>,
+        also: &'static str,
+        does: impl FnOnce(&mut State, &mut Tx) + 'static,
+    ) -> Self {
         Self {
             sign: Sign::Icon(icon),
             name: name.into(),
             detail: String::new(),
+            also,
+            keys: "",
+            does: Box::new(does),
+        }
+    }
+
+    fn file(record: &Record) -> Self {
+        let id = record.id.clone();
+        // A file that is gone cannot be opened, but its link can be used again.
+        let (detail, does): (_, Does) = if record.missing {
+            let again = |state: &mut State, _: &mut Tx| {
+                state.go(Page::Download);
+                state.send(Msg::UseRecord { id });
+            };
+            ("File is gone", Box::new(again))
+        } else {
+            (&*record.creator, Box::new(tell(Msg::OpenFile { id })))
+        };
+        Self {
+            sign: Sign::Picture(record.thumbnail.clone(), record.mode),
+            name: record.title.clone(),
+            detail: detail.to_owned(),
             also: "",
             keys: "",
             does,
         }
     }
+}
 
-    fn also(mut self, words: &'static str) -> Self {
-        self.also = words;
-        self
-    }
-
-    fn keys(mut self, keys: &'static str) -> Self {
-        self.keys = keys;
-        self
-    }
-
-    fn file(record: &Record) -> Self {
-        // A file that is gone cannot be opened, but its link can be used again.
-        let does = if record.missing {
-            Msg::UseRecord {
-                id: record.id.clone(),
-            }
-        } else {
-            Msg::OpenFile {
-                id: record.id.clone(),
-            }
-        };
-        let detail = if record.missing {
-            "File is gone".to_owned()
-        } else {
-            record.creator.clone()
-        };
-        Self {
-            sign: Sign::Picture(record.thumbnail.clone(), record.mode),
-            name: record.title.clone(),
-            detail,
-            also: "",
-            keys: "",
-            does: Does::Send(Box::new(does)),
-        }
-    }
+fn tell(msg: Msg) -> impl FnOnce(&mut State, &mut Tx) {
+    |state, _| state.send(msg)
 }
 
 /// How well `query` fits: the lower the better, `None` when a word of it is nowhere.
@@ -151,11 +137,11 @@ fn commands(state: &State) -> Vec<Entry> {
     let mut all = Vec::new();
     let draft = &state.core.draft;
     if draft.can_start {
-        all.push(Entry::new(
-            &icons::DOWNLOAD,
-            &*draft.start_label,
-            Does::Send(Box::new(Msg::Start)),
-        ));
+        let name = &*draft.start_label;
+        all.push(Entry::new(&icons::DOWNLOAD, name, "", |state, _| {
+            state.go(Page::Queue);
+            state.send(Msg::Start);
+        }));
     }
     let places = [
         ("Ctrl 1", "new paste link"),
@@ -167,91 +153,65 @@ fn commands(state: &State) -> Vec<Entry> {
     for (page, (keys, also)) in Page::ALL.into_iter().zip(places) {
         if page != state.page {
             let name = format!("Go to {}", page.name());
-            all.push(
-                Entry::new(icon(page), name, Does::Go(page))
-                    .also(also)
-                    .keys(keys),
-            );
+            let go = Entry::new(icon(page), name, also, move |state, _| state.go(page));
+            all.push(Entry { keys, ..go });
         }
     }
     let queue = &state.core.queue;
     if queue.active > 0 {
-        all.push(
-            Entry::new(
-                &icons::CIRCLE_X,
-                "Cancel all downloads",
-                Does::Send(Box::new(Msg::CancelAll)),
-            )
-            .also("stop"),
-        );
+        let name = "Cancel all downloads";
+        all.push(Entry::new(&icons::CIRCLE_X, name, "stop", |state, _| {
+            queue::ask_to_stop(state);
+        }));
     }
-    if queue
-        .items
-        .iter()
-        .any(|item| !activity::is_active(item.status))
-    {
-        all.push(
-            Entry::new(
-                &icons::CHECK,
-                "Clear finished downloads",
-                Does::Send(Box::new(Msg::ClearFinished)),
-            )
-            .also("remove queue"),
-        );
+    let ended = |item: &Download| !activity::is_active(item.status);
+    if queue.items.iter().any(ended) {
+        let (name, also) = ("Clear finished downloads", "remove queue");
+        all.push(Entry::new(
+            &icons::CHECK,
+            name,
+            also,
+            tell(Msg::ClearFinished),
+        ));
     }
     if !draft.url.is_empty() {
-        all.push(
-            Entry::new(
-                &icons::X,
-                "Clear the link",
-                Does::Send(Box::new(Msg::ClearDraft)),
-            )
-            .also("new empty"),
-        );
+        let (name, also) = ("Clear the link", "new empty");
+        all.push(Entry::new(&icons::X, name, also, tell(Msg::ClearDraft)));
     }
     if let Some(view) = &state.core.settings {
-        let settings = &view.settings;
-        let themes: [(&str, &str, Change); 3] = [
-            ("light", "Use the light theme", |settings| {
-                "light".clone_into(&mut settings.theme);
-            }),
-            ("dark", "Use the dark theme", |settings| {
-                "dark".clone_into(&mut settings.theme);
-            }),
-            ("system", "Use the theme of the system", |settings| {
-                "system".clone_into(&mut settings.theme);
-            }),
-        ];
-        for (theme, name, change) in themes {
-            if settings.theme != theme {
-                all.push(
-                    Entry::new(&icons::SLIDERS_HORIZONTAL, name, Does::Change(change))
-                        .also("appearance colour color mode"),
-                );
+        let mut change = |name, also, set: fn(&mut Settings, &str), to: &'static str| {
+            let does = move |state: &mut State, _: &mut Tx| state.change(|now| set(now, to));
+            all.push(Entry::new(&icons::SLIDERS_HORIZONTAL, name, also, does));
+        };
+        for (theme, name) in [
+            ("light", "Use the light theme"),
+            ("dark", "Use the dark theme"),
+            ("system", "Use the theme of the system"),
+        ] {
+            if view.settings.theme != theme {
+                let set = |now: &mut Settings, to: &str| to.clone_into(&mut now.theme);
+                change(name, "appearance colour color mode", set, theme);
             }
         }
-        let (name, change): (_, Change) = if settings.appearance.density == "compact" {
-            ("Use comfortable rows", |settings| {
-                "comfortable".clone_into(&mut settings.appearance.density);
-            })
+        let (name, density) = if view.settings.appearance.density == "compact" {
+            ("Use comfortable rows", "comfortable")
         } else {
-            ("Use compact rows", |settings| {
-                "compact".clone_into(&mut settings.appearance.density);
-            })
+            ("Use compact rows", "compact")
         };
-        all.push(
-            Entry::new(&icons::SLIDERS_HORIZONTAL, name, Does::Change(change))
-                .also("appearance density size"),
-        );
+        let set = |now: &mut Settings, to: &str| to.clone_into(&mut now.appearance.density);
+        change(name, "appearance density size", set, density);
     }
-    all.push(
-        Entry::new(
-            &icons::MONITOR_DOWN,
-            "Look for a new version",
-            Does::Send(Box::new(Msg::CheckUpdate)),
-        )
-        .also("update"),
-    );
+    let name = "Look for a new version";
+    all.push(Entry::new(
+        &icons::MONITOR_DOWN,
+        name,
+        "update",
+        |state, tx| {
+            state.go(Page::Settings);
+            state.settings.open(Section::Updates, tx);
+            state.send(Msg::CheckUpdate);
+        },
+    ));
     all
 }
 
@@ -259,13 +219,10 @@ fn commands(state: &State) -> Vec<Entry> {
 fn found(state: &State, query: &str) -> Vec<Entry> {
     let query = query.trim();
     if let Some(link) = keys::link_in(query) {
-        let mut entry = Entry::new(
-            &icons::LINK,
-            "Look up this link",
-            Does::LookUp(link.clone()),
-        );
-        entry.detail = link;
-        return vec![entry];
+        let detail = link.clone();
+        let look = move |state: &mut State, tx: &mut Tx| state.take_link(&link, tx);
+        let entry = Entry::new(&icons::LINK, "Look up this link", "", look);
+        return vec![Entry { detail, ..entry }];
     }
     let commands = commands(state);
     if query.is_empty() {
@@ -289,13 +246,18 @@ fn found(state: &State, query: &str) -> Vec<Entry> {
     ranked.extend(files.map(|(rank, record)| (rank, Entry::file(record))));
     ranked.sort_by_key(|(rank, _)| *rank);
     let mut all: Vec<_> = ranked.into_iter().map(|(_, entry)| entry).collect();
-    if state.core.library.total > 0 {
+    if library.total > 0 {
         let name = format!("Search the library for \u{201c}{query}\u{201d}");
-        all.push(Entry::new(
-            &icons::SEARCH,
-            name,
-            Does::Find(query.to_owned()),
-        ));
+        // In all of it, as it says, and not in what an older filter left.
+        let filter = Filter {
+            query: query.to_owned(),
+            grouping: library.filter.grouping,
+            ..Filter::default()
+        };
+        all.push(Entry::new(&icons::SEARCH, name, "", |state, _| {
+            state.go(Page::Library);
+            state.send(Msg::SetFilter(filter));
+        }));
     }
     all
 }
@@ -330,34 +292,7 @@ impl State {
         let entry = palette.found.swap_remove(index);
         let (held, before) = (palette.held, self.page);
         self.palette = None;
-        match entry.does {
-            Does::Go(page) => self.go(page),
-            Does::LookUp(link) => self.take_link(&link, tx),
-            Does::Send(msg) => {
-                match *msg {
-                    Msg::Start => self.go(Page::Queue),
-                    Msg::CancelAll => return queue::ask_to_stop(self),
-                    Msg::UseRecord { .. } => self.go(Page::Download),
-                    Msg::CheckUpdate => {
-                        self.go(Page::Settings);
-                        self.settings.open(Section::Updates, tx);
-                    }
-                    _ => {}
-                }
-                self.send(*msg);
-            }
-            Does::Change(change) => self.change(change),
-            Does::Find(query) => {
-                // In all of it, as it says, and not in what an older filter left.
-                let filter = Filter {
-                    query,
-                    grouping: self.core.library.filter.grouping,
-                    ..Filter::default()
-                };
-                self.go(Page::Library);
-                self.send(Msg::SetFilter(filter));
-            }
-        }
+        (entry.does)(self, tx);
         // What it would go back to went with the old page.
         if held && self.page != before {
             tx.focus(place_key(self.page), true);
@@ -644,7 +579,8 @@ mod tests {
             let mut state = full();
             state.page = page;
             for entry in commands(&state) {
-                if let Does::Go(to) = entry.does {
+                let to = entry.name.strip_prefix("Go to ");
+                if let Some(to) = to.and_then(|to| Page::ALL.into_iter().find(|p| p.name() == to)) {
                     assert_eq!(keys::written(entry.keys), Some(Command::Go(to)));
                 } else {
                     assert_eq!(entry.keys, "", "{}", entry.name);

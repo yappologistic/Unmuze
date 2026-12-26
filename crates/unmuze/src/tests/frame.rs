@@ -86,6 +86,42 @@ fn the_downloads_are_told_of_on_every_page_and_move_nothing() {
     }
 }
 
+/// The core kept what was not finished at the last end. Nobody has started that just now.
+#[test]
+fn what_the_queue_has_at_the_start_is_shown_and_not_announced() {
+    let mut window = window(SIZES[0], false, |_| ());
+    window.update(|state, tx| {
+        let version = String::new();
+        for event in [
+            Event::Ready { version },
+            Event::Draft(unmuze_link::protocol::Draft::default()),
+            Event::Queue(scenes::running(3)),
+            Event::Settings(scenes::settings()),
+        ] {
+            state.apply(event, tx);
+        }
+    });
+    rest(&mut window);
+    assert_eq!(window.state.page, Page::Download);
+    assert!(!window.state.notice_shown);
+    assert_eq!(window.find("show-queue"), None, "as after Start");
+    assert!(says(&window, "3 downloads"), "at the foot");
+    let label = |key: &str| {
+        let there = window.elements();
+        let mut there = there.iter().filter(|el| el.key.as_deref() == Some(key));
+        there.next().and_then(|el| el.label.clone())
+    };
+    assert_eq!(
+        label("places/1").as_deref(),
+        Some("Queue, 3 downloads are running")
+    );
+    window.update(|state, _| state.go(Page::Queue));
+    rest(&mut window);
+    for id in 0..3 {
+        assert!(window.find(&format!("download/{id}")).is_some(), "{id}");
+    }
+}
+
 /// They would push what the downloads do out of a narrow window.
 #[test]
 fn the_keys_at_the_foot_are_there_where_there_is_room() {

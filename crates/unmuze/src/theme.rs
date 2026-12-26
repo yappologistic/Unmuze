@@ -300,9 +300,10 @@ impl Default for Around {
 pub(crate) fn look(appearance: &Appearance, theme: &str, around: &Around) -> Look {
     let mut env = around.env;
     let contrast = contrast(&appearance.contrast, env.increased_contrast);
-    let wish = Wish::new(appearance, contrast, is_dark(theme, around.dark));
+    let dark = is_on(theme, ["light", "dark"], around.dark);
+    let wish = Wish::new(appearance, contrast, dark);
     let (scheme, ground) = wish.colours();
-    env.reduced_motion = less_motion(&appearance.motion, env.reduced_motion);
+    env.reduced_motion = is_on(&appearance.motion, ["full", "reduced"], env.reduced_motion);
     env.increased_contrast |= contrast >= 1.0;
     env.strength = strength(appearance.glass);
     env.ring = scheme.on_surface;
@@ -346,12 +347,9 @@ pub(crate) fn appearance() -> Appearance {
     }
 }
 
-pub(crate) fn is_dark(theme: &str, system: bool) -> bool {
-    match theme {
-        "light" => false,
-        "dark" => true,
-        _ => system,
-    }
+/// Whether it is `on`: as the person chose it, or as the system has it.
+fn is_on(chosen: &str, [off, on]: [&str; 2], system: bool) -> bool {
+    chosen == on || (chosen != off && system)
 }
 
 /// The level of contrast that Material's schemes take. The system can only raise it.
@@ -361,14 +359,6 @@ fn contrast(chosen: &str, system: bool) -> f32 {
         _ if system => 1.0,
         "medium" => 0.5,
         _ => 0.0,
-    }
-}
-
-fn less_motion(chosen: &str, system: bool) -> bool {
-    match chosen {
-        "full" => false,
-        "reduced" => true,
-        _ => system,
     }
 }
 
@@ -578,10 +568,19 @@ mod tests {
     #[test]
     fn a_theme_that_is_not_known_follows_the_system() {
         for system in [false, true] {
-            assert!(!is_dark("light", system));
-            assert!(is_dark("dark", system));
-            assert_eq!(is_dark("system", system), system);
-            assert_eq!(is_dark("", system), system);
+            let around = Around {
+                dark: system,
+                ..Around::default()
+            };
+            for (theme, dark) in [
+                ("light", false),
+                ("dark", true),
+                ("system", system),
+                ("", system),
+            ] {
+                let look = look(&appearance(), theme, &around);
+                assert_eq!(look.scheme.dark, dark, "{theme}");
+            }
         }
     }
 
@@ -596,10 +595,16 @@ mod tests {
 
     #[test]
     fn motion_follows_the_system_until_a_person_chooses() {
-        assert!(less_motion("system", true));
-        assert!(!less_motion("system", false));
-        assert!(!less_motion("full", true));
-        assert!(less_motion("reduced", false));
+        for system in [false, true] {
+            let mut around = Around::default();
+            around.env.reduced_motion = system;
+            for (motion, less) in [("system", system), ("full", false), ("reduced", true)] {
+                let mut chosen = appearance();
+                motion.clone_into(&mut chosen.motion);
+                let look = look(&chosen, "system", &around);
+                assert_eq!(look.env.reduced_motion, less, "{motion}");
+            }
+        }
     }
 
     #[test]

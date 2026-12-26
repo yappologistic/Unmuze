@@ -4,7 +4,7 @@
 use rune::El;
 use unmuze_link::protocol::{Msg, Tool, Tools};
 
-use super::{Button, Kind, hairline, line, progress, words};
+use super::{Kind, below, beside, hairline, line, progress, rest, words};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
@@ -19,45 +19,28 @@ pub(crate) fn setup(state: &State, look: &Look) -> Option<El> {
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
     let (title, detail) = greeting(tools, state.core.library.total == 0);
-    let head = rune::col()
+    let button = if tools.installing {
+        let cancel = Kind::Outlined.button(look, "setup/cancel", "Cancel");
+        cancel.sends(Msg::CancelInstall)
+    } else {
+        let install = Kind::Filled.button(look, "setup/install", label(tools));
+        let install = install.icon(&icons::DOWNLOAD).busy(tools.checking);
+        install.sends(Msg::InstallTools)
+    };
+    let promise = "They stay in Unmuze's own folder and change nothing else on this computer.";
+    let foot = beside(24.0)
         .w_full()
-        .gap(4.0)
+        .mt(16.0)
+        .child(rest(words(promise, type_scale::META, quiet)))
+        .child(button);
+    let parts = tools.items.iter();
+    let parts = parts.flat_map(|tool| [part(look, tools, tool), hairline(look)]);
+    let head = below(4.0)
         .mb(16.0)
         .child(words(title, type_scale::TITLE, scheme.on_surface).role("heading"))
         .child(words(detail, type_scale::TEXT, quiet));
-    let button = if tools.installing {
-        Button::new(look, "setup/cancel", "Cancel")
-            .kind(Kind::Outlined)
-            .on_press(|state: &mut State| state.send(Msg::CancelInstall))
-    } else {
-        Button::new(look, "setup/install", label(tools))
-            .kind(Kind::Filled)
-            .icon(&icons::DOWNLOAD)
-            .busy(tools.checking)
-            .on_press(|state: &mut State| state.send(Msg::InstallTools))
-    };
-    let promise = "They stay in Unmuze's own folder and change nothing else on this computer.";
-    let foot = rune::row()
-        .w_full()
-        .mt(16.0)
-        .items_center()
-        .gap(24.0)
-        .child(words(promise, type_scale::META, quiet).grow(1.0))
-        .child(button);
-    let parts = tools.items.iter().flat_map(|tool| {
-        let part = part(look, tools, tool);
-        [part, hairline(look)]
-    });
-    Some(
-        rune::col()
-            .key("setup")
-            .w_full()
-            .role("status")
-            .child(head)
-            .child(hairline(look))
-            .children(parts)
-            .child(foot),
-    )
+    let all = below(0.0).key("setup").role("status").child(head);
+    Some(all.child(hairline(look)).children(parts).child(foot))
 }
 
 /// A line about a newer version of a tool that works, or nothing. It waits until nothing runs and
@@ -69,41 +52,25 @@ pub(crate) fn renewal(state: &State, look: &Look) -> Option<El> {
     if !tools.ready || !old || !free || !state.core.draft.url.is_empty() {
         return None;
     }
-    let scheme = &look.scheme;
-    let button = if tools.installing {
-        Button::new(look, "renewal/cancel", "Cancel")
-            .kind(Kind::Text)
-            .on_press(|state: &mut State| state.send(Msg::CancelInstall))
-    } else {
-        Button::new(look, "renewal/install", "Update")
-            .kind(Kind::Tonal)
-            .busy(tools.checking)
-            .on_press(|state: &mut State| state.send(Msg::InstallTools))
-    };
     // The older version still works, so nothing else on this page would say that it went wrong.
     let said = match &tools.problem {
         Some(problem) if !tools.installing => format!("{} {}", problem.message, problem.suggestion),
         _ => tools.message.clone(),
     };
-    let row = rune::row()
-        .w_full()
-        .gap(16.0)
-        .items_center()
-        .child(words(said, type_scale::TEXT, scheme.on_surface_variant).grow(1.0))
-        .child(button);
-    let bar = tools
-        .installing
-        .then(|| progress(look, "Getting the new version", tools.fraction));
-    Some(
-        rune::col()
-            .key("renewal")
-            .w_full()
-            .gap(8.0)
-            .role("status")
-            .child(hairline(look).mb(4.0))
-            .child(row)
-            .children(bar),
-    )
+    let (button, bar) = if tools.installing {
+        let cancel = Kind::Text.button(look, "renewal/cancel", "Cancel");
+        let bar = progress(look, "Getting the new version", tools.fraction);
+        (cancel.sends(Msg::CancelInstall), Some(bar))
+    } else {
+        let install = Kind::Tonal.button(look, "renewal/install", "Update");
+        let install = install.busy(tools.checking);
+        (install.sends(Msg::InstallTools), None)
+    };
+    let said = words(said, type_scale::TEXT, look.scheme.on_surface_variant);
+    let row = beside(16.0).w_full().child(rest(said)).child(button);
+    let all = below(8.0).key("renewal").role("status");
+    let all = all.child(hairline(look).mb(4.0)).child(row);
+    Some(all.children(bar))
 }
 
 fn greeting(tools: &Tools, first: bool) -> (&str, &str) {
@@ -155,26 +122,17 @@ fn part(look: &Look, tools: &Tools, tool: &Tool) -> El {
     } else if tools.installing {
         progress(look, &tool.name, tool.fraction).w(96.0)
     } else if tool.bytes > 0 {
-        line(
-            format!("{} MB", megabytes(tool.bytes)),
-            type_scale::TEXT,
-            quiet,
-        )
+        let size = format!("{} MB", megabytes(tool.bytes));
+        line(size, type_scale::TEXT, quiet)
     } else {
         rune::el()
     };
-    rune::row()
+    beside(12.0)
         .key(format!("setup/{}", tool.name))
         .w_full()
         .min_h(if look.compact { 40.0 } else { 48.0 })
-        .gap(12.0)
-        .items_center()
         .child(line(&*tool.name, type_scale::LABEL, scheme.on_surface).w(72.0))
-        .child(
-            words(&*tool.purpose, type_scale::TEXT, quiet)
-                .min_w(0.0)
-                .grow(1.0),
-        )
+        .child(rest(words(&*tool.purpose, type_scale::TEXT, quiet)))
         .child(end)
 }
 

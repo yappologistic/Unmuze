@@ -83,7 +83,7 @@ $machine = Join-Path $env:ProgramFiles 'Unmuze'
 $launch = '/passive /promptrestart AUTOLAUNCHAPP=True'
 foreach ($old in @(
     @('0.5.3', '3b4a8692fa27961f24eee77b9777306eec17258eb710e10307db6902cce5c307', "$launch LAUNCHAPPARGS=`"`""),
-    @('0.6.0', '5c21256c4f436e14f6a9a0b00dbd432d378462e3cece67d1acca09c24af760b7', $launch))) {
+    @('0.6.0', 'fc59a104af5f4c1990ae44f7d29ba03f03e60e88c2ee931d5e99e5e2000ac89d', $launch))) {
   $version, $sha256, $options = $old
   Write-Output "== MSI, over $version"
   Invoke-And-Wait msiexec "/i `"$(Get-Old $version "Unmuze_${version}_x64_en-US.msi" $sha256)`" /qn"

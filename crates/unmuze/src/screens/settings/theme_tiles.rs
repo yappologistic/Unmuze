@@ -7,7 +7,7 @@ use unmuze_link::protocol::Appearance;
 use crate::app::State;
 use crate::theme::{self, Around, Look, corner};
 use crate::type_scale;
-use crate::widgets::{line, radio, radios};
+use crate::widgets::{beside, line, radio, radios, rest};
 
 const THEMES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
 const HEIGHT: f32 = 96.0;
@@ -20,22 +20,16 @@ pub(super) fn theme_tiles(look: &Look, appearance: &Appearance, now: &str) -> El
         let window = match value {
             "light" => window(&light),
             "dark" => window(&dark),
-            _ => rune::row()
-                .w_full()
-                .h_full()
-                .child(half(window(&light)))
-                .child(half(window(&dark))),
-        };
-        let ink = if on {
-            look.scheme.on_surface
-        } else {
-            look.scheme.on_surface_variant
+            _ => {
+                let halves = [window(&light), window(&dark)].map(half);
+                rune::row().w_full().h_full().children(halves)
+            }
         };
         // A line around the picture says which it is: the picture has every tone already.
-        let line_around = if on {
-            look.scheme.on_surface
+        let (ink, edge) = if on {
+            (look.scheme.on_surface, look.scheme.on_surface)
         } else {
-            Color::TRANSPARENT
+            (look.scheme.on_surface_variant, Color::TRANSPARENT)
         };
         let picture = rune::el()
             .w_full()
@@ -43,26 +37,19 @@ pub(super) fn theme_tiles(look: &Look, appearance: &Appearance, now: &str) -> El
             .clip_rounded(corner::CONTROL)
             .a11y_hidden()
             .child(window);
-        radio(rune::col(), name, on)
+        let picture = rune::el().w_full().padding(4.0).child(picture);
+        let picture = picture.radius(corner::MENU).border(2.0, edge);
+        let over = look.scheme.on_surface.alpha(states::HOVER);
+        radio(rest(rune::col()), name, on)
             .key(format!("theme/{value}"))
-            .grow(1.0)
             .flex_basis(0.0)
-            .min_w(0.0)
             .gap(6.0)
             .items_center()
             .radius(corner::MENU)
             .on_press(move |state: &mut State| {
                 state.change(|settings| value.clone_into(&mut settings.theme));
             })
-            .child(
-                rune::el()
-                    .w_full()
-                    .padding(4.0)
-                    .radius(corner::MENU)
-                    .border(2.0, line_around)
-                    .hover_fill(look.scheme.on_surface.alpha(states::HOVER))
-                    .child(picture),
-            )
+            .child(picture.hover_fill(over))
             .child(line(name, type_scale::LABEL, ink))
     });
     radios(rune::row(), "Theme")
@@ -73,13 +60,8 @@ pub(super) fn theme_tiles(look: &Look, appearance: &Appearance, now: &str) -> El
 }
 
 fn half(window: El) -> El {
-    rune::el()
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
-        .h_full()
-        .clip_x()
-        .child(window)
+    let half = rest(rune::el()).flex_basis(0.0).h_full();
+    half.clip_x().child(window)
 }
 
 /// The window as it would look: the places at its side or at its foot, and on the sheet a title, two
@@ -88,16 +70,12 @@ fn window(look: &Look) -> El {
     let scheme = &look.scheme;
     let main = look.main.0;
     let row = |words: f32| {
-        rune::row()
+        beside(4.0)
             .w_full()
-            .gap(4.0)
-            .items_center()
             .child(dot(look))
             .child(bar(words, 3.0, scheme.on_surface_variant))
     };
-    let sheet = rune::col()
-        .grow(1.0)
-        .min_w(0.0)
+    let sheet = rest(rune::col())
         .h_full()
         .px(8.0)
         .pt(9.0)
@@ -119,40 +97,29 @@ fn window(look: &Look) -> El {
             .child(side(look))
             .child(sheet.child(bar(30.0, 9.0, main).radius(3.0)));
     }
-    let places = rune::row()
+    let places = beside(5.0)
         .h(14.0)
         .px(3.0)
-        .gap(5.0)
-        .items_center()
         .radius(7.0)
         .fill(scheme.surface_container_highest)
         .child(bar(14.0, 8.0, look.open_place().0).w(14.0))
         .children((0..3).map(|_| dot(look)));
-    window.pl(4.0).child(sheet).child(
-        rune::row()
-            .pin(Some(0.0), None, Some(0.0), Some(10.0))
-            .justify_center()
-            .child(places),
-    )
+    let foot = rune::row().pin(Some(0.0), None, Some(0.0), Some(10.0));
+    let foot = foot.justify_center().child(places);
+    window.pl(4.0).child(sheet).child(foot)
 }
 
 /// The side with its places, the first of them open.
 fn side(look: &Look) -> El {
     let names = look.is_open();
-    let place = |at: usize| {
-        let first = at == 0;
-        rune::row()
+    let (open, _) = look.open_place();
+    let place = |first: bool| {
+        beside(4.0)
             .w_full()
             .h(10.0)
             .px(3.0)
-            .gap(4.0)
-            .items_center()
             .radius(3.0)
-            .fill(if first {
-                look.open_place().0
-            } else {
-                look.desk()
-            })
+            .fill(if first { open } else { look.desk() })
             .child(dot(look))
             .children(names.then(|| bar(16.0, 3.0, look.scheme.on_surface_variant)))
     };
@@ -161,16 +128,14 @@ fn side(look: &Look) -> El {
         .h_full()
         .px(3.0)
         .gap(2.0)
-        .children((0..3).map(place))
+        .children([true, false, false].map(place))
         .child(rune::el().grow(1.0))
-        .child(place(3))
+        .child(place(false))
 }
 
 fn dot(look: &Look) -> El {
-    rune::el()
-        .size(4.0, 4.0)
-        .radius(2.0)
-        .fill(look.scheme.on_surface_variant)
+    let fill = look.scheme.on_surface_variant;
+    rune::el().size(4.0, 4.0).radius(2.0).fill(fill)
 }
 
 fn bar(width: f32, height: f32, color: Color) -> El {

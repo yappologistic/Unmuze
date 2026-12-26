@@ -3,7 +3,7 @@
 use rune::{El, Transition, Vec2};
 use rusty_glass::material3::{Elevation, state};
 
-use super::{Button, Kind, floating, words};
+use super::{Kind, beside, floating, over_all, words};
 use crate::app::{Ask, State};
 use crate::theme::{Look, corner};
 use crate::type_scale;
@@ -25,23 +25,18 @@ fn source(look: &Look, wide: f32, from: Option<[f32; 4]>) -> Vec2 {
 /// The dialog. What is behind it lies in a shadow, all over the window.
 pub(crate) fn ask(look: &Look, ask: &Ask, from: Option<[f32; 4]>) -> El {
     let scheme = &look.scheme;
-    let surface = look.raised();
-    let answers = rune::row()
+    let quiet = scheme.on_surface_variant;
+    let no = Kind::Text.button(look, "ask/no", "Cancel");
+    let yes = Kind::Danger.button(look, "ask/yes", &*ask.yes);
+    let answers = beside(8.0)
         .w_full()
         .mt(8.0)
-        .gap(8.0)
         .justify_end()
         .child(
-            Button::new(look, "ask/no", "Cancel")
-                .kind(Kind::Text)
-                .on_press(|state: &mut State| state.answer(false))
+            no.on_press(|state: &mut State| state.answer(false))
                 .autofocus(),
         )
-        .child(
-            Button::new(look, "ask/yes", ask.yes.clone())
-                .kind(Kind::Danger)
-                .on_press(|state: &mut State| state.answer(true)),
-        );
+        .child(yes.on_press(|state: &mut State| state.answer(true)));
     let wide = (look.width - 48.0).clamp(200.0, 400.0);
     let panel = rune::col()
         .key("ask")
@@ -49,23 +44,17 @@ pub(crate) fn ask(look: &Look, ask: &Ask, from: Option<[f32; 4]>) -> El {
         .padding(24.0)
         .gap(16.0)
         .radius(corner::SHEET)
-        .fill(surface)
         .role("alertdialog")
         .label(ask.title.clone())
         .description(ask.body.clone())
         .modal(true, |state: &mut State| state.answer(false))
         .transition(Transition::scale_anchor(0.8, source(look, wide, from)))
         .child(words(&*ask.title, type_scale::TITLE, scheme.on_surface))
-        .child(words(
-            &*ask.body,
-            type_scale::BODY_MEDIUM,
-            scheme.on_surface_variant,
-        ))
+        .child(words(&*ask.body, type_scale::BODY_MEDIUM, quiet))
         .child(answers);
     let panel = floating(panel, look, Elevation::Level3);
-    rune::row()
+    over_all(rune::row())
         .key("ask/scrim")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .pl(2.0 * look.aside())
         .center()
         .fill(scheme.scrim.alpha(state::SCRIM))

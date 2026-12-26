@@ -19,6 +19,7 @@ use unmuze_host::update::{self, Next};
 use unmuze_link::protocol::{Event, Hello, HostCall, HostReply, Msg};
 use unmuze_link::{Core, Death, Output, core_name, find_core};
 
+use crate::app::Dead;
 use crate::thumbs::Thumbs;
 
 /// Requests of the core that run at once. The rest wait.
@@ -36,11 +37,8 @@ const MAX_NOTICES: usize = 32;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Incoming {
     Event(Event),
-    /// The core is gone. `detail` is for a bug report. [`Bridge::restart`] brings it back.
-    Died {
-        message: String,
-        detail: String,
-    },
+    /// The core is gone. [`Bridge::restart`] brings it back.
+    Died(Dead),
     /// An installer needs this app gone.
     Quit,
 }
@@ -326,7 +324,7 @@ impl Shared {
         // Not one that was already replaced.
         if self.round.load(Ordering::SeqCst) == round {
             self.stop_work();
-            self.deliver(Item::Incoming(Incoming::Died { message, detail }));
+            self.deliver(Item::Incoming(Incoming::Died(Dead { message, detail })));
         }
     }
 
@@ -426,27 +424,32 @@ impl Shared {
             let Some(job) = job else { return };
             let reply = self.run(&job);
             lock(&self.work).stops.remove(&job.ticket);
-            if let Some(reply) = reply {
+            if let Some(reply) = reply.unwrap_or_else(|why| Some(failed(&why))) {
                 self.answer(job.ticket, reply);
             }
         }
     }
 
-    /// Does the job, or passes it on to the window, which then answers for it.
-    fn run(&self, job: &Job) -> Option<HostReply> {
+    /// Does the job. Nothing comes back from one that is passed on to the window, which then
+    /// answers for it.
+    fn run(&self, job: &Job) -> Result<Option<HostReply>, String> {
         let Job {
             ticket,
             call,
             cancel,
         } = job;
-        let result = match call {
-            HostCall::FetchText { url, max_bytes } => self
-                .client
-                .fetch_text(url, *max_bytes, cancel)
-                .map(|text| HostReply::Text {
+        let ask = |ask| {
+            self.deliver(Item::Ask(*ticket, ask));
+            Ok(None)
+        };
+        Ok(Some(match call {
+            HostCall::FetchText { url, max_bytes } => {
+                let text = self.client.fetch_text(url, *max_bytes, cancel)?;
+                HostReply::Text {
                     status: text.status.into(),
                     body: text.body,
-                }),
+                }
+            }
             HostCall::FetchFile {
                 url,
                 dest,
@@ -454,42 +457,33 @@ impl Shared {
             } => {
                 let mut progress =
                     |received, total| self.answer(*ticket, HostReply::Progress { received, total });
-                self.client
-                    .fetch_file(url, Path::new(dest), *max_bytes, cancel, &mut progress)
-                    .map(|saved| HostReply::File {
-                        bytes: saved.bytes,
-                        sha256: saved.sha256,
-                    })
+                let saved = self.client.fetch_file(
+                    url,
+                    Path::new(dest),
+                    *max_bytes,
+                    cancel,
+                    &mut progress,
+                )?;
+                HostReply::File {
+                    bytes: saved.bytes,
+                    sha256: saved.sha256,
+                }
             }
-            HostCall::Redirect { url } => self
-                .client
-                .redirect(url, cancel)
-                .map(|location| HostReply::Redirect { location }),
+            HostCall::Redirect { url } => HostReply::Redirect {
+                location: self.client.redirect(url, cancel)?,
+            },
             HostCall::Verify { path, signature } => {
-                sign::verify(Path::new(path), signature).map(|verified| {
-                    *lock(&self.verified) = Some(verified);
-                    HostReply::Done
-                })
+                let verified = sign::verify(Path::new(path), signature)?;
+                *lock(&self.verified) = Some(verified);
+                HostReply::Done
             }
-            HostCall::InstallUpdate { path, install } => self.install(Path::new(path), install),
-            HostCall::Open { target } => match openable(target) {
-                Ok(ask) => return self.ask(*ticket, ask),
-                Err(why) => Err(why),
-            },
-            HostCall::Reveal { path } => match present(path) {
-                Ok(path) => return self.ask(*ticket, Ask::Reveal(path)),
-                Err(why) => Err(why),
-            },
-            HostCall::Copy { text } => return self.ask(*ticket, Ask::Copy(text.clone())),
+            HostCall::InstallUpdate { path, install } => self.install(Path::new(path), install)?,
+            HostCall::Open { target } => return ask(openable(target)?),
+            HostCall::Reveal { path } => return ask(Ask::Reveal(present(path)?)),
+            HostCall::Copy { text } => return ask(Ask::Copy(text.clone())),
             // Handled on arrival; there is no answer to it.
-            HostCall::Abort { .. } => return None,
-        };
-        Some(result.unwrap_or_else(|message| HostReply::Failed { message }))
-    }
-
-    fn ask(&self, ticket: Ticket, ask: Ask) -> Option<HostReply> {
-        self.deliver(Item::Ask(ticket, ask));
-        None
+            HostCall::Abort { .. } => return Ok(None),
+        }))
     }
 
     fn install(&self, path: &Path, install: &str) -> Result<HostReply, String> {
@@ -519,11 +513,9 @@ impl Shared {
                 let opened = tx.open_url_then(&url, move |_: &mut S, result, _| {
                     shared.answer(ticket, done(result));
                 });
-                match opened {
-                    // It answers when the system has taken the address.
-                    Ok(()) => return,
-                    Err(error) => done(Err(error)),
-                }
+                // It answers when the system has taken the address.
+                let Err(error) = opened else { return };
+                done(Err(error))
             }
             Ask::OpenPath(path) => done(tx.open_path(path)),
             Ask::Reveal(path) => done(tx.reveal_path(path)),
@@ -540,9 +532,7 @@ fn is_the_same(checked: (&Path, &str), asked: (&Path, &str)) -> bool {
 fn done<E: std::fmt::Display>(result: Result<(), E>) -> HostReply {
     match result {
         Ok(()) => HostReply::Done,
-        Err(error) => HostReply::Failed {
-            message: format!("The system refused: {error}."),
-        },
+        Err(error) => failed(&format!("The system refused: {error}.")),
     }
 }
 

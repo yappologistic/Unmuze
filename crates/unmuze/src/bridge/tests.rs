@@ -490,7 +490,7 @@ mod live {
     fn a_dead_core_can_be_started_again_and_hears_nothing_old() {
         let dies = "if [ -e second ]; then cat > in; else : > second; echo oh no >&2; exit 7; fi";
         let rig = Rig::new("dies", dies);
-        let Incoming::Died { message, detail } = rig.hear(&mut Tx::default()) else {
+        let Incoming::Died(Dead { message, detail }) = rig.hear(&mut Tx::default()) else {
             panic!("no death");
         };
         assert!(message.contains("stopped"), "{message}");
@@ -526,7 +526,7 @@ mod live {
         let rig = Rig::new("missing", "exit 0");
         fs::remove_file(rig.dir.join("unmuze-core")).unwrap();
         rig.bridge.restart();
-        let Incoming::Died { message, .. } = rig.hear(&mut Tx::default()) else {
+        let Incoming::Died(Dead { message, .. }) = rig.hear(&mut Tx::default()) else {
             panic!("no death");
         };
         assert!(
