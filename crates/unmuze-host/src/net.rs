@@ -483,7 +483,7 @@ fn copy(
 }
 
 /// `to` as a browser at `base` understands it. Only what a `Location` header holds in practice:
-/// a whole address, one without its scheme, a path from the root, or a path from here.
+/// a whole address, one without its scheme, a path from the root, a path from here, or a query.
 fn resolve(base: &str, to: &str) -> String {
     let whole = to.split_once(':').is_some_and(|(scheme, _)| {
         scheme.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -502,6 +502,9 @@ fn resolve(base: &str, to: &str) -> String {
     let (name, path) = rest.split_once('/').unwrap_or((rest, ""));
     if to.starts_with('/') {
         return format!("{scheme}://{name}{to}");
+    }
+    if to.starts_with('?') {
+        return format!("{scheme}://{name}/{path}{to}");
     }
     let folder = path
         .rsplit_once('/')

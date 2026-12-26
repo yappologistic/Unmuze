@@ -521,6 +521,121 @@ fn the_public_internet_is_known_by_its_addresses() {
     }
 }
 
+/// Random addresses against the list of the special ones, written down a second time as IANA does:
+/// <https://www.iana.org/assignments/iana-ipv4-special-registry>
+#[test]
+fn no_address_of_a_private_network_is_public() {
+    let special = [
+        ([0, 0, 0, 0], 8),
+        ([10, 0, 0, 0], 8),
+        ([100, 64, 0, 0], 10),
+        ([127, 0, 0, 0], 8),
+        ([169, 254, 0, 0], 16),
+        ([172, 16, 0, 0], 12),
+        ([192, 168, 0, 0], 16),
+        ([224, 0, 0, 0], 4),
+        ([240, 0, 0, 0], 4),
+    ];
+    let mut random = random();
+    let check = |bits: u32| {
+        let inside = |(start, length): &([u8; 4], u32)| {
+            (bits ^ u32::from_be_bytes(*start)) >> (32 - length) == 0
+        };
+        let public = !special.iter().any(inside);
+        let four = Ipv4Addr::from(bits);
+        let [a, b, c, d] = four.octets();
+        assert_eq!(is_public(four.into()), public, "{four}");
+        for host in [
+            format!("{four}"),
+            format!("[::ffff:{four}]"),
+            format!("[64:ff9b::{a:02x}{b:02x}:{c:02x}{d:02x}]"),
+        ] {
+            assert_eq!(is_public_name(&host), public, "{host}");
+        }
+    };
+    for (start, length) in special {
+        // The first and the last address inside, and their neighbours outside.
+        let first = u32::from_be_bytes(start);
+        let last = first | u32::MAX >> length;
+        for bits in [first, last, first.wrapping_sub(1), last.wrapping_add(1)] {
+            check(bits);
+        }
+        for _ in 0..200 {
+            check(first | low(random()) >> length);
+        }
+    }
+    for _ in 0..2000 {
+        check(low(random()));
+    }
+}
+
+/// Numbers that look random and are the same every time.
+fn random() -> impl FnMut() -> u64 {
+    let mut state = 0x9e37_79b9_u64;
+    move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    }
+}
+
+fn low(number: u64) -> u32 {
+    u32::try_from(number & 0xffff_ffff).unwrap()
+}
+
+/// Whatever a server sends as an answer ends in a result: text no longer than allowed, or words.
+#[test]
+fn nonsense_from_a_server_ends_in_words() {
+    const PIECES: [&[u8]; 14] = [
+        b"HTTP/1.1 200 OK\r\n",
+        b"HTTP/1.1 302 Found\r\n",
+        b"HTTP/1.1 100 Continue\r\n\r\n",
+        b"HTTP/9.9 abc\r\n",
+        b"Content-Length: 5\r\n",
+        b"Content-Length: 18446744073709551615\r\n",
+        b"Content-Length: -1\r\n",
+        b"Transfer-Encoding: chunked\r\n",
+        b"Location: //\r\n",
+        b"Location: \xff\xfe\r\n",
+        b"\r\n",
+        b"5\r\nhello\r\n",
+        b"ffffffffffffffff\r\n",
+        b"\0\xff: \n",
+    ];
+    let server = Server::start(|path, tls| {
+        let mut state: usize = path.trim_start_matches('/').parse().unwrap();
+        while state > 0 {
+            tls.write_all(PIECES[state % PIECES.len()])?;
+            state /= PIECES.len();
+        }
+        Ok(())
+    });
+    let (mut random, mut good) = (random(), 0);
+    for _ in 0..100 {
+        // A head that can be read, most often: a status, a header and the empty line.
+        let digits = [
+            random() % 3,
+            3 + random() % 6,
+            10,
+            random() % 14,
+            random() % 14,
+        ];
+        let number = digits.iter().rev().fold(0, |all, digit| all * 14 + digit);
+        match server.text(&format!("/{number}"), 8) {
+            Ok(text) => {
+                assert!(text.body.len() <= 8);
+                good += 1;
+            }
+            Err(words) => assert!(words.contains("localhost"), "{number}: {words}"),
+        }
+        let _ = server
+            .client
+            .redirect(&server.url(&format!("/{number}")), &Cancel::default());
+    }
+    assert!(good > 0);
+}
+
 #[test]
 fn an_unknown_certificate_is_refused() {
     let server = Server::start(|_, tls| body(tls, "200 OK", "", b"secret"));
@@ -623,6 +738,8 @@ fn locations_resolve_like_in_a_browser() {
         ("https://a.b/", "HTTPS://c.d", "HTTPS://c.d"),
         ("https://a.b/c", "d?e=f:g", "https://a.b/d?e=f:g"),
         ("https://a.b/c", "intent:x", "intent:x"),
+        ("https://a.b/c/d?e", "?f", "https://a.b/c/d?f"),
+        ("https://a.b", "?f", "https://a.b/?f"),
     ] {
         assert_eq!(resolve(base, to), end, "{base} {to}");
     }
