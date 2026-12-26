@@ -95,6 +95,11 @@ test "the switches of a download follow its recipe" {
     // Sound has no subtitles, and WAV has no picture.
     let sound = download_args(Plan { saved: recipe(.Audio, "audio-wav").saved, ..all }, "", "2026.12.12")
     assert !sound.contains("--write-subs") && !sound.contains("--embed-thumbnail") && sound.contains("--embed-metadata")
+    // An Opus file with a picture cannot be split.
+    for r in [("audio-opus", true, false), ("audio-opus", false, true), ("audio-m4a", true, true)] {
+        let one = Plan { embed_thumbnail: true, split_chapters: r.1, ..recipe(.Audio, r.0) }
+        assert download_args(one, "", "2026.12.12").contains("--embed-thumbnail") == r.2
+    }
 }
 
 test "every download reports on one stream and stays in its folder" {

@@ -58,7 +58,7 @@ test "an upright video goes by its shorter side, and its limit too" {
 
 test "a limit takes the nearest there is, and the row says which" {
     // The best is the last, as yt-dlp lists them, and the choices are its own.
-    for r in [("1080,2160", "1080p · MP4"), ("360,480,1080", "480p · MP4"), ("null,1080", "1080p · MP4"), ("null", "Up to 720p, smaller file")] {
+    for r in [("1080,2160", "1080p · MP4"), ("360,480,1080", "480p · MP4"), ("null,1080", "Up to 720p, smaller file"), ("null,480", "480p · MP4")] {
         let list = r.0.split(",").map { s => "{\"ext\":\"mp4\",\"vcodec\":\"avc1\",\"acodec\":\"mp4a.40.2\",\"height\":$s}" }
         assert details(.Video, "[${std.text.join(list, ",")}]", .None)?[1] == r.1
     }
