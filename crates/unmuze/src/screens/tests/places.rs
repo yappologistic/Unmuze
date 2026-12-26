@@ -2,6 +2,10 @@
 
 use crate::theme::ratio;
 
+use std::collections::BTreeMap;
+
+use rune::rune_json::Value;
+
 use super::*;
 use crate::type_scale;
 
@@ -219,6 +223,9 @@ fn a_menu_stays_in_the_window_and_its_last_line_can_be_pressed() {
             );
             runtime.click(last);
             assert_eq!(sent(&runtime).len(), 1, "{scene} at {size:?}");
+            // More than one filter can be asked for.
+            let open = runtime.state.menu.is_some();
+            assert_eq!(open, menu == "filter", "{scene} at {size:?}");
         }
     }
 }
@@ -307,6 +314,35 @@ fn told(runtime: &Runtime<State>, key: &str) -> bool {
         left.extend(node["children"].as_array().into_iter().flatten());
     }
     panic!("nothing is said of {key}")
+}
+
+/// What can be on or off says which, and of what excludes each other one is on at most.
+#[test]
+fn every_choice_says_whether_it_holds() {
+    let mut met = BTreeMap::new();
+    for (scene, _) in fixtures::SCENES {
+        let tree = open(scene, (1120.0, 760.0)).accessibility_json();
+        let mut left = vec![&tree];
+        while let Some(node) = left.pop() {
+            let has = |node: &Value, state: &str| {
+                let mut states = node["states"].as_array().into_iter().flatten();
+                states.any(|one| *one == state)
+            };
+            let role = node["role"].as_str().unwrap_or_default();
+            if ["switch", "check-box", "radio-button", "list-box-option"].contains(&role) {
+                let all = ["checked", "unchecked", "mixed", "selected", "unselected"];
+                let says = all.into_iter().any(|state| has(node, state));
+                assert!(says, "{scene}: {} says nothing", node["key"]);
+                *met.entry(role.to_owned()).or_insert(0) += 1;
+            }
+            let inside = node["children"].as_array().into_iter().flatten();
+            let radios = inside.clone().filter(|one| one["role"] == "radio-button");
+            let on = radios.filter(|one| has(one, "checked")).count();
+            assert!(on < 2, "{scene}: {on} in {}", node["key"]);
+            left.extend(inside);
+        }
+    }
+    assert_eq!(met.len(), 4, "{met:?}");
 }
 
 #[test]

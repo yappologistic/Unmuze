@@ -223,10 +223,51 @@ fn tab_stops_at_one_record_and_then_at_its_buttons() {
         stops.push(focused(&runtime));
     }
     assert_eq!(stops[..3], ["open/r2", "folder/r2", "more/r2"]);
+    // Not at one of the others, nor at a button of one.
     assert!(
-        stops.iter().all(|stop| !stop.starts_with("record/")),
+        stops[3..].iter().all(|stop| !stop.contains("/r")),
         "{stops:?}"
     );
+}
+
+/// Beside that there is no room for anything else but in cut words.
+#[test]
+fn a_tile_of_a_file_that_is_gone_says_that_alone() {
+    let texts = texts(&open("library-tiles", (760.0, 1600.0)));
+    let gone = texts
+        .iter()
+        .position(|text| text == "File is gone")
+        .unwrap();
+    assert_eq!(texts[gone - 1], "How paper is made");
+    assert!(!texts.contains(&"Workshop Diaries".into()), "{texts:?}");
+}
+
+#[test]
+fn a_menu_opens_with_the_keyboard_at_its_first_line() {
+    let mut runtime = open("library", (1120.0, 760.0));
+    runtime.click("more/r2");
+    settle(&mut runtime);
+    assert_eq!(focused(&runtime), "more/r2/0");
+}
+
+/// The arrows go on from what holds.
+#[test]
+fn a_list_opens_with_the_keyboard_at_its_chosen_line() {
+    let mut runtime = open("download-video", (1120.0, 760.0));
+    let mut draft = fixtures::draft_single(1, Mode::Video);
+    draft.options.format = draft
+        .options
+        .formats
+        .get(1)
+        .map(|format| format.value.clone());
+    assert!(draft.options.format.is_some());
+    hear(&mut runtime, Event::Draft(draft));
+    runtime.update(|state, _| state.pages.further = true);
+    settle(&mut runtime);
+    runtime.click("exact");
+    settle(&mut runtime);
+    // The first line leaves it to the quality.
+    assert_eq!(focused(&runtime), "exact/2");
 }
 
 /// A record of an old version can be without its link.
