@@ -401,6 +401,15 @@ test "a file that was saved before the cancel arrived is not denied" {
     }
 }
 
+test "without a library nothing is written down" {
+    let w = new_world()
+    w.send(.SetSettings(Settings { keep_history: false, ..default_settings("/music") }))
+    w.queue_one()
+    w.settle()
+    assert w.e.rows[0].status == .Completed && w.e.rows[0].path is .Some(_)
+    assert w.e.records.is_empty() && w.library.total == 0 && !w.disk.contains(path_in("/data", "history.json"))
+}
+
 test "a program that ends after its cancel changes nothing" {
     let w = new_world()
     w.queue_one()
