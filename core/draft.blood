@@ -16,20 +16,20 @@ priv enum Stage {
 }
 
 pub struct DraftState {
-    text: str
-    stage: Stage
+    text: str = ""
+    stage: Stage = .Empty
     /// One mark for each entry of the playlist.
-    chosen: Vec<bool>
+    chosen: Vec<bool> = []
     mode: Mode
     preset: str
-    format: Option<str>
-    file_name: str
+    format: Option<str> = .None
+    file_name: str = ""
     /// The name was typed, so a change of the pattern leaves it alone.
-    name_typed: bool
+    name_typed: bool = false
     output_dir: str
-    split_chapters: bool
-    subtitles: bool
-    subtitle_language: str
+    split_chapters: bool = false
+    subtitles: bool = false
+    subtitle_language: str = "en"
     playlist_folder: bool
 }
 
@@ -49,21 +49,7 @@ pub struct Plan {
 }
 
 pub fn DraftState.new(s: Settings) -> DraftState {
-    DraftState {
-        text: "",
-        stage: .Empty,
-        chosen: [],
-        mode: s.default_format,
-        preset: s.default_quality.clone(),
-        format: .None,
-        file_name: "",
-        name_typed: false,
-        output_dir: s.default_output_folder.clone(),
-        split_chapters: false,
-        subtitles: false,
-        subtitle_language: "en",
-        playlist_folder: s.playlist_folder_mode,
-    }
+    DraftState { mode: s.default_format, preset: s.default_quality.clone(), output_dir: s.default_output_folder.clone(), playlist_folder: s.playlist_folder_mode }
 }
 
 /// What the page is about, if anything was looked up.

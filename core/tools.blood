@@ -116,36 +116,25 @@ pub enum Getting {
 pub struct Install {
     todo: Vec<Asset>
     /// The one that is fetched. Behind the last, nothing more is.
-    at: u64
-    now: Getting
+    at: u64 = 0
+    now: Getting = .Folder
     /// The right files that have arrived. No program is started while there is one, and when the
     /// last one has ended, the first of them is taken into use.
-    checked: Vec<(Asset, str)>
+    checked: Vec<(Asset, str)> = []
     /// The job for the first of them runs.
-    busy: bool
-    stopped: bool
-    trouble: Option<Problem>
+    busy: bool = false
+    stopped: bool = false
+    trouble: Option<Problem> = .None
 }
 
 pub struct ToolState {
-    view: Tools
-    found: Vec<FoundTool>
+    view: Tools = Tools { checked: false, ready: false, checking: false, installing: false, fraction: 0.0, message: "", problem: .None, items: [] }
+    found: Vec<FoundTool> = []
     /// Something changed while a look was under way.
-    look_again: bool
-    install: Option<Install>
-    sent_ns: u64
-    unsent: bool
-}
-
-pub fn ToolState.new() -> ToolState {
-    ToolState {
-        view: Tools { checked: false, ready: false, checking: false, installing: false, fraction: 0.0, message: "", problem: .None, items: [] }
-        found: []
-        look_again: false
-        install: .None
-        sent_ns: 0
-        unsent: false
-    }
+    look_again: bool = false
+    install: Option<Install> = .None
+    sent_ns: u64 = 0
+    unsent: bool = false
 }
 
 /// The program to start, without a path when there is none.
@@ -232,7 +221,7 @@ fn Engine.install_tools(mut e: Engine) {
     }
     todo.append_move(move there)
     if todo.is_empty() { return e.check_tools(true) }
-    e.tools.install = .Some(Install { todo, at: 0, now: .Folder, checked: [], busy: false, stopped: false, trouble: .None })
+    e.tools.install = .Some(Install { todo })
     e.make_tool_folder()
 }
 

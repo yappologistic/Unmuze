@@ -157,7 +157,7 @@ fn download(f: Fetch, back: std.sync.Sink<Input>, on: Launcher) -> DownloadEnd
     let dir = prepare_dirs(base, f.plan.subfolder, f.work) catch { e => return .Failed(folder_problem(e)) }
     defer drop_work(dir, base, f.work)
     let work = work_dir(dir, f.work)
-    let meter = Meter.new()
+    let meter = Meter {}
     let ran = run_yt_dlp(f, work, mut meter, f.info, back, on)
     let short = ran.end is .Done { code } && code != 0 && code != REJECTED && meter.file.is_empty() && !meter.broken
     let why = failure_from(ran.err, false)

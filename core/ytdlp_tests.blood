@@ -48,15 +48,15 @@ test "a download without a connection says so, and gives up where nothing has a 
     let gone = "[download] Got error: HTTPSConnection(host='x', port=443): Failed to establish a new connection: [Errno 111] Connection refused. Retrying (1/10)..."
     let cut = "[download] Got error: 1048576 bytes read, 9437184 more expected. Retrying (1/10)..."
     for r in [(gone, true), (cut, false)] {
-        let new = Meter.new()
+        let new = Meter {}
         assert new.read(r.0) is .Some(s) && s.message == WAITING && s.speed.is_empty()
         assert new.offline == r.1
         // One that has begun may get its connection back.
-        let begun = Meter.new()
+        let begun = Meter {}
         let _ = begun.read("unmuze-load {\"id\":\"1\",\"at\":{\"status\":\"downloading\",\"downloaded_bytes\":5,\"total_bytes\":10}}")
         assert begun.read(r.0) is .Some(s) && s.message == WAITING && s.fraction > 0.4 && !begun.offline
     }
-    let other = Meter.new()
+    let other = Meter {}
     assert !other.gaps && other.read("[download] fragment not found; Skipping fragment 41 ...") is .None && other.gaps
     assert other.read("[download] Got error: HTTP Error 404: Not Found. Retrying fragment 3 (1/10)...") is .None && !other.offline
 }
@@ -156,7 +156,7 @@ priv const VIDEO_RUN: [str; 25] = [
 ]
 
 test "a download in two streams is one bar and names its steps" {
-    let m = Meter.new()
+    let m = Meter {}
     let seen: Vec<str> = []
     let last: f64 = 0.0
     for line in VIDEO_RUN {
@@ -178,24 +178,24 @@ test "a download in two streams is one bar and names its steps" {
 }
 
 test "streams weigh as much as they are big" {
-    let m = Meter.new()
+    let m = Meter {}
     let _ = m.read(VIDEO_RUN[5])
     let .Some(half) = m.read(VIDEO_RUN[9]) else { assert false; return }
     assert std.f64.abs(half.fraction - 0.375 * 0.95) < 0.0001
     assert half.status == .Downloading
     // Without sizes the bit rates decide, and without those every stream counts the same.
-    let rated = Meter.new()
+    let rated = Meter {}
     let _ = rated.read("unmuze-plan [{\"format_id\": \"137\", \"tbr\": 900}, {\"format_id\": \"140\", \"tbr\": 100}]")
     let .Some(all) = rated.read(VIDEO_RUN[10]) else { assert false; return }
     assert std.f64.abs(all.fraction - 0.9 * 0.95) < 0.0001
-    let blind = Meter.new()
+    let blind = Meter {}
     let _ = blind.read("unmuze-plan [{\"format_id\": \"137\"}, {\"format_id\": \"140\", \"tbr\": 128}]")
     let .Some(part) = blind.read(VIDEO_RUN[10]) else { assert false; return }
     assert std.f64.abs(part.fraction - 0.5 * 0.95) < 0.0001
 }
 
 test "a download without a known size says how much there is" {
-    let m = Meter.new()
+    let m = Meter {}
     let _ = m.read("unmuze-plan []")
     let .Some(step) = m.read("unmuze-load {\"id\":\"0\",\"at\":{\"status\": \"downloading\", \"downloaded_bytes\": 2097152}}") else { assert false; return }
     assert step.message == "Downloading, 2.0 MB so far" && step.fraction == 0.0 && step.eta == ""
@@ -206,7 +206,7 @@ test "a download without a known size says how much there is" {
 }
 
 test "a report after converting began does not turn the state back" {
-    let m = Meter.new()
+    let m = Meter {}
     let _ = m.read("unmuze-work {\"status\": \"started\", \"postprocessor\": \"ExtractAudio\"}")
     assert m.read(VIDEO_RUN[9]) is .None
 }
@@ -214,7 +214,7 @@ test "a report after converting began does not turn the state back" {
 test "a picture or a title that failed leaves the file good, a conversion does not" {
     // The step that fails, and whether what is left is what was asked for.
     for r in [("EmbedThumbnail", true), ("ThumbnailsConvertor", true), ("Metadata", true), ("SubtitlesConvertor", true), ("Merger", false), ("ExtractAudio", false), ("SplitChapters", false)] {
-        let m = Meter.new()
+        let m = Meter {}
         for name in ["ThumbnailsConvertor", "SubtitlesConvertor", "Merger", "ExtractAudio", "Metadata", "EmbedThumbnail", "SplitChapters", "MoveFiles"] {
             for status in ["started", "finished"] {
                 if name == r.0 && status == "finished" { continue }
@@ -229,7 +229,7 @@ test "a picture or a title that failed leaves the file good, a conversion does n
 
 test "only the name of the finished file counts" {
     for line in ["unmuze-file \"/a/b/media.mp3\"", "unmuze-file \"C:\\\\a b\\\\media.mp3\"", "unmuze-file \"media.mp3\""] {
-        let m = Meter.new()
+        let m = Meter {}
         let _ = m.read(line)
         assert m.file == "media.mp3"
     }
@@ -237,7 +237,7 @@ test "only the name of the finished file counts" {
 
 test "no line can break the meter or move it out of range" (seed: u64, mut t: std.Tape) {
     let numbers: [str; 8] = ["0", "-1", "1e400", "null", "\"x\"", "0.4", "1000", "1e18"]
-    let m = Meter.new()
+    let m = Meter {}
     let last: f64 = 0.0
     for _ in 0..12 {
         let line = match t.pick(5) {

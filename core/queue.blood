@@ -17,14 +17,14 @@ pub struct Task {
     order: u64
     /// The job that works on it, or 0. A cancelled one keeps it until its program is gone: the file
     /// may have been saved in that very moment.
-    run: u64
-    sent_ns: u64
+    run: u64 = 0
+    sent_ns: u64 = 0
     /// A step was held back and goes out when its time has come.
-    unsent: bool
+    unsent: bool = false
     /// When it last said how far it is.
-    heard_ns: u64
+    heard_ns: u64 = 0
     /// The `Tally.batch` that counts its end.
-    batch: u64
+    batch: u64 = 0
 }
 
 /// A download that was cancelled and taken off the list before its program was gone.
@@ -37,9 +37,9 @@ struct Dropped {
 /// Counts since the queue was last empty, for one message at the end.
 @derive(Copy, Eq, Show)
 pub struct Tally {
-    batch: u64
-    saved: u64
-    failed: u64
+    batch: u64 = 1
+    saved: u64 = 0
+    failed: u64 = 0
 }
 
 fn Tally.ended(t: Tally) -> u64 {
@@ -64,7 +64,7 @@ fn Engine.add_plans(mut e: Engine, plans: Vec<Plan>) {
     for plan in plans {
         let id = e.new_id()
         rows.push(waiting_row(id, plan))
-        tasks.push(Task { plan: plan.clone(), order: e.new_run(), run: 0, sent_ns: 0, unsent: false, heard_ns: 0, batch: 0 })
+        tasks.push(Task { plan: plan.clone(), order: e.new_run() })
     }
     // Newest first. Inside a playlist its own order is kept.
     rows.append_move(std.mem.take(mut e.rows))
@@ -282,7 +282,7 @@ fn Engine.finish_row(mut e: Engine, at: u64, status: Status, why: Option<Problem
 /// One message when the last download has ended, not one for each item of a playlist.
 fn Engine.sum_up(mut e: Engine, last: u64) {
     let t = e.tally
-    e.tally = Tally { batch: t.batch + 1, saved: 0, failed: 0 }
+    e.tally = Tally { batch: t.batch + 1 }
     let title = e.rows[last].title.clone()
     let id = e.rows[last].id.clone()
     if t.ended() == 0 { return }

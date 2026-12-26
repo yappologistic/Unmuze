@@ -26,19 +26,19 @@ priv struct Stream {
 
 /// Follows the output of one download.
 pub struct Meter {
-    streams: Vec<Stream>
-    fraction: f64
-    converting: bool
+    streams: Vec<Stream> = []
+    fraction: f64 = 0.0
+    converting: bool = false
     /// The step after loading that has not said it is done.
-    step: str
+    step: str = ""
     /// A step failed without which the file is not what was asked for.
-    pub broken: bool
+    pub broken: bool = false
     /// Nothing has arrived, and there is no way to the site: more tries would be of no use.
-    pub offline: bool
+    pub offline: bool = false
     /// A piece of a stream was left out.
-    pub gaps: bool
+    pub gaps: bool = false
     /// The name of the finished file, empty until yt-dlp has put it in place.
-    pub file: str
+    pub file: str = ""
 }
 
 /// Without these steps the media is still the one that was wanted. A picture in a format that has no
@@ -182,12 +182,8 @@ pub fn clean_language(text: str) -> str {
     if out.is_empty() { "en" } else { out }
 }
 
-pub fn Meter.new() -> Meter {
-    Meter { streams: [], fraction: 0.0, converting: false, step: "", broken: false, offline: false, gaps: false, file: "" }
-}
-
 /// Another run for the same download, from the start. The bar stays where it was until it is passed.
-pub fn Meter.begin_again(mut m: Meter) { m = Meter { fraction: m.fraction, ..Meter.new() } }
+pub fn Meter.begin_again(mut m: Meter) { m = Meter { fraction: m.fraction } }
 
 /// Whether the file is there and is what was asked for, whatever yt-dlp says at the end.
 pub fn Meter.has_file(m: Meter) -> bool { !m.file.is_empty() && !m.broken }

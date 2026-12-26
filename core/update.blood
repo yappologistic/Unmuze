@@ -4,24 +4,13 @@ const INDEX_LIMIT: u64 = 1_048_576
 const UPDATE_LIMIT: u64 = 536_870_912
 
 pub struct UpdateState {
-    view: Update
-    release: Option<Release>
+    view: Update = Update { stage: .Idle, current: "", version: "", notes: "", fraction: 0.0, message: "", can_install: false }
+    release: Option<Release> = .None
     /// Nobody asked for this look: a failure is not worth a word.
-    quiet: bool
-    file: str
-    sent_ns: u64
-    unsent: bool
-}
-
-pub fn UpdateState.new() -> UpdateState {
-    UpdateState {
-        view: Update { stage: .Idle, current: "", version: "", notes: "", fraction: 0.0, message: "", can_install: false }
-        release: .None
-        quiet: false
-        file: ""
-        sent_ns: 0
-        unsent: false
-    }
+    quiet: bool = false
+    file: str = ""
+    sent_ns: u64 = 0
+    unsent: bool = false
 }
 
 /// Copies that are replaced by hand do not look at the start either.

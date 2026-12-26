@@ -50,7 +50,7 @@ fn world_with(queue: Vec<Plan>) -> World {
         queue: queue_view([], 0)
         library: library_view([], Engine.new().filter, Set.new<str>(), 0, 0)
         settings: settings_view(default_settings(""), "")
-        tools: ToolState.new().view
+        tools: ToolState {}.view
         update: Engine.new().update.view
         notices: []
         stopped: Set.new()
