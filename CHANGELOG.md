@@ -29,7 +29,11 @@ What changed for the people who use Unmuze. The newest version comes first.
   folder is taken when that one hangs. Before, two windows wrote over each other's settings and
   library.
 - In a narrow window a playlist shows its items first, and format and folder fold away.
-- **Cancel all** asks first. The way back from a reset stays until you have answered.
+- **Cancel all** asks first. After a reset, the menu of the settings has the way back until you change
+  something else.
+- **Up next** shows first what starts first, not a playlist upside down.
+- A link pasted while another one is in the field takes its place.
+- An Opus file can be split by chapters, which always failed when it was to have a picture.
 - Figures stand still while they count, and nothing long is cut off beside them.
 - The keyboard is never lost when a page, a menu or a question closes, and Return in the search takes
   the row that is marked.
