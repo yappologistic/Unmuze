@@ -13,6 +13,12 @@ pub(super) fn name(text: &str, font: TextStyle, ink: Color) -> El {
     hugging(line(text, font, ink))
 }
 
+/// The same for any text: it is no wider than its words.
+fn hugging(text: El) -> El {
+    let row = rune::row().w_full().min_w(0.0);
+    row.child(text.min_w(0.0).shrink())
+}
+
 /// A name, and a smaller one under it where there is one.
 pub(super) fn names(first: &str, ink: Color, second: &str, quiet: Color) -> El {
     let second = (!second.is_empty()).then(|| name(second, type_scale::META, quiet));
@@ -24,12 +30,6 @@ pub(super) fn names(first: &str, ink: Color, second: &str, quiet: Color) -> El {
 pub(super) fn spoken(words: &[&str]) -> String {
     let words = words.iter().copied().filter(|word| !word.is_empty());
     words.collect::<Vec<_>>().join(" ")
-}
-
-/// The same for any text: it is no wider than its words.
-fn hugging(text: El) -> El {
-    let row = rune::row().w_full().min_w(0.0);
-    row.child(text.min_w(0.0).shrink())
 }
 
 /// The name of what a page or a card is about, over up to `lines` lines. A word that is longer

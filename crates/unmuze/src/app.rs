@@ -123,14 +123,14 @@ pub(crate) struct State {
     /// The last message. It stays here while it leaves, so that its words do not vanish first.
     pub(crate) notice: Notice,
     pub(crate) notice_shown: bool,
+    /// When it goes, on the window's clock.
+    pub(crate) notice_until: f64,
     /// The settings from before a part of them was reset, until something else is changed.
     undo: Option<Settings>,
     /// The last message is the one that offers them.
     pub(crate) offers_undo: bool,
     /// The settings the core knows of.
     saved: Option<Settings>,
-    /// When it goes, on the window's clock.
-    pub(crate) notice_until: f64,
     /// The size the window still has while the person steps to another one, and until when.
     old_scale: Option<(u32, f64)>,
     /// The first settings have come, and the window has gone to its first page. It does not go
@@ -164,10 +164,10 @@ impl State {
             dead: None,
             notice: Notice::default(),
             notice_shown: false,
+            notice_until: 0.0,
             undo: None,
             offers_undo: false,
             saved: None,
-            notice_until: 0.0,
             old_scale: None,
             arrived: false,
             edge: Live::new(0.0),
