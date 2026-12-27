@@ -128,7 +128,7 @@ priv fn check_waiting(folder: str) {
         assert downloads(w.jobs) == 1 && w.words()[1..8] == Vec.filled(7, NO_FOLDER.clone())
         w.fail(w.job({ j => j is .Download(_) }), gone)
     }
-    assert w.e.unfinished() == plans_for(folder, 8) && w.notices.len() == 1
+    assert [with_id(p, "") for p in w.e.unfinished()] == plans_for(folder, 8) && w.notices.len() == 1
     let _ = w.jobs.find_index({ j => j is .Save { .. } }) is .Some(at) && { w.end_job(at, 0); true }
     assert w.e.due() == .Some(w.now.ns + AWAY_NS)
     w.pass(AWAY_NS)
@@ -146,7 +146,7 @@ test "what fails for a reason that passes is tried again by the next start" {
         w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
         while downloads(w.jobs) > 0 { w.fail(w.job({ j => j is .Download(_) }), why) }
         assert w.notices.len() == 1 && w.queue.active == 0
-        assert w.e.unfinished() == (if passes { plans_for("/music", count) } else { [] })
+        assert [with_id(p, "") for p in w.e.unfinished()] == (if passes { plans_for("/music", count) } else { [] })
         assert w.e.rows.len() == (if passes { count } else { MAX_FINISHED })
         w.send(.ClearFinished)
         assert w.e.unfinished().is_empty()
@@ -165,6 +165,18 @@ priv fn World.kept(mut w: World) -> Vec<Plan> fails { std.NotFound, Damaged } {
     w.end_job(w.job({ j => if j is .Save { file, .. } { file == .Queue } else { false } }), 0)
     let text = w.disk.get(path_in("/data", "queue.json"))?
     if text.is_empty() { [] } else { read_queue(text)? }
+}
+
+test "what was saved just before a crash is not saved again" {
+    let w = world_with(plans_for("/music", 3))
+    w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
+    let kept = w.kept()?
+    w.end_job(w.job({ j => j is .Download(_) }), 0)
+    // The library is written at once, and the queue would be later.
+    let next = Engine.new()
+    let _ = next.start(Start { hello: hello(), settings: default_settings("/music"), records: w.e.records.clone(), queue: kept.clone(), problems: [], salt: 2 }, Now { ns: 1, ms: 1 })
+    assert kept.len() == 3 && next.rows.len() == 2 && w.e.records.len() == 1
+    assert !(next.rows.any { r => r.title == w.e.records[0].title })
 }
 
 test "a folder that is gone is looked for again when there is room" {
