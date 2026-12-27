@@ -379,7 +379,7 @@ fn Engine.inspect(mut e: Engine) {
 fn Engine.stop_look(mut e: Engine) {
     if e.look is .None { return }
     e.look = .None
-    e.drop_calls(.Pin)
+    e.calls.retain { c => c.owner != .Pin }
     if e.look_run != 0 { e.out.push(.Stop { slot: INSPECT_SLOT }) }
 }
 

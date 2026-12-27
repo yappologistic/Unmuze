@@ -92,11 +92,6 @@ fn Engine.say_abort(mut e: Engine, fetch: u64) {
     e.say(.Host { id: e.last_call, call: .Abort { fetch } })
 }
 
-/// Forgets a call whose answer has no use any more.
-fn Engine.drop_calls(mut e: Engine, owner: Owner) {
-    e.calls.retain { c => c.owner != owner }
-}
-
 fn Engine.end_late_calls(mut e: Engine) {
     while e.calls.find_index({ c => c.until <= e.now.ns }) is .Some(at) {
         let owner = e.calls[at].owner
