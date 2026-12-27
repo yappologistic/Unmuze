@@ -125,7 +125,7 @@ priv fn check_waiting(folder: str) {
         w.fail(w.job({ j => j is .Download(_) }), gone)
     }
     assert w.e.unfinished() == plans_for(folder, 8) && w.notices.len() == 1
-    let _ = w.jobs.find_index({ j => j is .Save { .. } }) is .Some(at) && { w.end_job(at, 0); true }
+    if w.jobs.find_index({ j => j is .Save { .. } }) is .Some(at) { w.end_job(at, 0) }
     assert w.e.due() == .Some(w.now.ns + AWAY_NS)
     w.pass(AWAY_NS)
     w.step(w.job({ j => j is .Download(_) }), 0.1)
