@@ -32,19 +32,11 @@ impl Cover {
         {
             return Some(*colours);
         }
-        let colours = pixels(state, url)?.with_rgba(|wide, _, rgba| colours(wide, rgba))??;
+        let picture = state.picture(url, 64.0, 1.0)?;
+        let colours = picture.with_rgba(|wide, _, rgba| colours(wide, rgba))??;
         self.0.replace(Some((url.to_owned(), colours)));
         Some(colours)
     }
-}
-
-fn pixels(state: &State, url: &str) -> Option<rune::Pixels> {
-    #[cfg(any(test, feature = "snap"))]
-    if let Some(picture) = crate::scenes::picture(url) {
-        return Some(picture);
-    }
-    let image = state.bridge.as_ref()?.thumbnail(url, 64.0, 1.0)?;
-    image.is_ready().then(|| image.pixels().clone())
 }
 
 /// The average of the left, the middle and the right of a picture. Colourful pixels count more:

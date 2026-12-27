@@ -76,14 +76,8 @@ pub(crate) fn thumbnail(
         .radius(if large { shape::LARGE } else { shape::SMALL })
         .fill(scheme.surface_container_highest)
         .a11y_hidden();
-    #[cfg(any(test, feature = "snap"))]
-    if let Some(picture) = crate::scenes::picture(url) {
+    if let Some(picture) = state.picture(url, width.max(height), look.pixels) {
         return frame.pixels_fit(&picture, SurfaceFit::Fill);
-    }
-    let bridge = state.bridge.as_ref();
-    let picture = bridge.and_then(|bridge| bridge.thumbnail(url, width.max(height), look.pixels));
-    if let Some(picture) = picture.filter(rune::Image::is_ready) {
-        return frame.pixels_fit(picture.pixels(), SurfaceFit::Fill);
     }
     let sign = match mode {
         Mode::Audio => &icons::MUSIC,

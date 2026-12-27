@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{ColorScheme, El, FileDialogOptions, Live, Tx, WakeKey};
+use rune::{ColorScheme, El, FileDialogOptions, Live, Pixels, Tx, WakeKey};
 use rusty_glass::Stage;
 use unmuze_link::State as Core;
 use unmuze_link::protocol::{
@@ -181,6 +181,16 @@ impl State {
         if let Some(bridge) = &self.bridge {
             bridge.send(msg);
         }
+    }
+
+    /// The picture at `url`, no larger than `size` points at `scale`. `None` while it is not there.
+    pub(crate) fn picture(&self, url: &str, size: f32, scale: f32) -> Option<Pixels> {
+        #[cfg(any(test, feature = "snap"))]
+        if let Some(picture) = crate::scenes::picture(url) {
+            return Some(picture);
+        }
+        let image = self.bridge.as_ref()?.thumbnail(url, size, scale)?;
+        image.is_ready().then(|| image.pixels().clone())
     }
 
     /// Colours, sizes and motion for this run of the view.
