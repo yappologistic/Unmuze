@@ -10,14 +10,13 @@ use super::more::more;
 use super::names::{facts, name};
 use super::running::is_measured;
 use super::table::{
-    COLUMNS, FORMAT, MORE, WIDEST, above, add_a_link, figures, has_columns, heading, picture,
-    plain, rows,
+    COLUMNS, FORMAT, MORE, WIDEST, above, add_a_link, has_columns, heading, picture, plain, rows,
 };
 use crate::activity::{Moves, is_active, is_running};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
-use crate::type_scale;
+use crate::type_scale::{self, figures};
 use crate::widgets::{
     Button, Frame, Kind, beside, line, list_row, live_progress, rest, thumbnail, uncut, words,
     working,

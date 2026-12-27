@@ -6,11 +6,10 @@ use rusty_glass::Selection;
 use rusty_glass::components::Ground;
 use rusty_glass::material3::state as states;
 
-use crate::activity::NUMBERS;
 use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::{BAR, LINE, Look, RIM, corner};
-use crate::type_scale;
+use crate::type_scale::{self, figures};
 use crate::widgets::{EDGE, HEAD, layer, line, radio, radios, ring_inside};
 
 /// The places people come for. The ones they need now and then stand apart from them.
@@ -121,8 +120,7 @@ fn place(state: &State, look: &Look, page: Page) -> El {
     }
     let count = (page == Page::Queue && state.activity.count() > 0).then(|| {
         rune::text(state.activity.count().to_string())
-            .font(type_scale::META)
-            .font_features(NUMBERS)
+            .font(figures(type_scale::META))
             .color(scheme.on_surface_variant)
             .nowrap()
     });

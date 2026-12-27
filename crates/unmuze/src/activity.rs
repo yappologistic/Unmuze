@@ -10,7 +10,7 @@ use unmuze_link::protocol::{Download, Event, Queue, Status};
 use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::{LINE, Look, RIM, corner};
-use crate::type_scale;
+use crate::type_scale::{self, figures};
 use crate::widgets::{keycap, line, live_progress, ring_inside, states};
 
 /// How long the last word stays.
@@ -255,8 +255,7 @@ fn running(state: &State, look: &Look) -> Option<El> {
     }
     let fact = |longest: &str, value: &LiveText| {
         rune::text(longest)
-            .font(type_scale::META)
-            .font_features(NUMBERS)
+            .font(figures(type_scale::META))
             .color(quiet)
             .nowrap()
             .a11y_hidden()
@@ -277,9 +276,6 @@ fn running(state: &State, look: &Look) -> Option<El> {
             .children(facts),
     )
 }
-
-/// Numbers of one width, so that they do not dance.
-pub(crate) const NUMBERS: [([u8; 4], u16); 1] = [(*b"tnum", 1)];
 
 #[cfg(test)]
 mod tests {

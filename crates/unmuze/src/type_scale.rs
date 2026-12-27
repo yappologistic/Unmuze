@@ -21,6 +21,12 @@ pub(crate) const TEXT: TextStyle = TextStyle::new(14.0, 400.0).lh(20.0);
 pub(crate) const SECOND: TextStyle = TextStyle::new(13.0, 400.0).lh(18.0);
 pub(crate) const META: TextStyle = spaced(TextStyle::new(12.0, 400.0).lh(16.0), 0.008);
 
+/// The font of figures: each is as wide as any other, so that they stand below each other and
+/// stay in their place while they change.
+pub(crate) fn figures(font: TextStyle) -> TextStyle {
+    font.features("'tnum' 1")
+}
+
 macro_rules! scale {
     ($($name:ident $share:literal;)+) => {
         $(pub(crate) const $name: TextStyle = spaced(material::$name, $share);)+

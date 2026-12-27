@@ -8,10 +8,10 @@ use super::download::{APART, form, is_wide, known, narrower, page};
 use super::names::{names, spoken, title};
 use super::options::{folded, folder, folder_name, foot, pressed, result, toggle};
 use super::pick::share;
-use super::table::{figures, picture, rows};
+use super::table::{picture, rows};
 use crate::app::State;
 use crate::theme::Look;
-use crate::type_scale;
+use crate::type_scale::{self, figures};
 use crate::widgets::{OUT, below, beside, check, ink, line, rest, thumbnail};
 
 /// From this height of the window on, all choices fit beside the list.

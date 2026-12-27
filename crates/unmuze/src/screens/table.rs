@@ -2,12 +2,12 @@
 
 use std::rc::Rc;
 
-use rune::{Align, Color, El, GrowthSpec, TextStyle};
+use rune::{Align, Color, El, GrowthSpec};
 
 use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::Look;
-use crate::type_scale;
+use crate::type_scale::{self, figures};
 use crate::widgets::{Kind, beside, line};
 
 /// Points between two columns. A row leaves 12 between its parts by itself.
@@ -84,12 +84,6 @@ pub(super) fn add_a_link(look: &Look) -> El {
     let add = Kind::Filled.button(look, "to-download", "Add a link");
     let add = add.icon(&icons::PLUS);
     add.on_press(|state: &mut State| state.go(Page::Download))
-}
-
-/// The font of figures: each is as wide as any other, so that they stand below each other and
-/// stay in their place while they change.
-pub(super) fn figures(font: TextStyle) -> TextStyle {
-    font.features("'tnum' 1")
 }
 
 pub(super) fn number(text: impl Into<String>, ink: Color) -> El {

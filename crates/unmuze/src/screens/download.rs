@@ -5,13 +5,13 @@ use unmuze_link::protocol::{Draft, DraftStage, Msg, Options, Problem, Record};
 
 use super::names::{name, names, spoken, title};
 use super::options::{LABEL, folder, foot, format, further, name as file_name, pressed, waiting};
-use super::table::{figures, picture};
+use super::table::picture;
 use super::{Sent, playlist};
 use crate::app::{Page, State};
 use crate::icons;
 use crate::keys::link_in;
 use crate::theme::{Look, corner};
-use crate::type_scale;
+use crate::type_scale::{self, figures};
 use crate::widgets::{
     Button, Frame, Kind, TextField, below, beside, hairline, is_low, line, mark, renewal, rest,
     setup, skeleton, thumbnail, uncut, words,
