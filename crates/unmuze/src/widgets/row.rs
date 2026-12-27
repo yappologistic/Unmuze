@@ -10,12 +10,15 @@ use crate::type_scale;
 /// begins where the title of the page does.
 pub(crate) const OUT: f32 = 12.0;
 
+/// How much of the ink is in the ground of what is picked.
+pub(crate) const PICKED: f32 = 0.10;
+
 /// A row that answers in a list on the page, at least `height` points high. It has no fill of its
 /// own until the pointer is on it or it is chosen. Its text begins where the page's does.
 pub(crate) fn list_row(look: &Look, height: f32, chosen: bool) -> El {
     let ink = look.scheme.on_surface;
     let fill = if chosen {
-        layer(look.sheet(), ink, 0.10)
+        layer(look.sheet(), ink, PICKED)
     } else {
         ink.alpha(0.0)
     };

@@ -19,7 +19,7 @@ use crate::icons;
 use crate::theme::{Look, corner};
 use crate::type_scale;
 use crate::widgets::{
-    Button, Frame, Kind, below, beside, layer, line, list_row, over_all, rest, ring_inside,
+    Button, Frame, Kind, PICKED, below, beside, layer, line, list_row, over_all, rest, ring_inside,
     thumbnail,
 };
 
@@ -302,9 +302,6 @@ fn line_of_tiles(state: &State, look: &Look, records: &[Record]) -> El {
         .grid_columns(&columns)
         .children(tiles)
 }
-
-/// How much of the ink is in the ground of the tile that is picked, as in a row.
-const PICKED: f32 = 0.10;
 
 /// The picture with the length on it, and below it what it is.
 fn tile(state: &State, look: &Look, record: &Record, width: f32) -> El {
