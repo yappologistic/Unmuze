@@ -103,3 +103,8 @@ opt-level = "s"
 
 [profile.release.package.rune-text]
 opt-level = "s"
+
+# It draws the letters, and at "z" its small steps on eight numbers at once become calls. The first
+# picture takes a third less work this way, for 280 KB.
+[profile.release.package.rune-text-raster]
+opt-level = 3
