@@ -198,8 +198,7 @@ priv fn group_title(record: Saved, at: Option<Local>, today: i64, grouping: Grou
 pub fn library_view(records: Vec<Saved>, filter: Filter, missing: Set<str>, now_ms: i64, utc_offset: i32) -> Library {
     let today = local(now_ms, utc_offset).day
     let words = std.text.lower(filter.query).split(" ").filter { w => !w.trim().is_empty() }
-    let order: Vec<(i64, u64)> = []
-    for i in 0..records.len() { order.push((time_of(records[i]) ?? 0, i)) }
+    let order = [(time_of(records[i]) ?? 0, i) for i in 0..records.len()]
     order.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }
     let groups: Vec<Group> = []
     let hidden: Vec<Record> = []
@@ -208,7 +207,7 @@ pub fn library_view(records: Vec<Saved>, filter: Filter, missing: Set<str>, now_
     let passed: u32 = 0
     for entry in order {
         let record = records[entry.1].clone()
-        let at = if time_of(record) is .Some(ms) { Option<Local>.Some(local(ms, utc_offset)) } else { Option<Local>.None }
+        let at = time_of(record).map { move ms => local(ms, utc_offset) }
         let row = row_of(record, at, today, missing)
         let passes = !(filter.platform is .Some(p) && p != record.platform)
             && !(filter.playlist is .Some(listed) && listed != (record.playlist_title is .Some(_)))
