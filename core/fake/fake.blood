@@ -10,11 +10,9 @@ fn wait_ms(ms: i64) needs { std.sys.Clock } {
     std.sys.Clock.sleep(std.time.Duration { ns: ms * 1_000_000 })
 }
 
-/// Leaves a file named after this process, so a test can see later whether it is still there.
-fn sign_in() needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
-    if std.sys.Env.var("UNMUZE_FAKE_PIDS") is .Some(dir) {
-        let _ = try std.sys.write_text(std.path.join(dir, "${std.sys.Process.pid()}"), "")
-    }
+/// The file named after this process, so a test can see later whether it is still there.
+fn mark() -> Option<str> needs { std.sys.Env, std.sys.Process } {
+    if std.sys.Env.var("UNMUZE_FAKE_PIDS") is .Some(dir) { .Some(std.path.join(dir, "${std.sys.Process.pid()}")) } else { .None }
 }
 
 /// Starts a copy of this program that sits, in the same group and with the same output.
@@ -256,7 +254,9 @@ pub fn main() -> u8 {
             say("2026.12.12")
             return 0
         }
-        sign_in()
+        if mark() is .Some(file) { let _ = try std.sys.write_text(file, "") }
+        // Whoever ends by itself is gone, and Windows soon gives its number to another program.
+        defer { if mark() is .Some(file) { let _ = try std.sys.Fs.remove(file) } }
         if args.contains("--sit") {
             sit()
             return 0

@@ -351,7 +351,7 @@ test "a program that does not listen is gone two seconds after the window" {
         let home = std.sys.Fs.resolve(t.path())?
         let r = open_core(home, true)?
         assert r.download(video("deaf"))
-        while names_in(path_in(home, "pids")).len() < 3 { assert r.listen(50) }
+        while names_in(path_in(home, "pids")).len() < 2 { assert r.listen(50) }
         // A setting that has just changed is saved on the way out.
         r.send(.SetSettings(Settings { theme: "dark", ..default_settings(path_in(home, "out")) }))
         assert r.expect({ e => e is .Settings(_) })
