@@ -15,7 +15,7 @@ use crate::screens;
 use crate::theme::{self, Around, LINE, Look, RIM, corner};
 use crate::title::title;
 use crate::type_scale;
-use crate::widgets::{self, Button, EDGE, Kind, floating, line, words};
+use crate::widgets::{self, Button, EDGE, Kind, floating, line, places_below, words};
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let zoom = theme::share(state.scale(), 80, 150);
@@ -108,11 +108,6 @@ fn whole(key: &str) -> El {
 /// The last message, over the end of the page
 /// (<https://m3.material.io/components/snackbar>).
 fn message(state: &State, look: &Look) -> El {
-    let below = if look.has_rail() {
-        0.0
-    } else {
-        look.bar() + EDGE
-    };
     let [x, _, _, _] = look.page();
     // The region is there before a message is, or a screen reader would miss the first.
     rune::row()
@@ -121,7 +116,7 @@ fn message(state: &State, look: &Look) -> El {
             Some(x),
             None,
             Some(RIM),
-            Some(LINE + below + state.foot.get() + EDGE),
+            Some(LINE + places_below(look) + state.foot.get() + EDGE),
         )
         .justify_center()
         .role("status")

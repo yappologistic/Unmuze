@@ -77,7 +77,7 @@ impl<'a> Frame<'a> {
             .child(action.mt(12.0));
         let controls = if self.bar.is_some() { CONTROLS } else { 0.0 };
         let [_, _, _, height] = look.page();
-        let seen = height - 1.0 - HEAD - controls - ABOVE - below(look) - END;
+        let seen = height - 1.0 - HEAD - controls - ABOVE - places_below(look) - END;
         let middle = rune::col().w_full().grow(1.0).items_center();
         let middle = middle.justify_center().child(says);
         self.scrolled(rune::col().min_h(seen.max(0.0)).child(middle))
@@ -112,7 +112,7 @@ impl<'a> Frame<'a> {
         // The glass with the places floats over what scrolls, but not over the foot.
         let docked = self.foot.is_some();
         state.foot.set(if docked { FOOT } else { 0.0 });
-        let glass = below(look);
+        let glass = places_below(look);
         let foot = self.foot.map(|foot| {
             let foot = row().h(FOOT - 1.0).child(foot);
             rune::col()
@@ -165,7 +165,7 @@ impl<'a> Frame<'a> {
 const ABOVE: f32 = 8.0;
 
 /// The room that the places take at the foot, where they are there.
-fn below(look: &Look) -> f32 {
+pub(crate) fn places_below(look: &Look) -> f32 {
     if look.has_rail() {
         0.0
     } else {
