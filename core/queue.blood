@@ -119,10 +119,6 @@ pub fn read_queue(text: str) -> Vec<Plan> fails { Damaged } {
     out
 }
 
-fn active_count(rows: Vec<Download>) -> u64 {
-    rows.count { r => !is_finished(r.status) }
-}
-
 fn Engine.row_of(e: Engine, id: str) -> Option<u64> {
     e.rows.find_index({ r => r.id == id })
 }
