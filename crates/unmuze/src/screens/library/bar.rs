@@ -126,12 +126,11 @@ fn kinds(look: &Look, library: &Library) -> El {
     let counted = look.room(WIDEST) >= NARROW;
     let names = [("All", audio + video), ("Audio", audio), ("Video", video)];
     let names = names.map(|(name, count)| {
-        let count = if counted {
-            format!(" {count}")
+        if counted {
+            format!("{name} {count}")
         } else {
-            String::new()
-        };
-        format!("{name}{count}")
+            name.to_owned()
+        }
     });
     let choose = |state: &mut State, index, _: &mut Tx| {
         let mode = KINDS.get(index).copied().flatten();
