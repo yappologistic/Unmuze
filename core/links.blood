@@ -140,10 +140,13 @@ priv fn canonical_pin(url: std.url.Url) -> Option<str> {
     .Some("https://www.pinterest.com/pin/${parts[1]}/")
 }
 
-/// A `pin.it` link with its one code.
-pub fn is_short_pin(text: str) -> bool {
-    let .Some(url) = web_address(text) else { return false }
+/// `pin.it` with its one code.
+priv fn is_pin_code(url: std.url.Url) -> bool {
     bare_host(url) == "pin.it" && segments(url.path).len() == 1
+}
+
+pub fn is_short_pin(text: str) -> bool {
+    web_address(text) is .Some(url) && is_pin_code(url)
 }
 
 /// What to do with the short link, and then with every address it redirects to. Only Pinterest's
@@ -165,14 +168,11 @@ pub fn pin_problem() -> Problem {
 }
 
 priv fn single_item_limit(p: Platform, url: std.url.Url) -> Option<str> {
-    let host = bare_host(url)
     match p {
-        .TikTok if !is_tiktok_video(host, url.path) => .Some("This is not the link of a TikTok video.")
+        .TikTok if !is_tiktok_video(bare_host(url), url.path) => .Some("This is not the link of a TikTok video.")
         .Instagram if !is_instagram_item(url.path) => .Some("This is not the link of an Instagram post, reel or video.")
         .Twitter if !is_twitter_post(url.path) => .Some("This is not the link of a Twitter/X post.")
-        .Pinterest if canonical_pin(url) is .None && !(host == "pin.it" && segments(url.path).len() == 1) => {
-            .Some("This is not the link of a Pinterest video.")
-        }
+        .Pinterest if canonical_pin(url) is .None && !is_pin_code(url) => .Some("This is not the link of a Pinterest video.")
         _ => .None
     }
 }
