@@ -13,18 +13,15 @@ test "what did not finish comes back at the next start, in order" (seed: u64) {
             3 => if w.e.rows.len() > 0 { w.send(.Retry { id: w.e.rows[t.pick(w.e.rows.len())].id.clone() }) }
             _ => if w.jobs.len() > 0 { w.end_job(t.pick(w.jobs.len()), t.pick(2)) }
         }
-        // Who stands further down starts earlier, also after another try.
-        for i in 1..w.e.tasks.len() { assert w.e.tasks[i].order < w.e.tasks[i - 1].order }
     }
-    let left = [(w.e.tasks[i].order, w.e.tasks[i].plan.clone()) for i in 0..w.e.rows.len() if !is_finished(w.e.rows[i].status)]
-    left.sort_by { a, b => a.0.cmp(b.0) }
+    let left = [(w.e.rows[i].id.clone(), w.e.tasks[i].plan.clone()) for i in 0..w.e.rows.len() if !is_finished(w.e.rows[i].status)]
     // The window goes. One program may have saved its file just then, and nothing new starts.
     w.e.leaving = true
     let lucky = t.pick(3)
     for n in 0..downloads(w.jobs) {
         let f = w.fetch(w.job({ j => j is .Download(_) }))
         let _ = w.jobs.swap_remove(w.job({ j => j is .Download(_) }))?
-        if n == lucky { left.retain { l => !(w.e.tasks.any { t => t.run == f.run && t.order == l.0 }) } }
+        if n == lucky && w.e.tasks.find_index({ t => t.run == f.run }) is .Some(at) { left.retain { l => l.0 != w.e.rows[at].id } }
         let end: DownloadEnd = if n == lucky { .Placed { path: "/music/x-${f.run}.mp3", note: "" } } else { .Stopped }
         let out = w.e.handle(.Report(.Downloaded { run: f.run, end }), w.now)
         assert !(out.any { x => x is .Run(.Download(_)) })
@@ -34,11 +31,10 @@ test "what did not finish comes back at the next start, in order" (seed: u64) {
     assert file.is_empty() && left.is_empty() || file[0].is_empty() == left.is_empty()
     if left.is_empty() { return }
     let next = world_with(read_queue(file[0])?)
-    let last = left.len() - 1
-    assert [t.plan.clone() for t in next.e.tasks] == [left[last - i].1.clone() for i in 0..left.len()]
+    assert [t.plan.clone() for t in next.e.tasks] == [l.1.clone() for l in left]
     assert next.queue.items.all { i => i.status == .Waiting } && downloads(next.jobs) == 0
     next.end_job(next.job({ j => j is .FindTools { .. } }), 0)
-    assert next.fetch(next.job({ j => j is .Download(_) })).plan == left[0].1
+    assert next.fetch(next.job({ j => j is .Download(_) })).plan == left[left.len() - 1].1
     next.settle()
     assert next.queue.items.all { i => i.status == .Completed } && (next.e.unsaved().all { f => f.0 != path_in("/data", "queue.json") || f.1.is_empty() })
 }

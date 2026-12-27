@@ -111,6 +111,9 @@ fn World.check_job(w: World, job: Job) {
         .Download(f) => {
             assert !f.program.is_empty()
             assert !(w.jobs.any { j => if j is .Download(other) { other.slot == f.slot } else { false } })
+            // Who stands further down starts earlier, also after another try.
+            let at = w.e.tasks.find_index({ t => t.run == f.run }) ?? 0
+            for i in at + 1..w.e.rows.len() { assert w.e.rows[i].status != .Waiting || w.e.tasks[i].run != 0 || w.e.away_at(i) is .Some(_) }
             // What a look-up found is for the same address, not old, and has no subtitles.
             if !f.info.is_empty() {
                 let at = f.info.find(" ") ?? 0
