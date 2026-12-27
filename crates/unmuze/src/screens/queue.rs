@@ -8,12 +8,12 @@ use unmuze_link::protocol::{Download, Msg, Queue, Status};
 use super::deeds::{Deeds, opens};
 use super::more::more;
 use super::names::{facts, name};
-use super::running::{Run, is_measured};
+use super::running::is_measured;
 use super::table::{
     COLUMNS, FORMAT, MORE, WIDEST, above, add_a_link, figures, has_columns, heading, picture,
     plain, rows,
 };
-use crate::activity::{is_active, is_running};
+use crate::activity::{Moves, is_active, is_running};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
@@ -152,7 +152,7 @@ fn download(state: &State, look: &Look, item: &Download) -> El {
         .child(title.key("title"))
         .children(second(look, item));
     let middle = if let Some(run) = run.filter(|_| is_running(item.status)) {
-        Some(moving(look, item, run).key("progress"))
+        Some(moving(look, item, &run.moves).key("progress"))
     } else {
         has_columns(look).then(|| {
             let format = plain(&item.format_label);
@@ -230,13 +230,13 @@ const LEFT: f32 = 560.0;
 
 /// The bar, and the figures in columns, each as wide as the longest there is. A step changes what is
 /// written in them and moves nothing.
-fn moving(look: &Look, item: &Download, run: &Run) -> El {
+fn moving(look: &Look, item: &Download, moves: &Moves) -> El {
     let scheme = &look.scheme;
     let room = look.room(WIDEST);
     let label = format!("Progress of {}", item.title);
     let measured = is_measured(item.status);
     let bar = if measured {
-        live_progress(look, &label, &run.fraction)
+        live_progress(look, &label, &moves.share)
     } else {
         working(look, &label)
     };
@@ -261,9 +261,9 @@ fn moving(look: &Look, item: &Download, run: &Run) -> El {
     let quiet = scheme.on_surface_variant;
     beside(0.0)
         .child(rune::row().w(length).child(bar).key("bar"))
-        .child(cell("percent", &run.percent, PERCENT, scheme.on_surface))
-        .children((room >= SPEED).then(|| cell("speed", &run.speed, RATE, quiet)))
-        .children((room >= LEFT).then(|| cell("left", &run.left, RATE, quiet)))
+        .child(cell("percent", &moves.percent, PERCENT, scheme.on_surface))
+        .children((room >= SPEED).then(|| cell("speed", &moves.speed, RATE, quiet)))
+        .children((room >= LEFT).then(|| cell("left", &moves.left, RATE, quiet)))
 }
 
 /// The column of what can be done, before the button that is always there.

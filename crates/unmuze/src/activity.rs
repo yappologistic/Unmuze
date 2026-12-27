@@ -30,29 +30,44 @@ enum Phase {
     Over { failed: usize },
 }
 
+/// How far something is. It is bound to the screen, so a step of it runs no view.
 #[derive(Debug)]
-pub(crate) struct Activity {
-    phase: Phase,
-    /// The ids in the queue that ran since it came.
-    batch: HashSet<String>,
-    share: Live<f32>,
-    percent: LiveText,
-    /// How fast it goes and what is left, while there is one download to say it of.
-    speed: LiveText,
-    left: LiveText,
+pub(crate) struct Moves {
+    pub(crate) share: Live<f32>,
+    /// "64%", "2.4 MB/s" and "0:12 left", each for a place of its own.
+    pub(crate) percent: LiveText,
+    pub(crate) speed: LiveText,
+    pub(crate) left: LiveText,
 }
 
-impl Default for Activity {
+impl Default for Moves {
     fn default() -> Self {
         Self {
-            phase: Phase::Away,
-            batch: HashSet::new(),
             share: Live::new(0.0),
             percent: LiveText::new(""),
             speed: LiveText::new(""),
             left: LiveText::new(""),
         }
     }
+}
+
+impl Moves {
+    pub(crate) fn set(&self, fraction: f64, speed: &str, left: &str) {
+        let share = share(fraction);
+        self.share.set(share);
+        self.percent.set(percent(share));
+        self.speed.set(speed);
+        self.left.set(left);
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Activity {
+    phase: Phase,
+    /// The ids in the queue that ran since it came.
+    batch: HashSet<String>,
+    /// All of them together. How fast it goes and what is left is said while there is only one.
+    moves: Moves,
 }
 
 impl Activity {
@@ -114,13 +129,10 @@ impl Activity {
         over
     }
 
-    fn set(&mut self, fraction: f64, speed: &str, left: &str) {
-        let share = share(fraction);
-        self.share.set(share);
-        self.percent.set(percent(share));
+    fn set(&self, fraction: f64, speed: &str, left: &str) {
         let alone = self.phase == Phase::Running(1);
-        self.speed.set(if alone { speed } else { "" });
-        self.left.set(if alone { left } else { "" });
+        let (speed, left) = if alone { (speed, left) } else { ("", "") };
+        self.moves.set(fraction, speed, left);
     }
 
     /// Downloads that wait or run.
@@ -165,7 +177,7 @@ pub(crate) fn share(fraction: f64) -> f32 {
     }
 }
 
-pub(crate) fn percent(share: f32) -> String {
+fn percent(share: f32) -> String {
     format!("{:.0}%", share * 100.0)
 }
 
@@ -250,17 +262,18 @@ fn running(state: &State, look: &Look) -> Option<El> {
             .a11y_hidden()
             .live_text(value)
     };
+    let moves = &now.moves;
     let facts = (now.count() == 1 && look.width >= RATE).then(|| {
         rune::row()
             .pl(8.0)
             .gap(8.0)
-            .child(fact("888.8 MB/s", &now.speed).key("speed"))
-            .child(fact("88:88:88 left", &now.left))
+            .child(fact("888.8 MB/s", &moves.speed).key("speed"))
+            .child(fact("88:88:88 left", &moves.left))
     });
     Some(
         button
-            .child(live_progress(look, "All downloads", &now.share).w(96.0))
-            .child(fact("100%", &now.percent))
+            .child(live_progress(look, "All downloads", &moves.share).w(96.0))
+            .child(fact("100%", &moves.percent))
             .children(facts),
     )
 }
@@ -301,7 +314,7 @@ mod tests {
         let two = [("a", Status::Downloading), ("b", Status::Waiting)];
         activity.on_event(&queue(&two));
         assert_eq!(activity.words().as_deref(), Some("2 downloads"));
-        assert_eq!(activity.percent.get().to_string(), "64%");
+        assert_eq!(activity.moves.percent.get().to_string(), "64%");
 
         let done = two.map(|(id, _)| (id, Status::Completed));
         assert_eq!(activity.on_event(&queue(&done)), Some(STAY));
@@ -321,7 +334,7 @@ mod tests {
             ..Progress::default()
         });
         let speed = |activity: &Activity| {
-            [&activity.speed, &activity.left].map(|fact| fact.get().to_string())
+            [&activity.moves.speed, &activity.moves.left].map(|fact| fact.get().to_string())
         };
         let one = Queue {
             active: 1,
@@ -344,7 +357,7 @@ mod tests {
         ]));
         activity.on_event(&step);
         assert_eq!(speed(&activity), ["", ""]);
-        assert_eq!(activity.percent.get().to_string(), "50%");
+        assert_eq!(activity.moves.percent.get().to_string(), "50%");
     }
 
     #[test]

@@ -5,50 +5,24 @@
 
 use std::collections::HashMap;
 
-use rune::{Live, LiveText};
 use unmuze_link::protocol::{Download, Progress, Queue, Status};
 
-use crate::activity::{is_active, percent, share};
+use crate::activity::{Moves, is_active};
 
 /// The moving parts of one row.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Run {
     status: Status,
     message: String,
-    pub(crate) fraction: Live<f32>,
-    /// "64%", "2.4 MB/s" and "0:12 left", each for a column of its own.
-    pub(crate) percent: LiveText,
-    pub(crate) speed: LiveText,
-    pub(crate) left: LiveText,
-}
-
-impl Default for Run {
-    fn default() -> Self {
-        Self {
-            status: Status::default(),
-            message: String::new(),
-            fraction: Live::new(0.0),
-            percent: LiveText::new(""),
-            speed: LiveText::new(""),
-            left: LiveText::new(""),
-        }
-    }
+    pub(crate) moves: Moves,
 }
 
 impl Run {
     fn with(mut self, item: &Download) -> Self {
-        self.moves(&item.speed, &item.eta, item.fraction);
+        self.moves.set(item.fraction, &item.speed, &item.eta);
         self.status = item.status;
         self.message.clone_from(&item.message);
         self
-    }
-
-    fn moves(&self, speed: &str, eta: &str, fraction: f64) {
-        let share = share(fraction);
-        self.fraction.set(share);
-        self.percent.set(percent(share));
-        self.speed.set(speed);
-        self.left.set(eta);
     }
 }
 
@@ -86,7 +60,7 @@ impl Runs {
         let Some(run) = self.rows.get_mut(&step.id) else {
             return false;
         };
-        run.moves(&step.speed, &step.eta, step.fraction);
+        run.moves.set(step.fraction, &step.speed, &step.eta);
         let turned = run.status != step.status || run.message != step.message;
         run.status = step.status;
         run.message.clone_from(&step.message);
@@ -96,7 +70,10 @@ impl Runs {
 
 #[cfg(test)]
 mod tests {
+    use rune::Live;
+
     use super::*;
+    use crate::activity::share;
 
     fn queue(statuses: &[Status]) -> Queue {
         Queue {
@@ -131,7 +108,8 @@ mod tests {
         runs.queue(&queue(&[Status::Downloading, Status::Waiting]));
         assert!(!runs.step(&step("0", Status::Downloading, 0.42)));
         let run = runs.get("0").unwrap();
-        let shown = [&run.percent, &run.speed, &run.left].map(|text| text.get().to_string());
+        let moves = &run.moves;
+        let shown = [&moves.percent, &moves.speed, &moves.left].map(|text| text.get().to_string());
         assert_eq!(shown, ["42%", "2.4 MB/s", "0:12 left"]);
     }
 
@@ -189,7 +167,7 @@ mod tests {
                 let bound: HashMap<String, Live<f32>> = runs
                     .rows
                     .iter()
-                    .map(|(id, run)| (id.clone(), run.fraction.clone()))
+                    .map(|(id, run)| (id.clone(), run.moves.share.clone()))
                     .collect();
                 let statuses: Vec<Status> = (0..next(9)).map(|_| ALL[next(ALL.len())]).collect();
                 let mut now = queue(&statuses);
@@ -203,11 +181,11 @@ mod tests {
                 for item in active {
                     let run = runs.get(&item.id).unwrap();
                     assert_eq!(run.status, item.status, "seed {seed}");
-                    assert_eq!(run.fraction.get(), share(item.fraction), "seed {seed}");
+                    assert_eq!(run.moves.share.get(), share(item.fraction), "seed {seed}");
                     if let Some(bound) = bound.get(&item.id) {
                         bound.set(0.75);
-                        assert_eq!(run.fraction.get(), 0.75, "seed {seed}: a new value");
-                        run.fraction.set(share(item.fraction));
+                        assert_eq!(run.moves.share.get(), 0.75, "seed {seed}: a new value");
+                        run.moves.share.set(share(item.fraction));
                     }
                     assert!(!runs.step(&step(&item.id, item.status, item.fraction)));
                 }

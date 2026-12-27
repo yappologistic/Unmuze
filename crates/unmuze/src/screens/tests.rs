@@ -155,8 +155,8 @@ fn a_step_of_a_download_moves_its_row_and_builds_nothing() {
     }
     assert_eq!(runtime.stats.commits, commits, "the page was built again");
     assert_eq!(places(&runtime), before, "something moved");
-    let run = runtime.state.pages.runs.get("d0").unwrap();
-    let facts = [&run.percent, &run.speed, &run.left].map(|text| text.get().to_string());
+    let moves = &runtime.state.pages.runs.get("d0").unwrap().moves;
+    let facts = [&moves.percent, &moves.speed, &moves.left].map(|text| text.get().to_string());
     assert_eq!(facts, ["74%", "1000.1 MB/s", "1:02:09 left"]);
 }
 
