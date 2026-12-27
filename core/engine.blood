@@ -435,8 +435,7 @@ fn Engine.pin_reply(mut e: Engine, reply: HostReply) {
 
 fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
     if e.look_run == run { e.look_run = 0 }
-    let current = if e.look is .Some(l) { l.awaits == .Program(run) } else { false }
-    if current && e.look is .Some(l) {
+    if e.look is .Some(l) && l.awaits == .Program(run) {
         let url = l.link.url.clone()
         let source = l.at.clone()
         e.look = .None
