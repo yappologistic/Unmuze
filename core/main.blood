@@ -62,8 +62,15 @@ fn load(hello: Hello) -> Start needs { std.sys.Fs, std.sys.Clock, std.sys.Random
     let queue_path = SavedFile.Queue.path(hello.data_dir)
     let queue = load_file(queue_path, "The queue", mut problems) { text => (try read_queue(text)).ok() } ?? []
     // Gone before the first of them starts, so that one that brings the core down does it once.
-    if (try std.sys.Fs.remove(queue_path)).is_err() { queue = [] }
+    queue = startable(move queue, (try std.sys.Fs.remove(queue_path)).is_ok(), mut problems)
     Start { hello: hello.clone(), settings, records, queue, problems, salt: random_bits() }
+}
+
+/// A queue whose file stays would start again each time, so it waits until the file can go.
+fn startable(move queue: Vec<Plan>, gone: bool, mut trouble: Vec<Problem>) -> Vec<Plan> {
+    if gone || queue.is_empty() { return queue }
+    trouble.push(problem("The queue was not started.", "Unmuze cannot write to its data folder. Check your rights there, then start it again."))
+    []
 }
 
 /// Where the jobs wait. Three threads share the downloads, and one works on each of the others.

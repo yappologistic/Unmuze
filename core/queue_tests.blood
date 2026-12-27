@@ -243,3 +243,11 @@ test "the queue is on the disk while it runs, and written when what is left chan
     w.send(.SetSettings(Settings { keep_history: false, ..w.e.settings.clone() }))
     assert w.kept()?.is_empty() && w.disk.get(file)?.is_empty()
 }
+
+test "a queue whose file cannot be removed does not start, and that is said" {
+    for r in [(true, 1u64, 1u64, 0u64), (false, 1, 0, 1), (false, 0, 0, 0)] {
+        let said: Vec<Problem> = []
+        let queue = [recipe(.Audio, "best") for _ in 0..r.1]
+        assert startable(move queue, r.0, mut said).len() == r.2 && said.len() == r.3
+    }
+}
