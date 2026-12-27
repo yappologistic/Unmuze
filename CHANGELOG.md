@@ -6,8 +6,9 @@ What changed for the people who use Unmuze. The newest version comes first.
 
 - The dialog that chooses a folder for your downloads opens. In 0.6.0 there was only a message that
   the system did not open it.
-- What is called saved is whole. When a part of a stream could not be loaded, the file had a gap and
-  nothing said so. Now it is loaded again, and if the source itself lacks the part, the row says it.
+- A part of a stream that could not be loaded no longer leaves a gap without a word. It is loaded
+  again, and if the source itself lacks the part, the row says it. Only a part that a site sends
+  damaged, as if it were whole, goes unnoticed.
 - Unmuze goes on with the queue when it is opened again. Before, closing it lost what still ran or
   waited, without a word. After a crash or a power cut it comes back too, but for the last seconds.
   With the library turned off, nothing of the queue is kept.

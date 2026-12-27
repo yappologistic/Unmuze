@@ -73,6 +73,20 @@ test "a piece is only missing at the source when the source says so" {
     assert new.torn
 }
 
+test "a piece that FFmpeg leaves out is read off its last word" {
+    let failed = "[hls @ 0x1] Failed to open segment 4 of playlist 0\n"
+    let skipped = "[hls @ 0x1] Segment 4 of playlist 0 failed too many times, skipping\n"
+    let gone = "[http @ 0x2] HTTP error 404 Not Found\n"
+    let busy = "[http @ 0x2] HTTP error 500 Internal Server Error\n"
+    // Without the last line another try has brought the piece.
+    for r in [("", false, false), ("$busy$failed", false, false), ("$gone$failed$skipped", true, false),
+        ("$busy$failed$skipped", true, true), ("$gone$busy$failed$skipped", true, true), ("$failed$skipped", true, true)] {
+        let m = Meter {}
+        m.read_skips(r.0)
+        assert m.gaps == r.1 && m.torn == r.2
+    }
+}
+
 test "an exact format is asked for by its name, if it is a name" {
     let r = exact(.Audio, "audio-mp3", "251")
     assert has_pair(download_args(r, "", "2026.12.12"), "-f", "251/bestaudio/best")

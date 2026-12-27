@@ -228,6 +228,7 @@ fn run_yt_dlp(f: Fetch, work: str, mut meter: Meter, info: str, back: std.sync.S
         !meter.offline
     }
     lines.finish() { line => let _ = meter.read(line) }
+    meter.read_skips(ran.err)
     ran
 }
 

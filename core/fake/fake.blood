@@ -179,6 +179,12 @@ fn fetch(link: str, told: bool, gaps: bool, ending: str) -> u8 needs { std.sys.F
                 return 1
             }
         }
+        // The same when FFmpeg loads the stream: only standard error tells.
+        "skip" => {
+            load(5, 1)
+            std.sys.Stdio.eprintln("[http @ 0x2] HTTP error 404 Not Found")
+            std.sys.Stdio.eprintln("[hls @ 0x1] Segment 4 of playlist 0 failed too many times, skipping")
+        }
         "twin" => { for leaf in ["part 001 One.$ending", "part 001 One .$ending"] { let _ = try std.sys.write_text(leaf, "x") } }
         "cuts" if told => {
             std.sys.Stdio.eprintln("ERROR: [download] Got error: Downloaded 5 bytes, expected 10 bytes. Giving up after 10 retries")

@@ -120,6 +120,8 @@ pub fn download_args(r: Plan, ffmpeg: str, version: str) -> Vec<str> {
     add(mut args, ["--progress-template", "postprocess:unmuze-work %(progress.{status,postprocessor})j"])
     add(mut args, ["--print", "after_move:unmuze-file %(filepath)j"])
     add(mut args, ["-o", "media.%(ext)s"])
+    // It says a line for every piece else, and of what it says only the end is kept.
+    add(mut args, ["--downloader-args", "ffmpeg_i:-loglevel warning -nostats"])
     add_helpers(mut args, ffmpeg, version)
     if r.embed_metadata {
         add(mut args, ["--embed-metadata", "--parse-metadata", "%(uploader|)s:%(meta_artist)s"])
@@ -247,6 +249,15 @@ pub fn Meter.read(mut m: Meter, line: str) -> Option<Step> {
         }
         _ => .None
     }
+}
+
+/// A few streams, such as sound that was live, are loaded by FFmpeg. It leaves out a piece that it
+/// cannot have, says so on standard error, and ends well.
+pub fn Meter.read_skips(mut m: Meter, stderr: str) {
+    if !stderr.contains(" failed too many times, skipping") { return }
+    let answers = [l.clone() for l in stderr.lines() if l.contains("HTTP error ")]
+    m.gaps = true
+    if answers.is_empty() || (answers.any { l => !has_any(l, ["HTTP error 404", "HTTP error 410"]) }) { m.torn = true }
 }
 
 /// The number after `mark`.
