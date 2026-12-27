@@ -156,7 +156,7 @@ fn snackbar(state: &State, look: &Look) -> El {
             .px(12.0)
             .child(line(label, type_scale::LABEL_LARGE, ink))
     };
-    let first = if state.can_undo() {
+    let first = if state.offers_undo {
         Some(action("Undo").on_press(State::undo))
     } else {
         notice.action.clone().map(|what| {

@@ -283,15 +283,23 @@ impl State {
     }
 
     fn take(&mut self, index: usize, tx: &mut Tx) {
-        let Some(palette) = &mut self.palette else {
+        let Some(mut palette) = self.palette.take() else {
             return;
         };
-        if index >= palette.found.len() {
+        // The core went on since the rows were found. For one that cannot be done any more comes
+        // what can be done now, and nothing else happens.
+        let now = found(self, &palette.edit.text);
+        let same =
+            |row: &Entry, other: &Entry| row.name == other.name && row.detail == other.detail;
+        let row = palette.found.get(index);
+        if !row.is_some_and(|row| now.iter().any(|other| same(row, other))) {
+            (palette.found, palette.at) = (now, 0);
+            self.palette = Some(palette);
+            tx.scroll_into_view(row_key(0));
             return;
         }
         let entry = palette.found.swap_remove(index);
         let (held, before) = (palette.held, self.page);
-        self.palette = None;
         (entry.does)(self, tx);
         // What it would go back to went with the old page.
         if held && self.page != before {

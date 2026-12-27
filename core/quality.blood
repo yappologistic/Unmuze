@@ -132,10 +132,10 @@ priv fn pick_video(offers: Vec<Offer>, limit: u64) -> Vec<Offer> {
     []
 }
 
-/// The largest up to the limit, else the smallest above it, else one of unknown size: what yt-dlp
+/// The largest up to the limit, else one of unknown size, else the smallest above it: what yt-dlp
 /// makes of `-S res:720`. Without a limit, or among equals, it is the first.
 priv fn nearest(offers: Vec<Offer>, limit: u64) -> Option<Offer> {
-    let rank = [if limit == 0 { 0.0 } else if o.side == 0.0 { -1e16 } else if o.side <= limit.to_f64() { o.side } else { -o.side } for o in offers]
+    let rank = [if limit == 0 { 0.0 } else if o.side <= limit.to_f64() { o.side } else { -o.side } for o in offers]
     let at: u64 = 0
     for i in 0..rank.len() { if rank[i] > rank[at] { at = i } }
     offers.get_cloned(at)

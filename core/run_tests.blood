@@ -221,8 +221,13 @@ test "chapters and subtitles arrive, bad output does no harm" {
         assert r.download(video("hole"))
         assert r.expect({ e => has_status(e, .Completed) })
         assert r.last_queue().items[0].message == "Saved, but a part is missing at the source"
+        for kind in ["less", "once"] {
+            assert r.download(video(kind))
+            assert r.expect({ e => has_status(e, .Completed) })
+            assert r.last_queue().items[0].message == (if kind == "less" { "Saved, but the site sent less than it said" } else { "Saved" })
+        }
         let saved = names_in(path_in(home, "out")).len()
-        assert saved == 12
+        assert saved == 14
         assert r.download(video("live"))
         assert r.expect({ e => has_status(e, .Failed) })
         assert r.last_queue().items[0].message == live_problem().message
@@ -231,6 +236,11 @@ test "chapters and subtitles arrive, bad output does no harm" {
         assert r.download("https://www.youtube.com/playlist?list=PLhole")
         assert r.expect({ e => if e is .Queue(q) { q.active == 0 } else { false } })
         assert r.last_queue().items.count { i => i.message == "Saved, but a part is missing at the source" } == 13
+        // Windows holds on to a folder that a program works in, so no test can take it away there.
+        if !(std.os.target() is .Windows) {
+            assert r.download("https://www.youtube.com/playlist?list=PLgone")
+            assert r.expect({ e => if e is .Queue(q) { q.items[0..12].all { i => i.message == NO_FOLDER } } else { false } })
+        }
         let _ = close_core(move r)
         assert check_no_programs(home)
     }
@@ -301,6 +311,28 @@ test "the queue goes on after a restart, once" {
         assert second.last_queue().items.all { i => i.status == .Completed }
         let _ = close_core(move second)
         assert !is_file(file) && names_in(path_in(path_in(home, "out"), "A list")).len() == 12
+    }
+}
+
+test "the queue outlives a core that is killed" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("unmuze")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = std.sys.Fs.resolve(t.path())?
+        let file = path_in(path_in(home, "data"), "queue.json")
+        let first = open_core(home, true)?
+        assert first.download("https://www.youtube.com/playlist?list=PLwait")
+        let from = std.sys.Clock.now()
+        while !is_file(file) { assert first.listen(100) && std.sys.Clock.now() - from < 4 * QUEUE_DELAY }
+        assert std.sys.Clock.now() - from > QUEUE_DELAY / 2
+        first.child.abort()
+        // Its folder is swept a day later.
+        std.sys.Fs.remove_tree(path_in(home, "temp"))?
+        std.sys.write_text(path_in(home, "go"), "")?
+        let second = open_core(home, true)?
+        assert second.expect({ e => if e is .Queue(q) { q.items.len() == 12 && q.active == 0 } else { false } })
+        let _ = close_core(move second)
+        assert !is_file(file)
     }
 }
 

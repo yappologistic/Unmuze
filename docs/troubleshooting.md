@@ -61,7 +61,7 @@ not update itself. Installing the new version by hand over the old one always wo
 |---|---|
 | `settings.json` | the settings |
 | `history.json` | the library |
-| `queue.json` | downloads that did not finish, only while Unmuze is closed |
+| `queue.json` | downloads that did not finish |
 | `tools/` | yt-dlp and FFmpeg, if Unmuze fetched them |
 | `update/` | a new version while it is installed, emptied at the next start |
 | `in-use` | empty; it keeps a second Unmuze out |

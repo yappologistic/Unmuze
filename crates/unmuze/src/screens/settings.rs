@@ -179,6 +179,13 @@ fn menu(state: &State, look: &Look, view: &SettingsView) -> El {
         _ => None,
     };
     let mut actions = Vec::new();
+    if state.can_undo() {
+        actions.push(Action::new(
+            &icons::ROTATE_CCW,
+            "Undo the reset",
+            State::undo,
+        ));
+    }
     if let Some((label, part)) = part {
         let back = move |state: &mut State, tx: &mut Tx| state.reset(part, tx);
         actions.push(Action::new(&icons::ROTATE_CCW, label, back));

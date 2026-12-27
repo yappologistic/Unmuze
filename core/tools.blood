@@ -44,7 +44,7 @@ fn find_tool(id: ToolId, tools_dir: str, os: str, arch: str, sure: bool, on: Lau
             let doubt = "$path.doubt"
             let trusted = pinned && !sure && size_of(path) == asset.max_bytes && !is_file(doubt)
             let works = trusted || !version_of(id, path, on).is_empty()
-            if pinned && !works { let _ = save_text(doubt, "") }
+            if pinned && !works { let _ = save_text(doubt, "It did not start.") }
             if works {
                 if !trusted { let _ = try std.sys.Fs.remove(doubt) }
                 return FoundTool { id, source: if pinned { .Ours } else { .OursOld }, path, version: version.clone() }
@@ -165,9 +165,11 @@ fn Engine.check_tools(mut e: Engine, sure: bool) {
 }
 
 /// A program that did not start was removed or damaged since the last look, so the page is out of
-/// date.
-fn Engine.doubt_tools(mut e: Engine, why: Problem) {
-    if ([missing_program_problem(), missing_ffmpeg_problem(), no_look_problem()].any { p => p == why }) { e.check_tools(true) }
+/// date. True when `why` says so.
+fn Engine.doubt_tools(mut e: Engine, why: Problem) -> bool {
+    let gone = [missing_program_problem(), missing_ffmpeg_problem(), no_look_problem()].any { p => p == why }
+    if gone { e.check_tools(true) }
+    gone
 }
 
 fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
@@ -182,6 +184,8 @@ fn Engine.tools_found(mut e: Engine, found: Vec<FoundTool>) {
     if e.tools.look_again {
         e.tools.look_again = false
         e.check_tools(true)
+    } else if !e.tools.view.ready && active_count(e.rows) > 0 {
+        e.notice(.Error, "${tools_message(e.tools.view.items)}.", "The queue goes on once Unmuze has both tools.", .Some(.ShowTools))
     }
     // Someone pasted a link first and got the tools then. They should not have to ask twice.
     if e.tools.view.ready && !before && e.draft.view().problem == .Some(no_look_problem()) { e.inspect() }

@@ -1,7 +1,8 @@
 # Settings
 
 A change is saved as you make it. The menu at the top of the page puts everything back, or only the
-section that is open once something in it was changed. A section that was put back can be undone.
+section that is open once something in it was changed. A section that was put back can be undone,
+in the message about it or in that menu, until you change something else.
 
 | Appearance | Values | At first |
 |---|---|---|

@@ -1,6 +1,6 @@
 //! The field that finds everything.
 
-use unmuze_link::protocol::{Filter, Library, Mode};
+use unmuze_link::protocol::{Filter, Library, Mode, Queue, Status};
 
 use super::*;
 
@@ -121,7 +121,7 @@ fn what_return_takes_is_what_was_marked() {
         fixtures::get("download-video").expect("a scene")(state);
     });
     press(&mut window, Key::Command('k'), true);
-    for letter in "clear the".chars() {
+    for letter in "clear".chars() {
         press(&mut window, Key::Text(letter.into()), false);
     }
     let marked = |window: &mut Runtime<State>| {
@@ -131,8 +131,12 @@ fn what_return_takes_is_what_was_marked() {
         rows.next().and_then(|el| el.label)
     };
     let before = marked(&mut window);
+    assert_eq!(before.as_deref(), Some("Clear the link"));
     window.update(|state, tx| {
-        state.apply(Event::Draft(fixtures::draft_empty()), tx);
+        // "Clear finished downloads" would come first now.
+        let mut queue = scenes::running(1);
+        queue.items[0].status = Status::Completed;
+        state.apply(Event::Queue(queue), tx);
     });
     assert_eq!(marked(&mut window), before);
     press(&mut window, Key::Enter, false);
@@ -141,6 +145,44 @@ fn what_return_takes_is_what_was_marked() {
         "{:?}",
         sent(&window)
     );
+}
+
+/// A row that the core took the ground from does nothing, and makes room for what there is.
+#[test]
+fn what_cannot_be_done_any_more_is_not_done() {
+    let empty = || Event::Draft(fixtures::draft_empty());
+    let idle = || Event::Queue(Queue::default());
+    let rows = [
+        ("download-video", "download", empty()),
+        ("download-video", "clear the", empty()),
+        ("queue", "cancel all", idle()),
+        ("queue", "clear finished", idle()),
+    ];
+    for (scene, words, event) in rows {
+        let mut window = window(SIZES[0], false, frame::scene_named(scene));
+        press(&mut window, Key::Command('k'), true);
+        for letter in words.chars() {
+            press(&mut window, Key::Text(letter.into()), false);
+        }
+        let first = |window: &Runtime<State>| {
+            let mut all = window.elements().into_iter();
+            let row = all.find(|el| el.key.as_deref() == Some("palette/0"));
+            row.and_then(|el| el.label)
+        };
+        let before = first(&window);
+        assert!(before.is_some(), "{words}");
+        let (page, asked) = (window.state.page, sent(&window));
+        window.update(|state, tx| {
+            state.apply(event, tx);
+        });
+        press(&mut window, Key::Enter, false);
+        rest(&mut window);
+        assert_eq!(sent(&window), asked, "{words}");
+        assert_eq!(window.state.page, page, "{words}");
+        assert!(window.state.ask.is_none(), "{words}");
+        assert!(window.state.palette.is_some(), "{words}");
+        assert_ne!(first(&window), before, "{words}");
+    }
 }
 
 #[test]

@@ -538,9 +538,8 @@ fn no_part_takes_over_what_belongs_to_another() {
         change(&mut runtime.state);
         runtime.invalidate();
         runtime.frame(1.0 / 60.0);
-        let mut shifts = runtime.key_warnings().unwrap().iter();
-        let shift = shifts.find(|shift| shift.contains("window/sheet"));
-        assert_eq!(shift, None, "at {size:?}");
+        let shifts = runtime.key_warnings().unwrap();
+        assert!(shifts.is_empty(), "at {size:?}: {shifts:?}");
     };
     let fresh = |state: &mut State, fill: fn(&mut State)| {
         *state = State::new();

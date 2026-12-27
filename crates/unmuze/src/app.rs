@@ -123,8 +123,10 @@ pub(crate) struct State {
     /// The last message. It stays here while it leaves, so that its words do not vanish first.
     pub(crate) notice: Notice,
     pub(crate) notice_shown: bool,
-    /// The settings from before a part of them was reset, as long as the message offers them.
+    /// The settings from before a part of them was reset, until something else is changed.
     undo: Option<Settings>,
+    /// The last message is the one that offers them.
+    pub(crate) offers_undo: bool,
     /// The settings the core knows of.
     saved: Option<Settings>,
     /// When it goes, on the window's clock.
@@ -164,6 +166,7 @@ impl State {
             notice: Notice::default(),
             notice_shown: false,
             undo: None,
+            offers_undo: false,
             saved: None,
             notice_until: 0.0,
             old_scale: None,
@@ -281,15 +284,13 @@ impl State {
 
     /// Changes the settings as something is dragged. They are saved when it is let go.
     pub(crate) fn try_out(&mut self, change: impl FnOnce(&mut Settings), done: bool) {
+        // It would take back this change too.
+        self.take_undo();
         let Some(view) = &mut self.core.settings else {
             return;
         };
         let view = Arc::make_mut(view);
         change(&mut view.settings);
-        // It would take back this change too.
-        if self.undo.take().is_some() {
-            self.notice_shown = false;
-        }
         if done && self.saved.as_ref() != Some(&view.settings) {
             let settings = view.settings.clone();
             self.saved = Some(settings.clone());
@@ -298,7 +299,7 @@ impl State {
     }
 
     pub(crate) fn notify(&mut self, notice: Notice, tx: &mut Tx) {
-        self.undo = None;
+        self.offers_undo = false;
         let stay = if notice.action.is_some() || notice.tone == Tone::Error {
             LONG
         } else {
@@ -307,6 +308,10 @@ impl State {
         self.notice = notice;
         self.notice_shown = true;
         self.leave_after(stay, tx);
+        // Another one was there already, and nothing says again that it is held.
+        if tx.is_hovered("message") || tx.focus_within("message") {
+            self.notice_until = f64::INFINITY;
+        }
     }
 
     fn leave_after(&mut self, stay: Duration, tx: &mut Tx) {
@@ -315,11 +320,11 @@ impl State {
     }
 
     /// The pointer or the keyboard comes to the message, or goes from it. It does not leave from
-    /// under them, and one that offers the only way back stays until that is taken or gone.
+    /// under them.
     pub(crate) fn hold_notice(&mut self, held: bool, tx: &mut Tx) {
         if held {
             self.notice_until = f64::INFINITY;
-        } else if !self.can_undo() && !tx.focus_within("message") {
+        } else if !tx.focus_within("message") {
             self.leave_after(SHORT, tx);
         }
         tx.live_only();
@@ -335,7 +340,8 @@ impl State {
         self.notify(notice, tx);
     }
 
-    /// Takes a part of the settings back to how it was at first. The message offers the way back.
+    /// Takes a part of the settings back to how it was at first. The message offers the way back,
+    /// and the menu of the settings when that is gone.
     pub(crate) fn reset(&mut self, part: SettingsPart, tx: &mut Tx) {
         let Some(before) = self.settled().cloned() else {
             return;
@@ -351,7 +357,8 @@ impl State {
         };
         self.notify(notice, tx);
         self.undo = Some(before);
-        self.notice_until = f64::INFINITY;
+        self.offers_undo = true;
+        self.leave_after(LONG, tx);
     }
 
     pub(crate) fn can_undo(&self) -> bool {
@@ -359,10 +366,15 @@ impl State {
     }
 
     pub(crate) fn undo(&mut self) {
-        self.notice_shown = false;
-        if let Some(before) = self.undo.take() {
+        if let Some(before) = self.take_undo() {
             self.change(|settings| *settings = before);
         }
+    }
+
+    /// The message that offers it goes with it.
+    fn take_undo(&mut self) -> Option<Settings> {
+        self.notice_shown &= !self.offers_undo;
+        self.undo.take()
     }
 
     /// The button on a message.
@@ -390,6 +402,9 @@ impl State {
         if let Some(ask) = self.ask.take()
             && yes
         {
+            if ask.then == Msg::ResetSettings {
+                self.take_undo();
+            }
             self.send(ask.then);
         }
     }

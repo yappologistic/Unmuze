@@ -405,7 +405,7 @@ fn the_field_at_the_top_opens_what_finds_everything() {
     }
 }
 
-fn scene_named(name: &str) -> fn(&mut State) {
+pub(super) fn scene_named(name: &str) -> fn(&mut State) {
     let scene = scenes::ALL.iter().find(|(own, _)| *own == name);
     scene.expect("a scene").1
 }
@@ -521,20 +521,78 @@ fn a_message_stays_while_it_is_pointed_at_or_has_the_keyboard() {
     }
 }
 
-/// It is the only way back. When something else is changed there is none, and it goes.
+/// The second one comes to where the pointer or the keyboard is already.
 #[test]
-fn the_way_back_from_a_reset_stays_until_it_is_taken_or_gone() {
-    let after = |then: fn(&mut State)| {
+fn a_message_that_follows_another_stays_as_long_as_that_one() {
+    for keyboard in [false, true] {
         let mut window = window(SIZES[0], false, settings);
-        window.update(|state, tx| state.reset(SettingsPart::Appearance, tx));
-        wait(&mut window, 60);
-        assert!(window.state.notice_shown && window.state.can_undo());
-        assert_eq!(window.next_wake(), None, "and nothing waits for it");
-        window.update(|state, _| then(state));
-        assert!(!window.state.notice_shown && !window.state.can_undo());
+        window.update(|state, tx| state.say("No.", tx));
+        rest(&mut window);
+        let [x, y, width, height] = rect(&window, "message");
+        if keyboard {
+            window.update(|_, tx| tx.focus("message/dismiss", true));
+        } else {
+            window.pointer_move(x + width * 0.3, y + height * 0.5);
+        }
+        wait(&mut window, 1);
+        window.update(|state, tx| state.say("No again.", tx));
+        wait(&mut window, 30);
+        assert!(window.state.notice_shown, "keyboard {keyboard}");
+        if keyboard {
+            window.update(|_, tx| tx.focus("places/0", true));
+        } else {
+            window.pointer_move(x, 10.0);
+        }
+        wait(&mut window, 6);
+        assert!(!window.state.notice_shown, "keyboard {keyboard}");
+    }
+}
+
+/// The message offers it for a while, and the menu of the settings until something else is changed.
+#[test]
+fn the_way_back_from_a_reset_outlives_its_message() {
+    let undoes = |window: &mut Runtime<State>| {
+        window.click("settings/more");
+        rest(window);
+        let shown = window.elements().into_iter();
+        let mut lines = shown.filter(|el| el.role == "menuitem");
+        let offered = lines.any(|el| el.label.as_deref() == Some("Undo the reset"));
+        if !offered {
+            press(window, Key::Escape, false);
+        }
+        offered
     };
-    after(State::undo);
-    after(State::fold);
+    let mut window = window(SIZES[0], false, settings);
+    let before = scenes::settings().settings;
+    assert!(!undoes(&mut window));
+    window.update(|state, tx| state.reset(SettingsPart::Appearance, tx));
+    wait(&mut window, 8);
+    assert!(window.state.notice_shown, "it has a button");
+    assert!(window.state.offers_undo);
+    window.update(|state, tx| state.say("Something else.", tx));
+    assert!(!window.state.offers_undo, "another message offers its own");
+    wait(&mut window, 60);
+    assert!(!window.state.notice_shown);
+    assert_eq!(window.next_wake(), None);
+    assert!(undoes(&mut window));
+    window.click("settings/more/0");
+    rest(&mut window);
+    assert_eq!(sent(&window).last(), Some(&Msg::SetSettings(before)));
+    assert!(!undoes(&mut window));
+
+    let changes: [fn(&mut State); 2] = [State::fold, |state| {
+        crate::screens::settings::ask_to_reset(state);
+        state.answer(true);
+    }];
+    for change in changes {
+        window.update(|state, tx| state.reset(SettingsPart::Appearance, tx));
+        window.update(|state, _| change(state));
+        assert!(!window.state.notice_shown, "its message goes with it");
+        assert!(
+            !undoes(&mut window),
+            "it would take back more than the reset"
+        );
+    }
 }
 
 /// The name beside a sign is that of the place under the pointer, and goes with the pointer.

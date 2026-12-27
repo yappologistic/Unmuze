@@ -319,6 +319,21 @@ fn a_playlist_without_a_folder_of_its_own_says_where_its_items_go() {
     assert!(texts.iter().any(|text| text == "to Downloads"), "{texts:?}");
 }
 
+#[test]
+fn a_download_that_waits_for_something_says_for_what() {
+    for size in SIZES {
+        let mut runtime = open("queue", size);
+        for (message, said) in [("Waiting", false), ("Waiting for the folder", true)] {
+            let mut queue = fixtures::queue(&[Status::Waiting]);
+            message.clone_into(&mut queue.items[0].message);
+            hear(&mut runtime, Event::Queue(queue));
+            settle(&mut runtime);
+            let texts = texts(&runtime);
+            assert_eq!(texts.iter().any(|text| text == message), said, "{texts:?}");
+        }
+    }
+}
+
 /// State goes from one child to the next where a row gains or loses one without a key.
 #[test]
 fn a_download_keeps_its_parts_apart_through_every_step() {

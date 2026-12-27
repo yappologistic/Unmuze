@@ -95,6 +95,11 @@ test "the switches of a download follow its recipe" {
     // Sound has no subtitles, and WAV has no picture.
     let sound = download_args(Plan { saved: recipe(.Audio, "audio-wav").saved, ..all }, "", "2026.12.12")
     assert !sound.contains("--write-subs") && !sound.contains("--embed-thumbnail") && sound.contains("--embed-metadata")
+    // An Opus file with a picture cannot be split.
+    for r in [("audio-opus", true, false), ("audio-opus", false, true), ("audio-m4a", true, true)] {
+        let one = Plan { embed_thumbnail: true, split_chapters: r.1, ..recipe(.Audio, r.0) }
+        assert download_args(one, "", "2026.12.12").contains("--embed-thumbnail") == r.2
+    }
 }
 
 test "every download reports on one stream and stays in its folder" {
@@ -347,5 +352,22 @@ test "every JavaScript program is offered to a yt-dlp that knows how" {
     }
     for version in ["", "2024.04.09", "2025.10.22"] {
         assert !inspect_args(link, "", version).contains("--js-runtimes") && !download_args(recipe(.Audio, "best"), "", version).contains("--js-runtimes")
+    }
+}
+
+test "a stream that ends before its exact size is cut" {
+    let rows: [(str, str, u64, bool); 6] = [
+        ("finished", "1000", 700, true), ("finished", "1000", 1000, false), ("finished", "1000", 995, false),
+        // It is on its way, it may be of any size, or nobody told how much has arrived.
+        ("downloading", "1000", 700, false), ("finished", "0", 700, false), ("finished", "1000", 0, false),
+    ]
+    for r in rows {
+        let m = Meter {}
+        // An estimate says nothing.
+        let _ = m.read("unmuze-plan [{\"format_id\":\"1\",\"filesize_approx\":5000}]")
+        let _ = m.read("unmuze-load {\"id\":\"1\",\"size\":${r.1},\"at\":{\"status\":\"${r.0}\",\"downloaded_bytes\":${r.2},\"total_bytes\":${r.2}}}")
+        assert m.cut == r.3
+        m.begin_again()
+        assert !m.cut
     }
 }
