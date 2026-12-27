@@ -281,7 +281,7 @@ priv fn load_step(mut m: Meter, line: std.json.DocNode) -> Option<Step> {
     let id = text_of(line, "id")
     // Subtitles are loaded with the same report. They have no format and take no time.
     if id.is_empty() || m.converting { return .None }
-    let .Some(at) = line.get("at") else { return .None }
+    let at = line.get("at")?
     let done = number_of(at, "downloaded_bytes") ?? 0.0
     let total = number_of(at, "total_bytes") ?? number_of(at, "total_bytes_estimate") ?? 0.0
     // At the end this is the size of the file. A little less is no cut: some sites count otherwise.

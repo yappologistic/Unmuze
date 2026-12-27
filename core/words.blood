@@ -29,8 +29,7 @@ pub fn is_made_of(text: str, good: u8 -> bool from { good }) -> bool {
 
 /// The number at `key`, if there is one that is finite.
 pub fn number_of(n: std.json.DocNode, key: str) -> Option<f64> {
-    let .Some(v) = n.get(key) else { return .None }
-    let .Some(x) = v.as_f64() else { return .None }
+    let x = n.get(key)?.as_f64()?
     if std.f64.is_finite(x) { .Some(x) } else { .None }
 }
 

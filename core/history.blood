@@ -36,7 +36,7 @@ pub fn some_text(text: str) -> Option<str> {
 }
 
 priv fn some_count(n: std.json.DocNode, key: str) -> Option<u64> {
-    let .Some(x) = number_of(n, key) else { return .None }
+    let x = number_of(n, key)?
     if x < 1.0 { .None } else { .Some((x + 0.5).to_u64()) }
 }
 
