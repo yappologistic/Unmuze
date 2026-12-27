@@ -132,9 +132,8 @@ fn Engine.away_at(e: Engine, at: u64) -> Option<u64> {
     e.away.find_index({ a => a.0 == or_empty(e.tasks[at].plan.saved.output_dir) })
 }
 
-/// Says in each row that waits what it waits for. False without the tools: then nothing starts.
-fn Engine.explain_waiting(mut e: Engine) -> bool {
-    let tools = e.tools.install is .None && e.tools.view.ready
+/// Says in each row that waits what it waits for, and forgets the folders that no row waits for.
+fn Engine.explain_waiting(mut e: Engine, tools: bool) {
     let wanted: Vec<u64> = []
     for i in 0..e.rows.len() {
         if e.rows[i].status != .Waiting { continue }
@@ -146,22 +145,18 @@ fn Engine.explain_waiting(mut e: Engine) -> bool {
         e.dirty.queue = true
     }
     e.away = [e.away[a].clone() for a in 0..e.away.len() if wanted.contains(a)]
-    tools
 }
 
 /// Starts waiting downloads as long as there is room. A cancelled one holds its place until its
 /// program is gone, so there are never more programs than the setting allows.
 fn Engine.pump_queue(mut e: Engine) {
-    if e.leaving || e.tools.view.checking || !e.explain_waiting() { return }
+    if e.leaving || e.tools.view.checking { return }
+    let tools = e.tools.install is .None && e.tools.view.ready
+    e.explain_waiting(tools)
+    if !tools { return }
     let limit = std.num.clamp(e.settings.playlist_concurrency.to_u64(), 1, DOWNLOAD_SLOTS)
-    loop {
-        let busy: u64 = 0
-        let free: Option<u64> = .None
-        for s in 0..e.slots.len() {
-            if e.slots[s] != 0 { busy += 1 } else if free is .None { free = .Some(s) }
-        }
-        let .Some(slot) = free else { return }
-        if busy >= limit { return }
+    while (e.slots.count { run => run != 0 }) < limit {
+        let .Some(slot) = e.slots.find_index({ run => run == 0 }) else { return }
         // The lowest one is next.
         let next: Option<u64> = .None
         for i in 0..e.rows.len() {
