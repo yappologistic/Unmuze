@@ -200,7 +200,10 @@ fn Engine.moved(mut e: Engine, run: u64, step: Step) {
     if !is_running(step.status) || !is_running(e.rows[at].status) { return }
     let begins = e.tasks[at].heard_ns == 0
     e.tasks[at].heard_ns = e.now.ns
-    if begins && !e.away.is_empty() { e.folder_is_back(at) }
+    if begins && e.away_at(at) is .Some(back) {
+        let _ = try e.away.remove(back)
+        e.pump_queue()
+    }
     let Step { status, message, fraction, speed, eta } = step.clone()
     let next = Download { status, message, fraction, speed, eta, ..e.rows[at].clone() }
     if next == e.rows[at] { return }
@@ -240,12 +243,6 @@ fn Engine.send_progress(mut e: Engine, at: u64) {
         eta: e.rows[at].eta.clone()
         total
     }))
-}
-
-fn Engine.folder_is_back(mut e: Engine, at: u64) {
-    let folder = or_empty(e.tasks[at].plan.saved.output_dir)
-    e.away.retain { a => a.0 != folder }
-    e.pump_queue()
 }
 
 /// Back to where it stood in the line.
