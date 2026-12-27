@@ -113,7 +113,6 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
             .press_scale(0.92)
             .on_press(move |state: &mut State| {
                 state.settings.accent = TextEdit::new(*hex);
-                state.settings.accent_wrong = false;
                 state.change(|settings| (*hex).clone_into(&mut settings.appearance.accent));
             })
             .child(dot)
@@ -124,7 +123,7 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
         .children(swatches);
     let edit = &state.settings.accent;
     let mut field = TextField::new(look, "accent", edit, ["Accent as a hex colour", "#2f7fc8"]);
-    field.invalid = state.settings.accent_wrong;
+    field.invalid = !edit.text.is_empty() && theme::accent(&edit.text).is_none();
     let detail = if field.invalid {
         "Write a colour as six digits, such as #2f7fc8."
     } else {
@@ -136,9 +135,7 @@ fn accent(state: &State, look: &Look, now: &str) -> El {
 }
 
 fn type_accent(state: &mut State, _: &mut Tx) {
-    let typed = theme::accent(&state.settings.accent.text);
-    state.settings.accent_wrong = typed.is_none() && !state.settings.accent.text.is_empty();
-    if let Some(accent) = typed {
+    if let Some(accent) = theme::accent(&state.settings.accent.text) {
         state.change(|settings| settings.appearance.accent = accent);
     }
 }

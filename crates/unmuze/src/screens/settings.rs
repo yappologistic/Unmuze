@@ -51,8 +51,6 @@ impl Section {
 #[derive(Debug, Default)]
 pub(crate) struct Local {
     accent: TextEdit,
-    /// What stands in the accent field is no colour.
-    accent_wrong: bool,
     /// The defaults of each site are out.
     sites: bool,
     open: Section,
@@ -65,7 +63,6 @@ impl Local {
         let same = theme::accent(&self.accent.text).as_ref() == Some(saved);
         if !same && !self.accent.focused {
             self.accent = TextEdit::new(saved.clone());
-            self.accent_wrong = false;
         }
     }
 
