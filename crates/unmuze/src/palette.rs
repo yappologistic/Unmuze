@@ -345,7 +345,6 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
     let list = (rows * ROW).min(look.height - top - HEAD - 2.0 * AROUND - 16.0);
     let height = HEAD + 1.0 + list + 2.0 * AROUND;
 
-    let surface = look.raised();
     let (ink, quiet) = (look.scheme.on_surface, look.scheme.on_surface_variant);
 
     let field = rune::row()
@@ -410,7 +409,6 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
         .pin(Some((look.width - width) * 0.5), Some(top), None, None)
         .size(width, height)
         .radius(CORNER)
-        .fill(surface)
         .raise()
         .role("dialog")
         .label("Search and commands")
@@ -418,8 +416,7 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
         .child(field)
         .child(rune::el().w_full().h(1.0).fill(look.scheme.outline_variant))
         .child(rows);
-    let panel = floating(panel, look, Elevation::Level3);
-    Some(panel)
+    Some(floating(panel, look, Elevation::Level3))
 }
 
 fn row(state: &State, look: &Look, index: usize, chosen: bool, entry: &Entry) -> El {
