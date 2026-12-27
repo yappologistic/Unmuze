@@ -123,7 +123,7 @@ pub(crate) fn draft_empty() -> Draft {
 }
 
 /// A link to a place that is not supported.
-pub(crate) fn draft_unsupported() -> Draft {
+fn draft_unsupported() -> Draft {
     Draft {
         url: "https://vimeo.com/76979871".into(),
         platform_label: "Unsupported".into(),
@@ -147,14 +147,14 @@ pub(crate) fn draft_typed() -> Draft {
     }
 }
 
-pub(crate) fn draft_checking() -> Draft {
+fn draft_checking() -> Draft {
     Draft {
         stage: DraftStage::Checking,
         ..draft_typed()
     }
 }
 
-pub(crate) fn draft_failed() -> Draft {
+fn draft_failed() -> Draft {
     Draft {
         stage: DraftStage::Blocked,
         problem: Some(Problem {
@@ -176,7 +176,7 @@ pub(crate) fn draft_early() -> Draft {
     }
 }
 
-pub(crate) fn draft_blocked() -> Draft {
+fn draft_blocked() -> Draft {
     Draft {
         url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC".into(),
         stage: DraftStage::Blocked,
@@ -231,7 +231,7 @@ pub(crate) fn draft_single(at: usize, mode: Mode) -> Draft {
 }
 
 /// SoundCloud: audio only, no exact formats, and a folder far down.
-pub(crate) fn draft_audio_only() -> Draft {
+fn draft_audio_only() -> Draft {
     let mut draft = draft_single(4, Mode::Audio);
     draft.url = "https://soundcloud.com/ferro-pine/slow-tram".into();
     draft.platform_label = "SoundCloud".into();
@@ -490,7 +490,7 @@ fn library_filtered() -> Library {
 }
 
 /// Records exist, and none passes the filter.
-pub(crate) fn library_no_match() -> Library {
+fn library_no_match() -> Library {
     Library {
         filter: Filter {
             query: "tuba concerto".into(),
