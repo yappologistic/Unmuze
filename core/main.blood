@@ -74,6 +74,15 @@ struct Lanes {
     tools: std.sync.Channel<Job>
 }
 
+fn Lanes.of(l: Lanes, job: Job) -> view std.sync.Channel<Job> from { l } {
+    match job {
+        .Save { .. } | .Look { .. } | .Aim { .. } | .Forget { .. } | .Sweep { .. } | .Folder { .. } => l.disk
+        .Inspect { .. } => l.inspect
+        .Download(_) => l.download
+        .FindTools { .. } | .SetUpTool { .. } => l.tools
+    }
+}
+
 const LANE_COUNT: u64 = 6
 
 /// Does what the engine wants. False when the window cannot be reached any more.
@@ -87,14 +96,7 @@ fn act(move effects: Vec<Effect>, lanes: Lanes, stops: Stops, mut line: std.byte
             }
             .Stop { slot } => stops.set(slot)
             .Free { slot } => stops.clear(slot)
-            .Run(job) => {
-                let _ = match job.lane() {
-                    .Disk => lanes.disk.send(move job)
-                    .Inspect => lanes.inspect.send(move job)
-                    .Download => lanes.download.send(move job)
-                    .Tools => lanes.tools.send(move job)
-                }
-            }
+            .Run(job) => { let _ = lanes.of(job).send(move job) }
         }
     }
     if line.len() == 0 { return true }
