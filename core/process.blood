@@ -39,13 +39,11 @@ pub fn Stops.is_set(s: Stops, slot: u64) -> bool {
 }
 
 pub fn Stops.set(s: Stops, slot: u64) {
-    let bit: u64 = 1
-    let _ = s.bits.fetch_or(bit << slot, .AcqRel)
+    let _ = s.bits.fetch_or(1u64 << slot, .AcqRel)
 }
 
 pub fn Stops.clear(s: Stops, slot: u64) {
-    let bit: u64 = 1
-    let _ = s.bits.fetch_and(~(bit << slot), .AcqRel)
+    let _ = s.bits.fetch_and(~(1u64 << slot), .AcqRel)
 }
 
 pub fn Stops.set_all(s: Stops) {
