@@ -29,7 +29,7 @@ pub struct Ran {
     pub err: str
 }
 
-/// One bit for each running job. Only the state loop writes it, so a plain store is enough there.
+/// One bit for each running job. Only the state loop writes it.
 pub struct Stops {
     bits: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
 }
