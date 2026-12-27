@@ -52,18 +52,6 @@ pub enum Job {
     SetUpTool { asset: Asset, tools_dir: str, temp: str }
 }
 
-@derive(Eq, Show, Copy)
-pub enum Lane { Disk, Inspect, Download, Tools }
-
-pub fn Job.lane(j: Job) -> Lane {
-    match j {
-        .Save { .. } | .Look { .. } | .Aim { .. } | .Forget { .. } | .Sweep { .. } | .Folder { .. } => .Disk
-        .Inspect { .. } => .Inspect
-        .Download(_) => .Download
-        .FindTools { .. } | .SetUpTool { .. } => .Tools
-    }
-}
-
 pub enum InspectEnd {
     /// `info` is the whole answer when its download can start from it, or empty.
     Found { what: Inspection, info: str }

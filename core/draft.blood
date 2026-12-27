@@ -305,7 +305,6 @@ priv fn list_title(list: MediaList) -> str {
 
 /// The page as the window shows it.
 pub fn DraftState.view(d: DraftState) -> Draft {
-    let single = d.stage is .Single { .. }
     let checked = check_link(d.text)
     let media: Option<Media> = .None
     let playlist: Option<Playlist> = .None
@@ -360,7 +359,7 @@ pub fn DraftState.view(d: DraftState) -> Draft {
             presets: d.presets(),
             formats: d.formats(),
             format: d.format.clone(),
-            file_name: if single { d.file_name.clone() } else { "" },
+            file_name: if stage == .Single { d.file_name.clone() } else { "" },
             extension: ".${preset_extension(d.preset, d.mode)}",
             output_dir: d.output_dir.clone(),
             split_chapters: d.split_chapters,

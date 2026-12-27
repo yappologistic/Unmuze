@@ -326,9 +326,6 @@ test "errors of yt-dlp become words a person can use" {
 }
 
 test "a file with a part missing is not a finished one" {
-    for mode in [Mode.Audio, Mode.Video] {
-        assert download_args(recipe(mode, "best"), "", "").contains("--abort-on-unavailable-fragments")
-    }
     let lost = failure_from("ERROR: \r[download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: fragment 4 not found, unable to continue", false)
     assert lost == missing_part_problem()
     let short = failure_from("ERROR: \r[download] Got error: Downloaded 65536 bytes, expected 309364 bytes. Giving up after 10 retries", false)

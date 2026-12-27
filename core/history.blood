@@ -36,7 +36,7 @@ pub fn some_text(text: str) -> Option<str> {
 }
 
 priv fn some_count(n: std.json.DocNode, key: str) -> Option<u64> {
-    let .Some(x) = number_of(n, key) else { return .None }
+    let x = number_of(n, key)?
     if x < 1.0 { .None } else { .Some((x + 0.5).to_u64()) }
 }
 
@@ -85,13 +85,9 @@ pub fn write_history(records: Vec<Saved>) -> str {
 
 /// Puts a record on top. The oldest one falls off a full list.
 pub fn remember(mut records: Vec<Saved>, move record: Saved) {
-    let id = record.id.clone()
-    records.retain { r => r.id != id }
-    let rest = std.mem.replace(mut records, [])
-    records.push(record)
-    for r in move rest {
-        if records.len() < MAX_RECORDS { records.push(r) }
-    }
+    records.retain { r => r.id != record.id }
+    let _ = try records.insert(0, move record)
+    records.truncate(MAX_RECORDS)
 }
 
 /// The record of a download that is done.
@@ -202,8 +198,7 @@ priv fn group_title(record: Saved, at: Option<Local>, today: i64, grouping: Grou
 pub fn library_view(records: Vec<Saved>, filter: Filter, missing: Set<str>, now_ms: i64, utc_offset: i32) -> Library {
     let today = local(now_ms, utc_offset).day
     let words = std.text.lower(filter.query).split(" ").filter { w => !w.trim().is_empty() }
-    let order: Vec<(i64, u64)> = []
-    for i in 0..records.len() { order.push((time_of(records[i]) ?? 0, i)) }
+    let order = [(time_of(records[i]) ?? 0, i) for i in 0..records.len()]
     order.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { b.0.cmp(a.0) } }
     let groups: Vec<Group> = []
     let hidden: Vec<Record> = []
@@ -212,7 +207,7 @@ pub fn library_view(records: Vec<Saved>, filter: Filter, missing: Set<str>, now_
     let passed: u32 = 0
     for entry in order {
         let record = records[entry.1].clone()
-        let at = if time_of(record) is .Some(ms) { Option<Local>.Some(local(ms, utc_offset)) } else { Option<Local>.None }
+        let at = time_of(record).map { move ms => local(ms, utc_offset) }
         let row = row_of(record, at, today, missing)
         let passes = !(filter.platform is .Some(p) && p != record.platform)
             && !(filter.playlist is .Some(listed) && listed != (record.playlist_title is .Some(_)))

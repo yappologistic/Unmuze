@@ -29,7 +29,7 @@ pub struct Ran {
     pub err: str
 }
 
-/// One bit for each running job. Only the state loop writes it, so a plain store is enough there.
+/// One bit for each running job. Only the state loop writes it.
 pub struct Stops {
     bits: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
 }
@@ -39,13 +39,11 @@ pub fn Stops.is_set(s: Stops, slot: u64) -> bool {
 }
 
 pub fn Stops.set(s: Stops, slot: u64) {
-    let bit: u64 = 1
-    let _ = s.bits.fetch_or(bit << slot, .AcqRel)
+    let _ = s.bits.fetch_or(1u64 << slot, .AcqRel)
 }
 
 pub fn Stops.clear(s: Stops, slot: u64) {
-    let bit: u64 = 1
-    let _ = s.bits.fetch_and(~(bit << slot), .AcqRel)
+    let _ = s.bits.fetch_and(~(1u64 << slot), .AcqRel)
 }
 
 pub fn Stops.set_all(s: Stops) {
@@ -113,7 +111,7 @@ pub struct Launcher {
 /// The folder for temporary files of one slot. A run that is killed leaves it, so it has a name
 /// that `sweep_work` knows.
 fn Launcher.temp_of(on: Launcher, slot: u64) -> str {
-    work_dir(on.temp, hex16(on.salt << 8 | slot))
+    work_dir(on.temp, std.text.fmt_hex_u64(on.salt << 8 | slot, ID_LEN))
 }
 
 const INFO_FILE: str = "found.json"

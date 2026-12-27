@@ -10,6 +10,11 @@ pub fn is_finished(s: Status) -> bool {
     s is .Completed | .Failed | .Cancelled
 }
 
+/// How many wait or run.
+pub fn active_count(rows: Vec<Download>) -> u64 {
+    rows.count { r => !is_finished(r.status) }
+}
+
 /// What did not work can be put back in line.
 pub fn can_retry(s: Status) -> bool {
     s is .Failed | .Cancelled
@@ -70,7 +75,7 @@ pub fn queue_fraction(items: Vec<Download>, ended: u64) -> f64 {
 pub fn queue_view(items: Vec<Download>, ended: u64) -> Queue {
     let done = items.count { d => d.status == .Completed }
     let failed = items.count { d => d.status == .Failed }
-    let active = items.count { d => !is_finished(d.status) }
+    let active = active_count(items)
     // Cancelled ones were taken out of the sum by the person who cancelled them.
     let total = done + failed + active
     let summary = if total == 0 { "" } else { "$done of $total done" }

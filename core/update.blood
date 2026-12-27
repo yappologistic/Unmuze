@@ -83,8 +83,7 @@ fn Engine.update_failed(mut e: Engine, message: str) {
 
 /// The file that replaces this copy, if there is one.
 fn Engine.wanted_file(e: Engine) -> Option<ReleaseFile> {
-    if e.update.release is .Some(r) { return release_file(r, e.hello.os, e.hello.arch, e.hello.install) }
-    .None
+    release_file(e.update.release?, e.hello.os, e.hello.arch, e.hello.install)
 }
 
 fn Engine.update_folder_made(mut e: Engine, ok: bool) {
@@ -102,7 +101,7 @@ fn Engine.update_file_reply(mut e: Engine, reply: HostReply) {
     match reply {
         .Progress { received, total } => {
             if total > 0 { e.update.view.fraction = std.num.clamp(received.to_f64() / total.to_f64(), 0.0, 1.0) }
-            if e.now.ns < e.bars_ns + STEP_NS { e.held.update = true } else { e.dirty.update = true }
+            e.held.update = true
         }
         .File { .. } => {
             let .Some(file) = e.wanted_file() else { return }

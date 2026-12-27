@@ -94,7 +94,8 @@ pub struct Engine {
     now: Now = Now { ns: 0, ms: 0 }
     out: Vec<Effect> = []
     dirty: Dirty = Dirty {}
-    /// Steps of the tools and the update that came too soon after the last one, at `bars_ns`.
+    /// Bars of the tools and the update that moved. Ten steps a second are enough for them, so
+    /// `flush` waits a moment after the last one, at `bars_ns`.
     held: Dirty = Dirty {}
     bars_ns: u64 = 0
     hello: Hello = Hello { app_version: "", data_dir: "", download_dir: "", os: "", arch: "", install: "", utc_offset: 0 }
@@ -223,7 +224,7 @@ pub fn Engine.unsaved(e: Engine) -> Vec<(str, str)> {
     let left: Vec<(str, str)> = []
     for file in SAVED_FILES {
         let s = e.saves[file.place()]
-        if s.due != 0 || s.busy || s.lost { left.push((e.saved_path(file), e.saved_text(file))) }
+        if s.due != 0 || s.busy || s.lost { left.push((file.path(e.hello.data_dir), e.saved_text(file))) }
     }
     left
 }
@@ -378,7 +379,7 @@ fn Engine.inspect(mut e: Engine) {
 fn Engine.stop_look(mut e: Engine) {
     if e.look is .None { return }
     e.look = .None
-    e.drop_calls(.Pin)
+    e.calls.retain { c => c.owner != .Pin }
     if e.look_run != 0 { e.out.push(.Stop { slot: INSPECT_SLOT }) }
 }
 
@@ -434,8 +435,7 @@ fn Engine.pin_reply(mut e: Engine, reply: HostReply) {
 
 fn Engine.inspected(mut e: Engine, run: u64, move end: InspectEnd) {
     if e.look_run == run { e.look_run = 0 }
-    let current = if e.look is .Some(l) { l.awaits == .Program(run) } else { false }
-    if current && e.look is .Some(l) {
+    if e.look is .Some(l) && l.awaits == .Program(run) {
         let url = l.link.url.clone()
         let source = l.at.clone()
         e.look = .None
@@ -536,8 +536,8 @@ fn SavedFile.place(f: SavedFile) -> u64 {
     match f { .Settings => 0, .History => 1, .Queue => 2 }
 }
 
-fn Engine.saved_path(e: Engine, file: SavedFile) -> str {
-    path_in(e.hello.data_dir, match file { .Settings => "settings.json", .History => "history.json", .Queue => "queue.json" })
+fn SavedFile.path(f: SavedFile, data_dir: str) -> str {
+    path_in(data_dir, match f { .Settings => "settings.json", .History => "history.json", .Queue => "queue.json" })
 }
 
 fn Engine.saved_text(e: Engine, file: SavedFile) -> str {
@@ -559,7 +559,7 @@ fn Engine.save_soon(mut e: Engine, file: SavedFile) {
 
 fn Engine.save(mut e: Engine, file: SavedFile) {
     e.saves[file.place()] = SaveState { busy: true }
-    let path = e.saved_path(file)
+    let path = file.path(e.hello.data_dir)
     let text = e.saved_text(file)
     e.run(.Save { file, path, text })
 }

@@ -58,7 +58,7 @@ priv fn first_line(n: std.json.DocNode, keys: [str]) -> str {
 
 /// Seconds, whole or not. Longer than a year is a mistake.
 priv fn seconds_of(n: std.json.DocNode) -> Option<u64> {
-    let .Some(x) = number_of(n, "duration") else { return .None }
+    let x = number_of(n, "duration")?
     if x < 0.5 || x > 31536000.0 { return .None }
     .Some((x + 0.5).to_u64())
 }
@@ -153,8 +153,7 @@ pub fn read_inspection(text: str, link: Link) -> Inspection {
     // A post with several videos comes as a list. Its first one is what will be downloaded.
     let first = if is_list && root.get("entries") is .Some(list) { list.at(0) } else { Option<std.json.DocNode>.None }
     let item = first ?? root
-    let live = text_of(item, "live_status") == "is_live" || (item.get("is_live") is .Some(v) && v.as_bool() == .Some(true))
-    if live { return .Refused(live_problem()) }
+    if text_of(item, "live_status") == "is_live" || (bool_at(item, "is_live") ?? false) { return .Refused(live_problem()) }
     let formats = read_formats(item, seconds_of(item))
     if (link.platform is .Instagram | .Twitter | .Pinterest) && formats.video.is_empty() {
         return .Refused(no_video_problem())

@@ -12,11 +12,9 @@ const SILENCE: u64 = 8 * SECOND
 const AWAY_NS: u64 = 5 * SECOND
 
 /// What the core knows about a row of the queue and the window does not. Rows and tasks have the
-/// same order.
+/// same order: from who starts last to who starts first. The window reads "Up next" off it.
 pub struct Task {
     plan: Plan
-    /// Who comes first. A retry goes to the end.
-    order: u64
     /// The job that works on it, or 0. A cancelled one keeps it until its program is gone: the file
     /// may have been saved in that very moment.
     run: u64 = 0
@@ -66,18 +64,17 @@ fn Engine.start_draft(mut e: Engine) {
 
 /// The first of the plans starts first.
 fn Engine.add_plans(mut e: Engine, plans: Vec<Plan>) {
-    let orders = [e.new_run() for _ in plans]
     let rows: Vec<Download> = []
     let tasks: Vec<Task> = []
-    for i in 0..plans.len() {
-        let at = plans.len() - 1 - i
-        rows.push(waiting_row(e.new_id(), plans[at]))
-        tasks.push(Task { plan: plans[at].clone(), order: orders[at] })
+    for i in 1..=plans.len() {
+        let plan = plans[plans.len() - i].clone()
+        rows.push(waiting_row(e.new_id(), plan))
+        tasks.push(Task { plan })
     }
     e.put_on_top(move rows, move tasks)
 }
 
-/// The queue goes from who starts last to who starts first. The window reads "Up next" off it.
+/// These start after all that are there.
 fn Engine.put_on_top(mut e: Engine, move rows: Vec<Download>, move tasks: Vec<Task>) {
     if !rows.is_empty() { e.save_soon(.Queue) }
     rows.append_move(std.mem.take(mut e.rows))
@@ -90,9 +87,9 @@ fn Engine.put_on_top(mut e: Engine, move rows: Vec<Download>, move tasks: Vec<Ta
 /// What `queue.json` gets: the downloads that did not finish, in the order in which they started or
 /// would have.
 fn Engine.unfinished(e: Engine) -> Vec<Plan> {
-    let left = [(e.tasks[i].order, i) for i in 0..e.rows.len() if !is_finished(e.rows[i].status) || e.tasks[i].passing]
-    left.sort()
-    [e.tasks[l.1].plan.clone() for l in left]
+    let left = [e.tasks[i].plan.clone() for i in 0..e.rows.len() if !is_finished(e.rows[i].status) || e.tasks[i].passing]
+    left.reverse()
+    left
 }
 
 /// Reads `queue.json`. Names become paths and links go to yt-dlp, so both are made safe again.
@@ -122,10 +119,6 @@ pub fn read_queue(text: str) -> Vec<Plan> fails { Damaged } {
     out
 }
 
-fn active_count(rows: Vec<Download>) -> u64 {
-    rows.count { r => !is_finished(r.status) }
-}
-
 fn Engine.row_of(e: Engine, id: str) -> Option<u64> {
     e.rows.find_index({ r => r.id == id })
 }
@@ -135,9 +128,8 @@ fn Engine.away_at(e: Engine, at: u64) -> Option<u64> {
     e.away.find_index({ a => a.0 == or_empty(e.tasks[at].plan.saved.output_dir) })
 }
 
-/// Says in each row that waits what it waits for. False without the tools: then nothing starts.
-fn Engine.explain_waiting(mut e: Engine) -> bool {
-    let tools = e.tools.install is .None && e.tools.view.ready
+/// Says in each row that waits what it waits for, and forgets the folders that no row waits for.
+fn Engine.explain_waiting(mut e: Engine, tools: bool) {
     let wanted: Vec<u64> = []
     for i in 0..e.rows.len() {
         if e.rows[i].status != .Waiting { continue }
@@ -149,30 +141,23 @@ fn Engine.explain_waiting(mut e: Engine) -> bool {
         e.dirty.queue = true
     }
     e.away = [e.away[a].clone() for a in 0..e.away.len() if wanted.contains(a)]
-    tools
 }
 
 /// Starts waiting downloads as long as there is room. A cancelled one holds its place until its
 /// program is gone, so there are never more programs than the setting allows.
 fn Engine.pump_queue(mut e: Engine) {
-    if e.leaving || e.tools.view.checking || !e.explain_waiting() { return }
+    if e.leaving || e.tools.view.checking { return }
+    let tools = e.tools.install is .None && e.tools.view.ready
+    e.explain_waiting(tools)
+    if !tools { return }
     let limit = std.num.clamp(e.settings.playlist_concurrency.to_u64(), 1, DOWNLOAD_SLOTS)
-    loop {
-        let busy: u64 = 0
-        let free: Option<u64> = .None
-        for s in 0..e.slots.len() {
-            if e.slots[s] != 0 { busy += 1 } else if free is .None { free = .Some(s) }
-        }
-        let .Some(slot) = free else { return }
-        if busy >= limit { return }
+    while (e.slots.count { run => run != 0 }) < limit {
+        let .Some(slot) = e.slots.find_index({ run => run == 0 }) else { return }
+        // The lowest one is next.
         let next: Option<u64> = .None
-        let first: u64 = std.u64.MAX
         for i in 0..e.rows.len() {
             let held = if e.away_at(i) is .Some(a) { e.now.ns < e.away[a].1 } else { false }
-            if e.rows[i].status == .Waiting && e.tasks[i].run == 0 && e.tasks[i].order < first && !held {
-                next = .Some(i)
-                first = e.tasks[i].order
-            }
+            if e.rows[i].status == .Waiting && e.tasks[i].run == 0 && !held { next = .Some(i) }
         }
         let .Some(at) = next else { return }
         if e.away_at(at) is .Some(a) { e.away[a].1 = e.now.ns + AWAY_NS }
@@ -215,7 +200,10 @@ fn Engine.moved(mut e: Engine, run: u64, step: Step) {
     if !is_running(step.status) || !is_running(e.rows[at].status) { return }
     let begins = e.tasks[at].heard_ns == 0
     e.tasks[at].heard_ns = e.now.ns
-    if begins && !e.away.is_empty() { e.folder_is_back(at) }
+    if begins && e.away_at(at) is .Some(back) {
+        let _ = try e.away.remove(back)
+        e.pump_queue()
+    }
     let Step { status, message, fraction, speed, eta } = step.clone()
     let next = Download { status, message, fraction, speed, eta, ..e.rows[at].clone() }
     if next == e.rows[at] { return }
@@ -255,12 +243,6 @@ fn Engine.send_progress(mut e: Engine, at: u64) {
         eta: e.rows[at].eta.clone()
         total
     }))
-}
-
-fn Engine.folder_is_back(mut e: Engine, at: u64) {
-    let folder = or_empty(e.tasks[at].plan.saved.output_dir)
-    e.away.retain { a => a.0 != folder }
-    e.pump_queue()
 }
 
 /// Back to where it stood in the line.
@@ -318,16 +300,14 @@ fn Engine.record(mut e: Engine, plan: Plan, id: str, path: str) {
 
 /// The one way into a final status.
 fn Engine.finish_row(mut e: Engine, at: u64, status: Status, why: Option<Problem>) {
+    let said = why.clone() ?? problem(status_message(status), "")
     e.tasks[at].unsent = false
-    e.tasks[at].passing = if why is .Some(p) { p == unreachable_problem() || p == full_problem() || p == folder_problem(.Refused) } else { false }
+    e.tasks[at].passing = said == unreachable_problem() || said == full_problem() || said == folder_problem(.Refused)
     e.rows[at].status = status
     e.rows[at].speed = ""
     e.rows[at].eta = ""
-    e.rows[at].message = status_message(status)
-    if why is .Some(p) {
-        e.rows[at].message = p.message.clone()
-        e.rows[at].suggestion = p.suggestion.clone()
-    }
+    e.rows[at].message = said.message.clone()
+    e.rows[at].suggestion = said.suggestion.clone()
     e.dirty.queue = true
     if status == .Completed { e.tally.saved += 1 }
     if status == .Failed { e.tally.failed += 1 }
@@ -357,11 +337,14 @@ fn Engine.sum_up(mut e: Engine, last: u64) {
 
 /// Runs at the end of a turn, so no row moves while the queue is walked.
 fn Engine.trim_finished(mut e: Engine) {
-    let ends = [e.tasks[i].order for i in 0..e.rows.len() if is_finished(e.rows[i].status) && !e.tasks[i].passing]
-    if ends.len() <= MAX_FINISHED { return }
-    ends.sort()
-    let oldest_kept = ends[ends.len() - MAX_FINISHED]
-    let stay = [i for i in 0..e.rows.len() if !is_finished(e.rows[i].status) || e.tasks[i].order >= oldest_kept || e.tasks[i].run != 0 || e.tasks[i].passing]
+    let ended: u64 = 0
+    let stay: Vec<u64> = []
+    for i in 0..e.rows.len() {
+        let counts = is_finished(e.rows[i].status) && !e.tasks[i].passing
+        if counts { ended += 1 }
+        if !counts || ended <= MAX_FINISHED || e.tasks[i].run != 0 { stay.push(i) }
+    }
+    if stay.len() == e.rows.len() { return }
     e.rows = [e.rows[i].clone() for i in stay]
     e.tasks = [e.tasks[i].clone() for i in stay]
 }
@@ -388,9 +371,8 @@ fn Engine.retry(mut e: Engine, id: str) {
     if !can_retry(e.rows[at].status) { return }
     // It is wanted again, so it has not failed yet.
     if e.rows[at].status == .Failed && e.tasks[at].batch == e.tally.batch { e.tally.failed -= 1 }
-    let task = Task { order: e.new_run(), ..e.tasks[at].clone() }
     let _ = try e.rows.remove(at)
-    let _ = try e.tasks.remove(at)
+    let task = e.tasks.remove(at) catch { NotFound => return }
     e.put_on_top([waiting_row(id, task.plan)], [task])
     e.pump_queue()
 }
