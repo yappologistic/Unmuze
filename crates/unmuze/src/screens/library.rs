@@ -81,8 +81,7 @@ fn across(look: &Look) -> (usize, f32) {
 }
 
 pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
-    let look = state.look();
-    let look = &*look;
+    let look = &*state.look();
     let library = &*state.core.library;
     let count = bar::count(library);
     let mut frame = Frame::new(state, look, "library", WIDEST);

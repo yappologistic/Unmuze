@@ -68,7 +68,7 @@ pub(super) fn above(look: &Look, at: usize) -> f32 {
 }
 
 /// The heading over some rows, how many they are, and something at its end.
-pub(super) fn heading(look: &Look, title: &str, count: usize, end: impl Into<Option<El>>) -> El {
+pub(super) fn heading(look: &Look, title: &str, count: usize, end: Option<El>) -> El {
     let scheme = &look.scheme;
     beside(8.0)
         .w_full()
@@ -76,7 +76,7 @@ pub(super) fn heading(look: &Look, title: &str, count: usize, end: impl Into<Opt
         .child(line(title, type_scale::SECTION, scheme.on_surface).role("heading"))
         .child(number(count.to_string(), scheme.on_surface_variant))
         .child(rune::el().grow(1.0))
-        .children(end.into())
+        .children(end)
 }
 
 /// What to do about a page with nothing in it.

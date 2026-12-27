@@ -79,8 +79,7 @@ fn slots(queue: &Queue) -> Vec<Slot> {
 }
 
 pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
-    let look = state.look();
-    let look = &*look;
+    let look = &*state.look();
     let queue = &*state.core.queue;
     let mut frame = Frame::new(state, look, "queue", WIDEST);
     frame.title = "Queue";

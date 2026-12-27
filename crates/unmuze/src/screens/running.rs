@@ -47,8 +47,8 @@ impl Run {
         let share = share(fraction);
         self.fraction.set(share);
         self.percent.set(percent(share));
-        self.speed.set(speed.to_owned());
-        self.left.set(eta.to_owned());
+        self.speed.set(speed);
+        self.left.set(eta);
     }
 }
 
