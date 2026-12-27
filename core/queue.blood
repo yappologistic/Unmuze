@@ -85,11 +85,15 @@ fn Engine.put_on_top(mut e: Engine, move rows: Vec<Download>, move tasks: Vec<Ta
 }
 
 /// What `queue.json` gets: the downloads that did not finish, in the order in which they started or
-/// would have.
+/// would have. Each has the id that its record in the library gets.
 fn Engine.unfinished(e: Engine) -> Vec<Plan> {
-    let left = [e.tasks[i].plan.clone() for i in 0..e.rows.len() if !is_finished(e.rows[i].status) || e.tasks[i].passing]
+    let left = [with_id(e.tasks[i].plan, e.rows[i].id) for i in 0..e.rows.len() if !is_finished(e.rows[i].status) || e.tasks[i].passing]
     left.reverse()
     left
+}
+
+fn with_id(p: Plan, id: str) -> Plan {
+    Plan { saved: Saved { id: id.clone(), ..p.saved.clone() }, ..p.clone() }
 }
 
 /// Reads `queue.json`. Names become paths and links go to yt-dlp, so both are made safe again.

@@ -161,7 +161,8 @@ pub fn Engine.start(mut e: Engine, move s: Start, now: Now) -> Vec<Effect> {
     e.settings = move settings
     e.records = move records
     e.hello = move hello
-    e.add_plans(queue)
+    // A crash can leave a file that is older than the library. What was saved since is not wanted twice.
+    e.add_plans([with_id(p, "") for p in queue if !(e.records.any { r => r.id == p.saved.id })])
     e.say(.Ready { version: e.hello.app_version.clone() })
     e.dirty = Dirty { draft: true, queue: true, library: true, settings: true, tools: true, update: true }
     let update_dir = e.update_dir()
