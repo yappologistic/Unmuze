@@ -671,6 +671,7 @@ fn no_address_of_a_private_network_is_public() {
             format!("{four}"),
             format!("[::ffff:{four}]"),
             format!("[64:ff9b::{a:02x}{b:02x}:{c:02x}{d:02x}]"),
+            format!("[2002:{a:02x}{b:02x}:{c:02x}{d:02x}::1]"),
         ] {
             assert_eq!(is_public_name(&host), public, "{host}");
         }

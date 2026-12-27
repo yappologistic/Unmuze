@@ -387,10 +387,10 @@ fn is_public(address: IpAddr) -> bool {
     let address = match address {
         IpAddr::V4(address) => address,
         IpAddr::V6(address) => match address.segments() {
-            // The two ways to carry an IPv4 address: mapped, and NAT64 of phone networks.
-            [0, 0, 0, 0, 0, 0xffff, high, low] | [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
-                Ipv4Addr::from(u32::from(high) << 16 | u32::from(low))
-            }
+            // The ways to carry an IPv4 address: mapped, NAT64 of phone networks, and 6to4.
+            [0, 0, 0, 0, 0, 0xffff, high, low]
+            | [0x64, 0xff9b, 0, 0, 0, 0, high, low]
+            | [0x2002, high, low, ..] => Ipv4Addr::from(u32::from(high) << 16 | u32::from(low)),
             [first, ..] => return first & 0xe000 == 0x2000,
         },
     };
