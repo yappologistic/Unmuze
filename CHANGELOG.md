@@ -9,8 +9,8 @@ What changed for the people who use Unmuze. The newest version comes first.
 - What is called saved is whole. When a part of a stream could not be loaded, the file had a gap and
   nothing said so. Now it is loaded again, and if the source itself lacks the part, the row says it.
 - Unmuze goes on with the queue when it is opened again. Before, closing it lost what still ran or
-  waited, without a word. A crash or a power cut does not lose it either. With the library turned off,
-  nothing of the queue is kept.
+  waited, without a word. After a crash or a power cut it comes back too, but for the last seconds.
+  With the library turned off, nothing of the queue is kept.
 - Downloads wait, and say so, while their folder or a tool is missing, and go on by themselves.
 - A file that is shorter than the site said is asked for once more, and never just called saved.
 - Ready sooner: Unmuze's own tools are known a few hundredths of a second after the start instead of
