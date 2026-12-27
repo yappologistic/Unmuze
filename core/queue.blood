@@ -300,16 +300,14 @@ fn Engine.record(mut e: Engine, plan: Plan, id: str, path: str) {
 
 /// The one way into a final status.
 fn Engine.finish_row(mut e: Engine, at: u64, status: Status, why: Option<Problem>) {
+    let said = why.clone() ?? problem(status_message(status), "")
     e.tasks[at].unsent = false
-    e.tasks[at].passing = if why is .Some(p) { p == unreachable_problem() || p == full_problem() || p == folder_problem(.Refused) } else { false }
+    e.tasks[at].passing = said == unreachable_problem() || said == full_problem() || said == folder_problem(.Refused)
     e.rows[at].status = status
     e.rows[at].speed = ""
     e.rows[at].eta = ""
-    e.rows[at].message = status_message(status)
-    if why is .Some(p) {
-        e.rows[at].message = p.message.clone()
-        e.rows[at].suggestion = p.suggestion.clone()
-    }
+    e.rows[at].message = said.message.clone()
+    e.rows[at].suggestion = said.suggestion.clone()
     e.dirty.queue = true
     if status == .Completed { e.tally.saved += 1 }
     if status == .Failed { e.tally.failed += 1 }
