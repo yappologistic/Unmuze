@@ -1,6 +1,6 @@
 //! The keys, what works, what does not and why, and where to turn.
 
-use rune::{Cx, El, Icon, Tx};
+use rune::{El, Icon, Tx};
 
 use crate::app::{Page, State};
 use crate::icons;
@@ -124,8 +124,7 @@ const LINKS: [(&str, &Icon, &str, &str); 4] = [
 const WIDEST: f32 = 640.0;
 const ABOUT: f32 = 184.0;
 
-pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
-    let look = &*state.look();
+pub(crate) fn view(state: &State, look: &Look) -> El {
     let wide = look.room(WIDEST) >= 480.0;
     let (ink, quiet) = (look.scheme.on_surface, look.scheme.on_surface_variant);
     let texts = |(title, rows): &(&str, &[[&str; 2]])| {

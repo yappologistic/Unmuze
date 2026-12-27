@@ -1,6 +1,6 @@
 //! The page a link is put in, and what is asked about it before it goes into the queue.
 
-use rune::{Color, Cx, El, InputCause, LiveRegion, Transition, Tx};
+use rune::{Color, El, InputCause, LiveRegion, Transition, Tx};
 use unmuze_link::protocol::{Draft, DraftStage, Msg, Options, Problem, Record};
 
 use super::names::{name, names, spoken, title};
@@ -44,8 +44,7 @@ pub(super) fn narrower(look: &Look) -> f32 {
     (look.room(WIDEST) * 0.36).clamp(216.0, 400.0).round()
 }
 
-pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
-    let look = &*state.look();
+pub(crate) fn view(state: &State, look: &Look) -> El {
     let draft = &*state.core.draft;
     match draft.stage {
         // A link that cannot be read is said to be so where it was typed.

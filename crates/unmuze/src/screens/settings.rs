@@ -3,7 +3,7 @@
 //! One section is open at a time. Their names stand in a column beside it, or in a small window
 //! above it.
 
-use rune::{Cx, El, TextEdit, Tx};
+use rune::{El, TextEdit, Tx};
 use rusty_glass::material3::state as states;
 use unmuze_link::protocol::{Appearance, Msg, Settings, SettingsPart, SettingsView};
 
@@ -97,8 +97,7 @@ fn form(look: &Look) -> f32 {
     room.min(FORM)
 }
 
-pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
-    let look = &*state.look();
+pub(crate) fn view(state: &State, look: &Look) -> El {
     let mut frame = Frame::new(state, look, "settings", FORM);
     frame.title = "Settings";
     frame.detail = "Changes are saved as you make them.";

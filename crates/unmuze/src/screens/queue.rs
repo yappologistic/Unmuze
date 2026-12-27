@@ -2,7 +2,7 @@
 
 use std::iter;
 
-use rune::{Cx, El, LiveText};
+use rune::{El, LiveText};
 use unmuze_link::protocol::{Download, Msg, Queue, Status};
 
 use super::deeds::{Deeds, opens};
@@ -77,8 +77,7 @@ fn slots(queue: &Queue) -> Vec<Slot> {
     slots
 }
 
-pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
-    let look = &*state.look();
+pub(crate) fn view(state: &State, look: &Look) -> El {
     let queue = &*state.core.queue;
     let mut frame = Frame::new(state, look, "queue", WIDEST);
     frame.title = "Queue";

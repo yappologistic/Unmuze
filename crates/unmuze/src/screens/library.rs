@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use rune::{Cx, El, GridTrack, Key, KeyEvent, Tx};
+use rune::{El, GridTrack, Key, KeyEvent, Tx};
 use rusty_glass::material3::state;
 use unmuze_link::protocol::{Library, Msg, Record};
 
@@ -80,8 +80,7 @@ fn across(look: &Look) -> (usize, f32) {
     (many, room / many as f32 - 2.0 * INSET)
 }
 
-pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
-    let look = &*state.look();
+pub(crate) fn view(state: &State, look: &Look) -> El {
     let library = &*state.core.library;
     let count = bar::count(library);
     let mut frame = Frame::new(state, look, "library", WIDEST);

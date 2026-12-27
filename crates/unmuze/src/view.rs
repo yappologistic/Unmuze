@@ -40,11 +40,11 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     );
 
     let page = match state.page {
-        Page::Download => screens::download::view(state, cx),
-        Page::Queue => screens::queue::view(state, cx),
-        Page::Library => screens::library::view(state, cx),
-        Page::Settings => screens::settings::view(state, cx),
-        Page::Help => screens::help::view(state, cx),
+        Page::Download => screens::download::view(state, look),
+        Page::Queue => screens::queue::view(state, look),
+        Page::Library => screens::library::view(state, look),
+        Page::Settings => screens::settings::view(state, look),
+        Page::Help => screens::help::view(state, look),
     };
     rune::el()
         .key("window")
