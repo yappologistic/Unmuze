@@ -21,6 +21,7 @@ use unmuze_link::protocol::{Event, Hello, HostCall, HostReply, Msg};
 use unmuze_link::{Core, Death, Output, core_name, find_core};
 
 use crate::app::Dead;
+use crate::keys::is_web;
 use crate::thumbs::Thumbs;
 
 /// Requests of the core that run at once. The rest wait.
@@ -567,12 +568,7 @@ fn failed(message: &str) -> HostReply {
 /// A web address or a file that is there. Nothing else goes to the system: other schemes start
 /// programs.
 fn openable(target: &str) -> Result<Ask, String> {
-    let is = |scheme: &str| {
-        target
-            .get(..scheme.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
-    };
-    if is("https://") || is("http://") {
+    if is_web(target) {
         return Ok(Ask::OpenAddress(target.to_owned()));
     }
     present(target).map(Ask::OpenPath)
