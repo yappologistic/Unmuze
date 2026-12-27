@@ -56,10 +56,10 @@ fn load_file<T>(path: str, label: str, mut trouble: Vec<Problem>, read: str -> O
 fn load(hello: Hello) -> Start needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let problems: Vec<Problem> = []
     let dir = hello.download_dir.clone()
-    let settings = load_file(path_in(hello.data_dir, "settings.json"), "The settings", mut problems) { text => (try read_settings(text, dir)).ok() }
+    let settings = load_file(SavedFile.Settings.path(hello.data_dir), "The settings", mut problems) { text => (try read_settings(text, dir)).ok() }
         ?? default_settings(dir)
-    let records = load_file(path_in(hello.data_dir, "history.json"), "The library", mut problems) { text => (try read_history(text)).ok() } ?? []
-    let queue_path = path_in(hello.data_dir, "queue.json")
+    let records = load_file(SavedFile.History.path(hello.data_dir), "The library", mut problems) { text => (try read_history(text)).ok() } ?? []
+    let queue_path = SavedFile.Queue.path(hello.data_dir)
     let queue = load_file(queue_path, "The queue", mut problems) { text => (try read_queue(text)).ok() } ?? []
     // Gone before the first of them starts, so that one that brings the core down does it once.
     if (try std.sys.Fs.remove(queue_path)).is_err() { queue = [] }
