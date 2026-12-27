@@ -169,7 +169,7 @@ pub fn place_files(work: str, dir: str, stem: str, wanted: str) -> str needs { s
     let others: Vec<str> = []
     for e in std.sys.Fs.list(work) catch { std.sys.IoError { .. } => fail .Refused } {
         if e.kind != .File || is_leftover(e.name) { continue }
-        if read_part(e.name) is .Some(_) || subtitle_name(stem, e.name) is .Some(_) {
+        if name_beside(stem, e.name) is .Some(_) {
             others.push(e.name.clone())
             continue
         }
@@ -183,11 +183,9 @@ pub fn place_files(work: str, dir: str, stem: str, wanted: str) -> str needs { s
     if main.is_empty() { fail .Nothing }
     for n in 1..10_000u64 {
         let name = numbered_name(stem, n)
-        let target = path_in(dir, placed_name(name, main))
-        let beside = [path_in(dir, placed_name(name, leaf)) for leaf in others]
-        let free = !(std.sys.Fs.exists(target) ?? true)
-        for t in beside { if std.sys.Fs.exists(t) ?? true { free = false } }
-        if !free { continue }
+        let target = path_in(dir, "$name.${std.path.extension_view(main) ?? ""}")
+        let beside = [path_in(dir, name_beside(name, leaf) ?? leaf.clone()) for leaf in others]
+        if (std.sys.Fs.exists(target) ?? true) || (beside.any { t => std.sys.Fs.exists(t) ?? true }) { continue }
         // The main file goes first: when its name was taken in this moment, nothing has moved yet.
         if !(move_new(path_in(work, main), target) catch { std.sys.IoError { .. } => fail .Refused }) { continue }
         for i in 0..others.len() { let _ = try move_new(path_in(work, others[i]), beside[i]) }
@@ -198,15 +196,13 @@ pub fn place_files(work: str, dir: str, stem: str, wanted: str) -> str needs { s
 
 /// Whether `place_files` had to leave a chapter or subtitles in the work folder.
 pub fn left_behind(work: str) -> bool needs { std.sys.Fs } {
-    names_in(work).any { n => !is_leftover(n) && (read_part(n) is .Some(_) || subtitle_name("", n) is .Some(_)) }
+    names_in(work).any { n => !is_leftover(n) && name_beside("", n) is .Some(_) }
 }
 
-fn placed_name(stem: str, leaf: str) -> str {
-    if read_part(leaf) is .Some(p) {
-        return "${chapter_name(stem, p.index, p.title)}.${p.extension}"
-    }
-    if subtitle_name(stem, leaf) is .Some(name) { return name.clone() }
-    "$stem.${std.path.extension_view(leaf) ?? ""}"
+/// What a chapter or subtitles are called next to `stem`. Any other file has no name there.
+fn name_beside(stem: str, leaf: str) -> Option<str> {
+    let .Some(p) = read_part(leaf) else { return subtitle_name(stem, leaf) }
+    .Some("${chapter_name(stem, p.index, p.title)}.${p.extension}")
 }
 
 /// Moves a file to a name nobody has. False when the name is taken. A hard link says so without a
