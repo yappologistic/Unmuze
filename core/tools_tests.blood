@@ -9,7 +9,7 @@ fn world_to_install() -> World {
     w.send(.CheckTools)
     w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
     w.send(.InstallTools)
-    w.end_job(w.job({ j => j is .ToolFolder { .. } }), 0)
+    w.end_job(w.job({ j => j is .Folder { .. } }), 0)
     w
 }
 
@@ -19,13 +19,14 @@ fn right_file(w: World) -> HostReply {
 }
 
 test "tools are used only when the file is the pinned one" {
+    assert !bare_world().tools.ready
     let w = world_to_install()
     w.send(.InstallTools)
     assert w.calls.len() == 1
     let good = right_file(w)
     w.answer(0, good.clone())
     w.end_job(w.job({ j => j is .SetUpTool { .. } }), 0)
-    w.end_job(w.job({ j => j is .ToolFolder { .. } }), 0)
+    w.end_job(w.job({ j => j is .Folder { .. } }), 0)
     let next = right_file(w)
     assert next != good
     let .File { bytes, sha256 } = next else { return }
@@ -57,7 +58,7 @@ test "each tool has its own bar" {
     let first = right_file(w)
     w.answer(0, first)
     w.end_job(w.job({ j => j is .SetUpTool { .. } }), 0)
-    w.end_job(w.job({ j => j is .ToolFolder { .. } }), 0)
+    w.end_job(w.job({ j => j is .Folder { .. } }), 0)
     w.answer(0, .Progress { received: 5, total: 10 })
     w.pass(SECOND)
     assert w.install_steps() == [1.0, 0.5, 0.75]
@@ -67,7 +68,7 @@ test "each tool has its own bar" {
 fn world_with_tools(managed: Vec<bool>) -> World {
     let w = new_world()
     let tools = found_tools(true)
-    for i in 0..2 { if managed[i] { tools[i].managed = "2" } }
+    for i in 0..2 { if managed[i] { tools[i].source = .Ours } }
     w.send(.CheckTools)
     let _ = try w.jobs.swap_remove(w.job({ j => j is .FindTools { .. } }))
     w.report(.ToolsFound { tools })
@@ -86,7 +87,7 @@ test "tools that are there are fetched anew, after the ones that are not ours ye
         w.send(.InstallTools)
         let order: Vec<str> = []
         for _ in 0..2 {
-            w.end_job(w.job({ j => j is .ToolFolder { .. } }), 0)
+            w.end_job(w.job({ j => j is .Folder { .. } }), 0)
             assert w.tools.ready && w.tools.installing
             order.push(w.fetched())
             let good = right_file(w)
@@ -103,10 +104,10 @@ test "a tool of an earlier Unmuze works on, and only it is updated" {
     for other in [true, false] {
         let w = world_with_tools([true, true])
         let tools = found_tools(true)
-        tools[0].managed = "2026.06.09"
-        tools[0].old = true
+        tools[0].version = "2026.06.09"
+        tools[0].source = .OursOld
         // The other one is the system's or missing.
-        if !other { tools[1] = FoundTool { path: "", system: "", ..tools[1].clone() } }
+        if !other { tools[1] = missing_tool(.Ffmpeg) }
         w.send(.CheckTools)
         let _ = w.jobs.swap_remove(w.job({ j => j is .FindTools { .. } }))?
         w.report(.ToolsFound { tools })
@@ -114,12 +115,39 @@ test "a tool of an earlier Unmuze works on, and only it is updated" {
         if other {
             w.queue_one()
             assert downloads(w.jobs) == 1
-            w.end_job(w.job({ j => j is .Download { .. } }), 0)
+            w.end_job(w.job({ j => j is .Download(_) }), 0)
         }
         w.send(.InstallTools)
         let todo = if w.e.tools.install is .Some(i) { i.todo.map { a => a.tool } } else { [] }
         assert todo == (if other { [ToolId.YtDlp] } else { [ToolId.Ffmpeg, ToolId.YtDlp] })
     }
+}
+
+test "a person's question and a program that is gone have the tools started" {
+    let w = bare_world()
+    assert w.sure_looks() == [false]
+    w.settle()
+    w.send(.CheckTools)
+    assert w.sure_looks() == [true]
+    // Which ones to fetch is known when the look is over.
+    w.send(.InstallTools)
+    assert w.e.tools.install is .None
+    w.settle()
+    for why in [missing_program_problem(), missing_ffmpeg_problem(), no_look_problem()] {
+        w.queue_one()
+        let run = w.fetch(0).run
+        let _ = w.jobs.swap_remove(0)?
+        w.report(.Downloaded { run, end: .Failed(why.clone()) })
+        assert w.sure_looks() == [true]
+        w.settle()
+    }
+}
+
+/// Of each look at the tools whether it starts them.
+fn World.sure_looks(w: World) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for j in w.jobs { if j is .FindTools { sure, .. } { out.push(sure) } }
+    out
 }
 
 test "tools in use are not fetched anew, and the answer says why" {
@@ -139,7 +167,7 @@ test "tools in use are not fetched anew, and the answer says why" {
 test "while tools are fetched anew links are looked at and downloads wait" {
     let w = world_with_tools([true, true])
     w.send(.InstallTools)
-    w.end_job(w.job({ j => j is .ToolFolder { .. } }), 0)
+    w.end_job(w.job({ j => j is .Folder { .. } }), 0)
     w.queue_one()
     assert w.e.rows[0].status == .Waiting && downloads(w.jobs) == 0
     w.send(.SetUrl("https://youtu.be/other"))
@@ -177,7 +205,7 @@ test "a new tool is used at once, since the old one is gone" {
     assert w.looks_with() == "/bin/tool"
     w.send(.InstallTools)
     for round in 0..2u64 {
-        w.end_job(w.job({ j => j is .ToolFolder { .. } }), 0)
+        w.end_job(w.job({ j => j is .Folder { .. } }), 0)
         let good = right_file(w)
         w.answer(0, good)
         w.end_job(w.job({ j => j is .SetUpTool { .. } }), 0)
@@ -185,7 +213,7 @@ test "a new tool is used at once, since the old one is gone" {
         assert w.tools.checking == (round == 1)
         w.pass(SECOND)
         assert w.looks_with() == tool_path(w.e.tools_dir(), asset)
-        assert w.e.tools.yt_dlp_version == asset.version
+        assert w.e.tools.tool(.YtDlp).version == asset.version
     }
 }
 
@@ -197,7 +225,7 @@ test "a link that came before the tools is looked up when they are there" {
         w.send(.CancelInstall)
         w.answer(0, .Failed("no"))
         w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-        assert w.draft.problem == .Some(missing_program_problem())
+        assert w.draft.problem == .Some(no_look_problem())
         if !wanted { w.send(.SetUrl("")) }
         // Still no tools: nothing to try again.
         w.send(.CheckTools)
@@ -218,6 +246,46 @@ test "a file with another checksum is not used" {
     assert !(w.jobs.any { j => j is .SetUpTool { .. } }) && w.e.tools.view.problem is .Some(_)
 }
 
+test "a tool that cannot be set up ends the install, and the page says why until something is done" {
+    for next in [Msg.CheckTools, Msg.InstallTools] {
+        let w = world_to_install()
+        let good = right_file(w)
+        w.answer(0, good)
+        w.end_job(w.job({ j => j is .SetUpTool { .. } }), 1)
+        w.end_job(w.job({ j => j is .Folder { .. } }), 0)
+        let why = Option<Problem>.Some(problem("It broke.", "Try again."))
+        assert w.e.tools.install is .None && w.tools.problem == why && w.calls.is_empty()
+        w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
+        assert w.tools.problem == why
+        w.send(next.clone())
+        assert w.tools.problem is .None
+    }
+}
+
+test "the next tool is on its way while one is set up, and each gets its turn" {
+    for end in ["both", "no fetch", "no start"] {
+        let w = world_to_install()
+        let first = right_file(w)
+        w.answer(0, first)
+        w.end_job(w.job({ j => j is .Folder { .. } }), 0)
+        assert w.fetched() == "ffmpeg" && (w.jobs.count { j => j is .SetUpTool { .. } }) == 1
+        let second = right_file(w)
+        if end == "no start" { w.end_job(w.job({ j => j is .SetUpTool { .. } }), 1) }
+        w.answer(0, if end == "both" { second } else { .Failed("The disk is full.") })
+        assert w.e.tools.install is .Some(_) == (end != "no start")
+        if end != "no start" { w.end_job(w.job({ j => j is .SetUpTool { .. } }), 0) }
+        assert (w.jobs.count { j => j is .SetUpTool { .. } }) == (if end == "both" { 1 } else { 0 })
+        // The one that is there is used, and what the window said about the other is shown.
+        assert w.e.tools.tool(.YtDlp).path.contains("2026.12.12") == (end != "no start")
+        w.settle()
+        assert w.e.tools.install is .None && w.tools.problem == match end {
+            "both" => Option<Problem>.None
+            "no fetch" => .Some(problem("FFmpeg could not be downloaded.", "The disk is full."))
+            _ => .Some(problem("It broke.", "Try again."))
+        }
+    }
+}
+
 test "an installation can be cancelled at every step" {
     for step in 0..4u64 {
         let w = world_to_install()
@@ -232,6 +300,8 @@ test "an installation can be cancelled at every step" {
         // The window never answers.
         w.calls = []
         w.pass(6 * SECOND)
+        // Only a job of ours is waited for longer.
+        assert w.tools.installing == (step >= 2)
         w.settle()
         assert !w.e.tools.view.installing && w.e.tools.view.problem is .None
         assert w.e.tools.install is .None

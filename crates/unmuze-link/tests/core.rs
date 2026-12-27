@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use unmuze_link::protocol::{Event, Hello, HostCall, HostReply, Msg, Platform, UpdateStage};
+use unmuze_link::protocol::{Event, Hello, HostCall, HostReply, Msg, UpdateStage};
 use unmuze_link::{Core, Output, State, core_name};
 
 struct Session {
@@ -130,15 +130,13 @@ fn a_link_becomes_a_draft() {
         url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".into(),
     });
     session.until("youtube", |state, _| {
-        state.draft.platform == Platform::YouTube
+        state.draft.platform_label == "YouTube"
     });
     assert!(session.state.draft.can_inspect);
     session.send(Msg::SetUrl {
         url: "file:///etc/passwd".into(),
     });
-    session.until("refused", |state, _| {
-        state.draft.platform == Platform::Unsupported
-    });
+    session.until("refused", |state, _| state.draft.platform_label.is_empty());
     assert!(!session.state.draft.can_inspect);
 }
 

@@ -10,15 +10,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use rune::{Tx, Waker};
 use unmuze_host::net::{Cancel, Client};
 use unmuze_host::sign::{self, Verified};
-use unmuze_host::system::System;
+use unmuze_host::system::{Hold, System};
 use unmuze_host::update::{self, Next};
 use unmuze_link::protocol::{Event, Hello, HostCall, HostReply, Msg};
 use unmuze_link::{Core, Death, Output, core_name, find_core};
 
+use crate::app::Dead;
+use crate::keys::is_web;
 use crate::thumbs::Thumbs;
 
 /// Requests of the core that run at once. The rest wait.
@@ -27,6 +30,13 @@ const MAX_HANDS: usize = 6;
 const MAX_WAITING: usize = 256;
 /// Notices nobody has seen yet. Older ones go first.
 const MAX_NOTICES: usize = 32;
+/// How long the start waits for an Unmuze that is about to end. Its core gets three seconds.
+const PATIENCE: Duration = Duration::from_secs(5);
+pub(crate) const IN_USE: &str = "Another Unmuze is open and works with the same library. Close it first. If you \
+    cannot see it, sign out of the computer and in again.";
+
+/// The data folder, from the moment the program knows that it is the first one until its core starts.
+static HOLD: Mutex<Option<Hold>> = Mutex::new(None);
 
 /// What the window hears.
 #[expect(
@@ -36,11 +46,8 @@ const MAX_NOTICES: usize = 32;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Incoming {
     Event(Event),
-    /// The core is gone. `detail` is for a bug report. [`Bridge::restart`] brings it back.
-    Died {
-        message: String,
-        detail: String,
-    },
+    /// The core is gone. [`Bridge::restart`] brings it back.
+    Died(Dead),
     /// An installer needs this app gone.
     Quit,
 }
@@ -54,6 +61,8 @@ pub(crate) struct Bridge {
 
 struct Live {
     shared: Arc<Shared>,
+    /// No core starts without it.
+    hold: RefCell<Option<Hold>>,
     version: String,
     thumbs: RefCell<Thumbs>,
 }
@@ -109,6 +118,27 @@ enum Item {
 }
 
 impl Bridge {
+    /// False when another window uses this data folder. That one comes to the front, and this
+    /// program has nothing left to do: two cores would write over each other's library.
+    #[cfg_attr(
+        any(test, feature = "snap"),
+        expect(dead_code, reason = "scenes and tests have no data folder")
+    )]
+    pub(crate) fn is_first() -> bool {
+        System::detect().map_or(true, |system| {
+            let folder = system.data_dir.as_os_str().as_encoded_bytes();
+            let [a, b, c, d, ..] = unmuze_host::sha256(folder);
+            let name = u32::from_be_bytes([a, b, c, d]);
+            // It calls the other window, and lets a program pass when that one does not answer.
+            // The folder is what counts then: without it the window says why nothing works.
+            let first = rune::single_instance(&format!("unmuze-{name:08x}"));
+            if first {
+                *lock(&HOLD) = system.hold(PATIENCE);
+            }
+            first
+        })
+    }
+
     /// Starts the core that lies beside this program. When that fails the first thing to come is
     /// [`Incoming::Died`].
     #[cfg_attr(
@@ -217,6 +247,7 @@ impl Live {
     fn new(system: Result<System, String>, version: &str, wake: Waker) -> Self {
         let client = Client::new();
         let thumbs = RefCell::new(Thumbs::new(client.clone(), Arc::clone(&wake)));
+        let hold = RefCell::new(lock(&HOLD).take());
         let shared = Arc::new(Shared {
             wake,
             inbox: Mutex::default(),
@@ -229,6 +260,7 @@ impl Live {
         });
         Self {
             shared,
+            hold,
             version: version.to_owned(),
             thumbs,
         }
@@ -254,6 +286,10 @@ impl Live {
                 core_name()
             )
         })?;
+        let mut hold = self.hold.borrow_mut();
+        if hold.is_none() {
+            *hold = Some(system.hold(Duration::ZERO).ok_or(IN_USE)?);
+        }
         let shared = Arc::clone(&self.shared);
         Core::start(
             &path,
@@ -311,7 +347,7 @@ impl Shared {
         // Not one that was already replaced.
         if self.round.load(Ordering::SeqCst) == round {
             self.stop_work();
-            self.deliver(Item::Incoming(Incoming::Died { message, detail }));
+            self.deliver(Item::Incoming(Incoming::Died(Dead { message, detail })));
         }
     }
 
@@ -369,11 +405,31 @@ impl Shared {
             let shared = Arc::clone(self);
             let hand = thread::Builder::new().name("host".to_owned());
             if hand.spawn(move || shared.work()).is_err() {
-                lock(&self.work).hands -= 1;
-                lock(&self.work).stops.remove(&ticket);
-                lock(&self.work).waiting.retain(|job| job.ticket != ticket);
-                self.answer(ticket, failed("The system has no room for another task."));
+                self.lose_hand();
             }
+        }
+    }
+
+    /// A hand that was counted did not start. The others do its work; without any, what waits
+    /// would wait for good.
+    fn lose_hand(&self) {
+        let left = {
+            let mut work = lock(&self.work);
+            work.hands -= 1;
+            if work.hands > 0 {
+                return;
+            }
+            let left = std::mem::take(&mut work.waiting);
+            for job in &left {
+                work.stops.remove(&job.ticket);
+            }
+            left
+        };
+        for job in left {
+            self.answer(
+                job.ticket,
+                failed("The system has no room for another task."),
+            );
         }
     }
 
@@ -391,27 +447,32 @@ impl Shared {
             let Some(job) = job else { return };
             let reply = self.run(&job);
             lock(&self.work).stops.remove(&job.ticket);
-            if let Some(reply) = reply {
+            if let Some(reply) = reply.unwrap_or_else(|why| Some(failed(&why))) {
                 self.answer(job.ticket, reply);
             }
         }
     }
 
-    /// Does the job, or passes it on to the window, which then answers for it.
-    fn run(&self, job: &Job) -> Option<HostReply> {
+    /// Does the job. Nothing comes back from one that is passed on to the window, which then
+    /// answers for it.
+    fn run(&self, job: &Job) -> Result<Option<HostReply>, String> {
         let Job {
             ticket,
             call,
             cancel,
         } = job;
-        let result = match call {
-            HostCall::FetchText { url, max_bytes } => self
-                .client
-                .fetch_text(url, *max_bytes, cancel)
-                .map(|text| HostReply::Text {
+        let ask = |ask| {
+            self.deliver(Item::Ask(*ticket, ask));
+            Ok(None)
+        };
+        Ok(Some(match call {
+            HostCall::FetchText { url, max_bytes } => {
+                let text = self.client.fetch_text(url, *max_bytes, cancel)?;
+                HostReply::Text {
                     status: text.status.into(),
                     body: text.body,
-                }),
+                }
+            }
             HostCall::FetchFile {
                 url,
                 dest,
@@ -419,43 +480,33 @@ impl Shared {
             } => {
                 let mut progress =
                     |received, total| self.answer(*ticket, HostReply::Progress { received, total });
-                self.client
-                    .fetch_file(url, Path::new(dest), *max_bytes, cancel, &mut progress)
-                    .map(|saved| HostReply::File {
-                        bytes: saved.bytes,
-                        sha256: saved.sha256,
-                    })
+                let saved = self.client.fetch_file(
+                    url,
+                    Path::new(dest),
+                    *max_bytes,
+                    cancel,
+                    &mut progress,
+                )?;
+                HostReply::File {
+                    bytes: saved.bytes,
+                    sha256: saved.sha256,
+                }
             }
-            HostCall::Redirect { url } => self
-                .client
-                .redirect(url, cancel)
-                .map(|location| HostReply::Redirect { location }),
+            HostCall::Redirect { url } => HostReply::Redirect {
+                location: self.client.redirect(url, cancel)?,
+            },
             HostCall::Verify { path, signature } => {
-                *lock(&self.verified) = None;
-                sign::verify(Path::new(path), signature).map(|verified| {
-                    *lock(&self.verified) = Some(verified);
-                    HostReply::Done
-                })
+                let verified = sign::verify(Path::new(path), signature)?;
+                *lock(&self.verified) = Some(verified);
+                HostReply::Done
             }
-            HostCall::InstallUpdate { path, install } => self.install(Path::new(path), install),
-            HostCall::Open { target } => match openable(target) {
-                Ok(ask) => return self.ask(*ticket, ask),
-                Err(why) => Err(why),
-            },
-            HostCall::Reveal { path } => match present(path) {
-                Ok(path) => return self.ask(*ticket, Ask::Reveal(path)),
-                Err(why) => Err(why),
-            },
-            HostCall::Copy { text } => return self.ask(*ticket, Ask::Copy(text.clone())),
+            HostCall::InstallUpdate { path, install } => self.install(Path::new(path), install)?,
+            HostCall::Open { target } => return ask(openable(target)?),
+            HostCall::Reveal { path } => return ask(Ask::Reveal(present(path)?)),
+            HostCall::Copy { text } => return ask(Ask::Copy(text.clone())),
             // Handled on arrival; there is no answer to it.
-            HostCall::Abort { .. } => return None,
-        };
-        Some(result.unwrap_or_else(|message| HostReply::Failed { message }))
-    }
-
-    fn ask(&self, ticket: Ticket, ask: Ask) -> Option<HostReply> {
-        self.deliver(Item::Ask(ticket, ask));
-        None
+            HostCall::Abort { .. } => return Ok(None),
+        }))
     }
 
     fn install(&self, path: &Path, install: &str) -> Result<HostReply, String> {
@@ -485,11 +536,9 @@ impl Shared {
                 let opened = tx.open_url_then(&url, move |_: &mut S, result, _| {
                     shared.answer(ticket, done(result));
                 });
-                match opened {
-                    // It answers when the system has taken the address.
-                    Ok(()) => return,
-                    Err(error) => done(Err(error)),
-                }
+                // It answers when the system has taken the address.
+                let Err(error) = opened else { return };
+                done(Err(error))
             }
             Ask::OpenPath(path) => done(tx.open_path(path)),
             Ask::Reveal(path) => done(tx.reveal_path(path)),
@@ -506,9 +555,7 @@ fn is_the_same(checked: (&Path, &str), asked: (&Path, &str)) -> bool {
 fn done<E: std::fmt::Display>(result: Result<(), E>) -> HostReply {
     match result {
         Ok(()) => HostReply::Done,
-        Err(error) => HostReply::Failed {
-            message: format!("The system refused: {error}."),
-        },
+        Err(error) => failed(&format!("The system refused: {error}.")),
     }
 }
 
@@ -521,12 +568,7 @@ fn failed(message: &str) -> HostReply {
 /// A web address or a file that is there. Nothing else goes to the system: other schemes start
 /// programs.
 fn openable(target: &str) -> Result<Ask, String> {
-    let is = |scheme: &str| {
-        target
-            .get(..scheme.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
-    };
-    if is("https://") || is("http://") {
+    if is_web(target) {
         return Ok(Ask::OpenAddress(target.to_owned()));
     }
     present(target).map(Ask::OpenPath)

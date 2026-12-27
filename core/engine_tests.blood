@@ -20,6 +20,8 @@ struct World {
     disk: Map<str, str>
     /// How many `progress` messages were sent.
     steps: u64
+    /// How far all of it is, by the last of them.
+    total: f64
 }
 
 fn hello() -> Hello {
@@ -34,7 +36,10 @@ fn new_world() -> World {
 }
 
 /// The first message has just been read.
-fn bare_world() -> World {
+fn bare_world() -> World { world_with([]) }
+
+/// The start after a run that left `queue`.
+fn world_with(queue: Vec<Plan>) -> World {
     let w = World {
         e: Engine.new()
         now: Now { ns: SECOND, ms: 1_700_000_000_000 }
@@ -42,17 +47,18 @@ fn bare_world() -> World {
         calls: []
         last_call: 0
         draft: DraftState.new(default_settings("")).view()
-        queue: queue_view([])
+        queue: queue_view([], 0)
         library: library_view([], Engine.new().filter, Set.new<str>(), 0, 0)
         settings: settings_view(default_settings(""), "")
-        tools: ToolState.new().view
+        tools: ToolState {}.view
         update: Engine.new().update.view
         notices: []
         stopped: Set.new()
         disk: Map.new()
         steps: 0
+        total: 0.0
     }
-    let out = w.e.start(Start { hello: hello(), settings: default_settings("/music"), records: [], problems: [], salt: 7 }, w.now)
+    let out = w.e.start(Start { hello: hello(), settings: default_settings("/music"), records: [], queue: queue.clone(), problems: [], salt: 7 }, w.now)
     w.take(move out)
     w
 }
@@ -63,6 +69,7 @@ fn World.take(mut w: World, move effects: Vec<Effect>) {
             .Say(.Queue(q)) => w.queue = move q
             .Say(.Progress(p)) => {
                 w.steps += 1
+                w.total = p.total
                 assert (w.queue.items.any { r => r.id == p.id })
                 for r in mut w.queue.items {
                     if r.id != p.id { continue }
@@ -98,12 +105,21 @@ fn World.take(mut w: World, move effects: Vec<Effect>) {
 /// What must hold for a job when it starts.
 fn World.check_job(w: World, job: Job) {
     // A program is not replaced while one runs.
-    if job is .Download { .. } | .Inspect { .. } { assert !(w.jobs.any { j => j is .SetUpTool { .. } }) }
+    if job is .Download(_) | .Inspect { .. } { assert !(w.jobs.any { j => j is .SetUpTool { .. } }) }
     match job {
-        .SetUpTool { .. } => assert !(w.jobs.any { j => j is .Download { .. } | .Inspect { .. } })
-        .Download { slot, program, .. } => {
-            assert !program.is_empty()
-            assert !(w.jobs.any { j => if j is .Download { slot: other, .. } { other == slot } else { false } })
+        .SetUpTool { .. } => assert !(w.jobs.any { j => j is .Download(_) | .Inspect { .. } })
+        .Download(f) => {
+            assert !f.program.is_empty()
+            assert !(w.jobs.any { j => if j is .Download(other) { other.slot == f.slot } else { false } })
+            // Who stands further down starts earlier, also after another try.
+            let at = w.e.tasks.find_index({ t => t.run == f.run }) ?? 0
+            for i in at + 1..w.e.rows.len() { assert w.e.rows[i].status != .Waiting || w.e.tasks[i].run != 0 || w.e.away_at(i) is .Some(_) }
+            // What a look-up found is for the same address, not old, and has no subtitles.
+            if !f.info.is_empty() {
+                let at = f.info.find(" ") ?? 0
+                assert f.info[at + 1..] == or_empty(f.plan.saved.url) && !f.args.contains("--write-subs")
+                assert w.now.ns < (std.num.parse_u64(f.info[0..at]) ?? 0) + INFO_AGE
+            }
             assert downloads(w.jobs) < std.num.clamp(w.e.settings.playlist_concurrency.to_u64(), 1, 3)
         }
         .Inspect { .. } => assert !(w.jobs.any { j => j is .Inspect { .. } })
@@ -113,7 +129,7 @@ fn World.check_job(w: World, job: Job) {
 }
 
 fn downloads(jobs: Vec<Job>) -> u64 {
-    jobs.count { j => j is .Download { .. } }
+    jobs.count { j => j is .Download(_) }
 }
 
 fn World.send(mut w: World, m: Msg) {
@@ -147,17 +163,23 @@ fn World.check(w: World) {
     // The window knows what is true now, but for steps that are held back a moment.
     assert w.draft == w.e.draft.view() && w.settings == settings_view(w.e.settings, "/music")
     assert w.library == library_view(w.e.records, w.e.filter, w.e.missing, w.now.ms, 0)
-    assert (w.tools == w.e.tools.view || w.e.tools.unsent) && (w.update == w.e.update.view || w.e.update.unsent)
+    assert (w.tools == w.e.tools.view || w.e.held.tools) && (w.update == w.e.update.view || w.e.held.update)
     let ended = w.e.rows.count { r => is_finished(r.status) }
-    // A cancelled one stays until its program is gone.
-    assert ended <= MAX_FINISHED + DOWNLOAD_SLOTS && w.e.dropped.len() <= DOWNLOAD_SLOTS
+    let passing = w.e.tasks.count { t => t.passing }
+    // A cancelled one stays until its program is gone, and what goes on at the next start stays too.
+    assert ended <= MAX_FINISHED + DOWNLOAD_SLOTS + passing && w.e.dropped.len() <= DOWNLOAD_SLOTS
     assert w.queue.active.to_u64() + ended == w.e.rows.len()
+    // The counts of one list never reach the next.
+    assert w.queue.active > 0 || (w.e.tally.ended() == 0 && w.queue.fraction == 0.0)
     assert (w.e.rows.count { r => is_running(r.status) }) <= downloads(w.jobs)
-    assert (w.e.draft.stage is .Checking(_)) == (w.e.look is .Some(_))
+    // A tool is put in place once, and while no program runs.
+    let swaps = w.jobs.count { j => j is .SetUpTool { .. } }
+    assert swaps == 0 || (swaps == 1 && !(w.jobs.any { j => j is .Inspect { .. } | .Download(_) }))
+    assert (w.e.draft.stage is .Checking) == (w.e.look is .Some(_))
     assert w.calls.len() <= MAX_CALLS + 4
 }
 
-/// Ends one job. `how` 0 is success.
+/// Ends one job. `how` 0 is success, and with 3 a download has lost its tool or its folder.
 fn World.end_job(mut w: World, at: u64, how: u64) {
     let job = w.jobs.swap_remove(at) catch { std.NotFound { .. } => return }
     let why = problem("It broke.", "Try again.")
@@ -171,33 +193,33 @@ fn World.end_job(mut w: World, at: u64, how: u64) {
         .Forget { .. } | .Sweep { .. } => {}
         .Inspect { run, link, .. } => {
             let found: Inspection = if link.playlist { .List(media_list(6)) } else { .Single(media_item("Song")) }
-            let end: InspectEnd = if w.stopped.contains(INSPECT_SLOT) { .Stopped } else if how == 0 { .Found(move found) } else { .Failed(why) }
+            let end: InspectEnd = if w.stopped.contains(INSPECT_SLOT) { .Stopped } else if how == 0 { .Found { what: move found, info: if link.playlist { "" } else { "${w.now.ns} ${link.url}" } } } else { .Failed(why) }
             w.report(.Inspected { run, end })
         }
-        .Download { run, slot, name, .. } => {
-            let end: DownloadEnd = if how == 0 { .Placed("/music/$name-$run.mp3") } else if w.stopped.contains(slot) { .Stopped } else { .Failed(why) }
+        .Download(f) => {
+            let Fetch { run, slot, plan, .. } = f
+            let name = plan.saved.title
+            let gone = if run % 3 == 0 { missing_program_problem() } else { folder_problem(.Missing) }
+            let end: DownloadEnd = if how == 0 { .Placed { path: "/music/$name-$run.mp3", note: "" } } else if w.stopped.contains(slot) { .Stopped } else { .Failed(if how == 3 { gone } else { why }) }
             w.report(.Downloaded { run, end })
             // Whatever became of its row, a saved file has a record.
             let path = "/music/$name-$run.mp3"
             assert how != 0 || !w.e.settings.keep_history || (w.e.records.any { r => r.path == path })
         }
         .FindTools { .. } => w.report(.ToolsFound { tools: found_tools(how != 1) })
-        .ToolFolder { .. } => w.report(.ToolFolderMade { ok: how != 1 })
+        .Folder { owner, .. } => w.report(.FolderMade { owner, ok: how != 1 })
         .SetUpTool { .. } => w.report(.ToolSetUp { problem: if how == 0 { .None } else { .Some(why) } })
-        .UpdateFolder { .. } => w.report(.UpdateFolderMade { ok: how != 1 })
     }
 }
 
 fn found_tools(there: bool) -> Vec<FoundTool> {
-    let path = if there { "/bin/tool" } else { "" }
-    let system = if there { "1" } else { "" }
-    [FoundTool { id: .YtDlp, path: path.clone(), managed: "", old: false, system: system.clone() }, FoundTool { id: .Ffmpeg, path, managed: "", old: false, system }]
+    [if there { system_tool(id, "/bin/tool", "2026.12.12") } else { missing_tool(id) } for id in BOTH_TOOLS]
 }
 
 /// A step of the download that was started at `at` in `jobs`.
 fn World.step(mut w: World, at: u64, fraction: f64) {
-    if !(w.jobs[at] is .Download { .. }) { return }
-    let run = if w.jobs[at] is .Download { run: n, .. } { n } else { 0 }
+    if !(w.jobs[at] is .Download(_)) { return }
+    let run = w.fetch(at).run
     w.report(.Moved { run, step: Step { status: .Downloading, message: "Downloading", fraction, speed: "1 MB/s", eta: "0:01 left" } })
 }
 
@@ -238,6 +260,18 @@ fn World.job(w: World, fits: Job -> bool from { fits }) -> u64 {
     w.jobs.find_index({ j => fits(j) }) ?? std.u64.MAX
 }
 
+fn World.fetch(w: World, at: u64) -> Fetch {
+    if w.jobs[at] is .Download(f) { return f.clone() }
+    Fetch { run: 0, slot: 0, program: "", args: [], plan: test_plan("", ""), info: "", work: "" }
+}
+
+/// Ends the download at `at` in `jobs`.
+fn World.fail(mut w: World, at: u64, why: Problem) {
+    let run = w.fetch(at).run
+    let _ = try w.jobs.swap_remove(at)
+    w.report(.Downloaded { run, end: .Failed(why.clone()) })
+}
+
 fn World.queue_list(mut w: World) {
     w.send(.SetUrl(LIST_URL))
     w.send(.Inspect)
@@ -245,10 +279,14 @@ fn World.queue_list(mut w: World) {
     w.send(.Start)
 }
 
-fn World.queue_one(mut w: World) {
+fn World.look_up_one(mut w: World) {
     w.send(.SetUrl("https://youtu.be/abc"))
     w.send(.Inspect)
     w.end_job(w.job({ j => j is .Inspect { .. } }), 0)
+}
+
+fn World.queue_one(mut w: World) {
+    w.look_up_one()
     w.send(.Start)
 }
 
@@ -297,7 +335,7 @@ test "whatever happens, the queue adds up, limits hold and everything comes to a
                 w.send(m)
             }
             3 => w.send(.SetUrl(if t.bool() { LIST_URL } else { "https://pin.it/abc" }))
-            4 => if w.jobs.len() > 0 { w.end_job(t.pick(w.jobs.len()), t.pick(3)) }
+            4 => if w.jobs.len() > 0 { w.end_job(t.pick(w.jobs.len()), t.pick(4)) }
             5 => if w.jobs.len() > 0 { w.step(t.pick(w.jobs.len()), t.pick(100).to_f64() / 100.0) }
             6 => if w.calls.len() > 0 {
                 let at = t.pick(w.calls.len())
@@ -318,6 +356,8 @@ test "whatever happens, the queue adds up, limits hold and everything comes to a
         // What is over stays as it ended, unless the file was saved before the cancel arrived.
         for b in before { for r in w.e.rows { if r.id == b.0 { assert r.status == b.1 || (b.1 == .Cancelled && r.status == .Completed) } } }
     }
+    // Without the tools, what waits would wait for ever.
+    w.send(.CheckTools)
     w.settle()
     for i in 0..w.e.rows.len() {
         assert is_finished(w.e.rows[i].status)
@@ -335,7 +375,7 @@ test "whatever happens, the queue adds up, limits hold and everything comes to a
 test "progress goes out ten times a second, and the last step always" {
     let w = new_world()
     w.queue_one()
-    let at = w.job({ j => j is .Download { .. } })
+    let at = w.job({ j => j is .Download(_) })
     w.step(at, 0.01)
     let before = w.steps
     for i in 0..1_050u64 {
@@ -350,10 +390,11 @@ test "progress goes out ten times a second, and the last step always" {
     assert w.queue.items[0].fraction == last
     // The same step again says nothing new.
     let sent = w.steps
-    w.pass(SECOND)
+    w.pass(QUEUE_DELAY)
+    w.end_job(w.job({ j => j is .Save { .. } }), 0)
     w.step(at, last)
     assert w.steps == sent
-    assert w.e.due() is .None
+    assert w.e.due() == .Some(w.now.ns + SILENCE)
 }
 
 test "a longer queue starts in order, and a changed limit counts at once" {
@@ -361,27 +402,60 @@ test "a longer queue starts in order, and a changed limit counts at once" {
     w.send(.SetSettings(Settings { playlist_concurrency: 1, ..default_settings("/music") }))
     w.queue_list()
     let names = [r.title.clone() for r in w.e.rows]
-    assert downloads(w.jobs) == 1 && w.e.rows[0].status == .Checking
+    assert downloads(w.jobs) == 1 && w.e.rows[5].status == .Checking
     w.send(.SetSettings(Settings { playlist_concurrency: 3, ..default_settings("/music") }))
     assert downloads(w.jobs) == 3
-    assert [r.title.clone() for r in w.e.rows if is_running(r.status)] == [names[0].clone(), names[1].clone(), names[2].clone()]
+    assert [r.title.clone() for r in w.e.rows if is_running(r.status)] == [names[3].clone(), names[4].clone(), names[5].clone()]
     w.send(.SetSettings(Settings { playlist_concurrency: 1, ..default_settings("/music") }))
-    w.end_job(w.job({ j => j is .Download { .. } }), 0)
-    w.end_job(w.job({ j => j is .Download { .. } }), 0)
+    w.end_job(w.job({ j => j is .Download(_) }), 0)
+    w.end_job(w.job({ j => j is .Download(_) }), 0)
     assert downloads(w.jobs) == 1
+}
+
+test "the bar of a list only goes forward, and what worked at a second try did not fail" {
+    let w = new_world()
+    w.queue_list()
+    let last = 0.0
+    for i in 0..6u64 {
+        for part in [0.2f64, 0.9] {
+            w.step(w.job({ j => j is .Download(_) }), part)
+            w.pass(STEP_NS)
+            assert w.total > last && w.total < 1.0
+            last = w.total
+        }
+        w.end_job(w.job({ j => j is .Download(_) }), if i == 0 { 2 } else { 0 })
+        assert w.queue.active == 0 || w.queue.fraction >= last
+        // The one that failed is wanted again before the others are done.
+        if i == 1 {
+            w.send(.Retry { id: w.e.rows[5].id.clone() })
+            last = w.queue.fraction
+        }
+    }
+    assert w.notices.is_empty()
+    w.end_job(w.job({ j => j is .Download(_) }), 0)
+    assert w.notices.len() == 1 && w.notices[0].message == "6 items saved" && w.queue.fraction == 0.0
+    // One that failed in an earlier list is not taken from the count of this one.
+    for _ in 0..2u64 {
+        w.queue_one()
+        w.end_job(w.job({ j => j is .Download(_) }), 2)
+    }
+    w.queue_list()
+    w.end_job(w.job({ j => j is .Download(_) }), 2)
+    w.send(.Retry { id: w.e.rows[6].id.clone() })
+    assert w.e.tally.failed == 1
 }
 
 test "a cancelled download is over at once, but its place is free only when the program is gone" {
     let w = new_world()
     w.send(.SetSettings(Settings { playlist_concurrency: 1, ..default_settings("/music") }))
     w.queue_list()
-    let id = w.e.rows[0].id.clone()
+    let id = w.e.rows[5].id.clone()
     w.send(.Cancel { id: id.clone() })
-    assert w.e.rows[0].status == .Cancelled && w.stopped.contains(0) && downloads(w.jobs) == 1
+    assert w.e.rows[5].status == .Cancelled && w.stopped.contains(0) && downloads(w.jobs) == 1
     // Another try goes to the end of the line.
-    w.send(.Retry { id })
-    w.end_job(w.job({ j => j is .Download { .. } }), 2)
-    assert w.e.rows[0].status == .Waiting && w.e.rows[1].status == .Checking
+    w.send(.Retry { id: id.clone() })
+    w.end_job(w.job({ j => j is .Download(_) }), 2)
+    assert w.e.rows[0].id == id && w.e.rows[0].status == .Waiting && w.e.rows[5].status == .Checking
     assert !w.stopped.contains(0)
 }
 
@@ -394,23 +468,43 @@ test "a file that was saved before the cancel arrived is not denied" {
         if again { w.send(.Retry { id: id.clone() }) }
         // The first program has not gone yet, so a second one could only save the file twice.
         assert downloads(w.jobs) == 1
-        w.end_job(w.job({ j => j is .Download { .. } }), 0)
+        w.end_job(w.job({ j => j is .Download(_) }), 0)
         assert w.e.rows[0].status == .Completed && w.e.rows[0].path is .Some(_) && w.e.rows[0].message == "Saved"
         assert w.e.records.len() == 1 && w.e.records[0].id == id && downloads(w.jobs) == 0
         assert w.notices[w.notices.len() - 1].tone == .Success
     }
 }
 
+test "without a library nothing is written down" {
+    let w = new_world()
+    w.send(.SetSettings(Settings { keep_history: false, ..default_settings("/music") }))
+    w.queue_one()
+    w.settle()
+    assert w.e.rows[0].status == .Completed && w.e.rows[0].path is .Some(_)
+    assert w.e.records.is_empty() && w.library.total == 0 && !w.disk.contains(path_in("/data", "history.json"))
+    // The queue of a run that ends in the middle is no exception.
+    w.queue_one()
+    assert w.e.unfinished().len() == 1 && (w.e.unsaved().all { f => f.0 == path_in("/data", "settings.json") || f.1.is_empty() })
+}
+
 test "a program that ends after its cancel changes nothing" {
     let w = new_world()
     w.queue_one()
     let id = w.e.rows[0].id.clone()
-    let at = w.job({ j => j is .Download { .. } })
+    let at = w.job({ j => j is .Download(_) })
     w.send(.Cancel { id })
     w.step(at, 0.5)
     assert w.e.rows[0].status == .Cancelled && w.queue.items[0].fraction == 0.0
     w.end_job(at, 2)
     assert w.e.rows[0].status == .Cancelled && w.e.records.is_empty() && w.notices.is_empty()
+}
+
+test "when only the last one fails, the others still count" {
+    let w = new_world()
+    w.queue_list()
+    while downloads(w.jobs) > 1 || (w.e.rows.any { r => r.status == .Waiting }) { w.end_job(w.job({ j => j is .Download(_) }), 0) }
+    w.end_job(w.job({ j => j is .Download(_) }), 1)
+    assert w.notices.len() == 1 && w.notices[0].message == "5 saved, 1 failed."
 }
 
 test "one message sums up a queue" {
@@ -419,57 +513,88 @@ test "one message sums up a queue" {
     w.settle()
     assert w.notices.len() == 1 && w.notices[0].message.contains("Song")
     w.queue_list()
-    w.end_job(w.job({ j => j is .Download { .. } }), 1)
+    w.end_job(w.job({ j => j is .Download(_) }), 1)
     w.settle()
-    assert w.notices.len() == 2 && w.notices[1].message == "5 saved, 1 failed" && w.notices[1].tone == .Error
+    assert w.notices.len() == 2 && w.notices[1].message == "5 saved, 1 failed." && w.notices[1].tone == .Error
+    let failed = w.queue.items.find_index({ d => d.status == .Failed }) ?? 0
+    assert w.queue.items[failed].message == "It broke." && w.queue.items[failed].suggestion == "Try again."
     w.queue_list()
     w.send(.CancelAll)
-    while downloads(w.jobs) > 0 { w.end_job(w.job({ j => j is .Download { .. } }), 2) }
+    while downloads(w.jobs) > 0 { w.end_job(w.job({ j => j is .Download(_) }), 2) }
     w.settle()
     assert w.notices.len() == 2
 }
 
-test "a failure for want of a tool leads to the tools, any other to the queue" {
-    for gone in [true, false] {
-        let w = new_world()
-        w.send(.SetUrl("https://youtu.be/abc"))
-        w.send(.Inspect)
-        w.end_job(w.job({ j => j is .Inspect { .. } }), 0)
-        if gone {
-            w.send(.CheckTools)
-            w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-        }
-        w.send(.Start)
-        if !gone { w.end_job(w.job({ j => j is .Download { .. } }), 1) }
-        assert w.e.rows[0].status == .Failed && w.notices.len() == 1
-        assert w.notices[0].action == .Some(if gone { .ShowTools } else { .ShowQueue })
-    }
+test "a failure leads to the queue" {
+    let w = new_world()
+    w.queue_one()
+    w.end_job(w.job({ j => j is .Download(_) }), 1)
+    assert w.e.rows[0].status == .Failed && w.notices.len() == 1 && w.notices[0].action == .Some(.ShowQueue)
 }
 
 test "the version of the yt-dlp in use decides what it is asked" {
-    // Ours is new and the one of the system is old.
-    for managed in ["2026.12.12", ""] {
+    for version in ["2026.12.12", "2024.04.09"] {
         let w = new_world()
         let tools = found_tools(true)
-        tools[0].managed = managed.clone()
-        tools[0].system = "2024.04.09"
+        tools[0].version = version.clone()
         w.send(.CheckTools)
         let _ = w.jobs.swap_remove(w.job({ j => j is .FindTools { .. } }))?
         w.report(.ToolsFound { tools })
         w.queue_one()
-        let asked = w.jobs.any { j => if j is .Download { args, .. } { args.contains("--js-runtimes") } else { false } }
-        assert asked == !managed.is_empty()
+        let asked = w.jobs.any { j => if j is .Download(f) { f.args.contains("--js-runtimes") } else { false } }
+        assert asked == (version == "2026.12.12")
     }
 }
 
-test "a program that is gone when it is needed has the tools looked at again" {
+test "a download starts from what the look-up found, once and not too late" {
+    for wait in [0u64, INFO_AGE - 1, INFO_AGE] {
+        let w = new_world()
+        w.look_up_one()
+        w.pass(wait)
+        w.send(.Start)
+        assert w.fetch(0).info.is_empty() == (wait == INFO_AGE)
+        w.end_job(0, 1)
+        w.send(.Retry { id: w.queue.items[0].id.clone() })
+        assert w.fetch(0).info.is_empty()
+    }
+    // The answer about one address is no use for another.
     let w = new_world()
-    w.queue_one()
-    let run = if w.jobs[0] is .Download { run: n, .. } { n } else { 0 }
-    let _ = try w.jobs.swap_remove(0)
-    w.report(.Downloaded { run, end: .Failed(missing_program_problem()) })
-    w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-    assert w.tools.checked && !w.tools.ready
+    w.look_up_one()
+    w.send(.SetUrl(LIST_URL))
+    w.send(.Inspect)
+    w.end_job(0, 0)
+    w.send(.Start)
+    assert downloads(w.jobs) > 1 && w.jobs.all { j => if j is .Download(f) { f.info.is_empty() } else { true } }
+    // Of a post with several videos only the first one is wanted.
+    assert info_for(.Single(media_item("Song")), "all") == "all" && info_for(.Single(MediaItem { alone: false, ..media_item("Song") }), "all") == ""
+    assert info_for(.List(media_list(2)), "all") == "" && info_for(.Single(media_item("Song")), "x".repeat(INFO_LIMIT + 1)) == ""
+    // yt-dlp looks for subtitles only when it is asked for them.
+    let s = new_world()
+    s.look_up_one()
+    s.send(.SetMode(.Video))
+    s.send(.SetSubtitles(true))
+    s.send(.Start)
+    assert s.fetch(0).info.is_empty() && s.fetch(0).args.contains("--write-subs")
+}
+
+test "a program that is gone when it is needed has the tools looked at again" {
+    for there in [false, true] {
+        let w = new_world()
+        w.queue_one()
+        w.fail(0, missing_program_problem())
+        // Nothing starts before it is known which tools there are.
+        assert w.e.rows[0].status == .Waiting && downloads(w.jobs) == 0
+        w.end_job(w.job({ j => j is .FindTools { .. } }), if there { 0 } else { 1 })
+        assert w.tools.ready == there && downloads(w.jobs) == (if there { 1 } else { 0 })
+        if there {
+            // It is there and does not start: that is not tried for ever.
+            w.fail(w.job({ j => j is .Download(_) }), missing_program_problem())
+            assert w.e.rows[0].status == .Failed
+        } else {
+            assert w.queue.items[0].message == NO_TOOLS
+            assert w.notices.len() == 1 && w.notices[0].message == "yt-dlp and FFmpeg are missing." && w.notices[0].action == .Some(.ShowTools)
+        }
+    }
 }
 
 test "a list longer than what is kept can be cancelled" {
@@ -488,9 +613,9 @@ test "a row that was kept for its program goes with it, however that ends" {
         for _ in 0..50 { w.queue_list() }
         w.send(.CancelAll)
         let runs: Vec<u64> = []
-        for j in w.jobs { if j is .Download { run, .. } { runs.push(run) } }
+        for j in w.jobs { if j is .Download(f) { runs.push(f.run) } }
         assert !runs.is_empty() && w.e.rows.len() == MAX_FINISHED + runs.len()
-        for run in runs { w.report(.Downloaded { run, end: if saved { .Placed("/d/a.mp3") } else { .Stopped } }) }
+        for run in runs { w.report(.Downloaded { run, end: if saved { .Placed { path: "/d/a.mp3", note: "" } } else { .Stopped } }) }
         assert w.e.rows.len() == MAX_FINISHED
     }
 }
@@ -503,7 +628,7 @@ test "a file that was saved in the moment of a cancel has a record, also when it
         w.send(.Cancel { id: id.clone() })
         if how == 1 { w.send(.Remove { id: id.clone() }) }
         if how == 2 { w.send(.ClearFinished) }
-        w.end_job(w.job({ j => j is .Download { .. } }), 0)
+        w.end_job(w.job({ j => j is .Download(_) }), 0)
         assert w.library.total == 1 && w.e.records[0].id == id && w.e.dropped.is_empty()
     }
 }
@@ -514,7 +639,7 @@ test "downloads wait for the look at the tools, and fail when there are none" {
     w.send(.Inspect)
     assert !(w.jobs.any { j => j is .Inspect { .. } })
     w.end_job(w.job({ j => j is .FindTools { .. } }), 1)
-    assert w.e.draft.view().problem == .Some(missing_program_problem())
+    assert w.e.draft.view().problem == .Some(no_look_problem())
 }
 
 test "the same link typed again during its look-up does not lose the answer" {
@@ -573,76 +698,12 @@ test "a short pin is followed for eight hops and fifteen seconds, and only to Pi
     assert w.e.draft.view().stage == .Single && w.draft.url == "https://pin.it/abc"
     // The download asks for the pin too, and the library remembers it.
     w.send(.Start)
-    assert (w.jobs.any { j => if j is .Download { args, .. } { args[args.len() - 1] == "https://www.pinterest.com/pin/1234/" } else { false } })
+    assert (w.jobs.any { j => if j is .Download(f) { f.plan.saved.url == .Some("https://www.pinterest.com/pin/1234/") } else { false } })
     w.settle()
     assert w.e.records[0].url == .Some("https://www.pinterest.com/pin/1234/")
 }
 
 const RELEASE: str = "{\"version\":\"0.7.0\",\"notes\":\"Better\",\"platforms\":{\"linux-x86_64-appimage\":{\"url\":\"https://github.com/yappologistic/Unmuze/releases/download/v0.7.0/Unmuze.AppImage\",\"signature\":\"c2ln\"},\"linux-x86_64\":{\"url\":\"https://github.com/yappologistic/Unmuze/releases/download/v0.7.0/Unmuze.AppImage\",\"signature\":\"c2ln\"}}}"
-
-test "an update is installed only after its signature was checked" {
-    for bad in [false, true] {
-        let w = new_world()
-        w.send(.CheckUpdate)
-        w.answer(0, .Text { status: 200, body: RELEASE })
-        assert w.e.update.view.stage == .Available && w.e.update.view.can_install
-        w.send(.InstallUpdate)
-        w.send(.InstallUpdate)
-        w.end_job(w.job({ j => j is .UpdateFolder { .. } }), 0)
-        assert w.calls.len() == 1
-        assert if w.calls[0].1 is .FetchFile { dest, .. } { dest.ends_with(".AppImage") } else { false }
-        // Of two steps in one moment the second is held back, and still arrives.
-        w.pass(STEP_NS)
-        for received in [1u64, 5] { w.answer(0, .Progress { received, total: 10 }) }
-        assert w.update.fraction == 0.1
-        w.pass(STEP_NS)
-        assert w.update.fraction == 0.5
-        w.answer(0, .File { bytes: 1, sha256: "" })
-        assert w.calls[0].1 is .Verify { .. }
-        w.answer(0, if bad { .Failed("no") } else { .Done })
-        if bad {
-            assert w.calls.is_empty() && w.e.update.view.stage == .Failed && (w.jobs.any { j => j is .Forget { .. } })
-            continue
-        }
-        assert w.calls[0].1 is .InstallUpdate { .. }
-        w.answer(0, .Done)
-        assert w.e.update.view.stage == .Installed
-    }
-}
-
-test "an error page, an older version and a file from elsewhere install nothing" {
-    let rows: [(u32, str, UpdateStage); 5] = [
-        (404, RELEASE, .Failed), (200, "<html>", .Failed), (200, RELEASE.replace("0.7.0", "0.5.9"), .Current),
-        (200, RELEASE.replace("yappologistic", "somebody"), .Available), (200, RELEASE.replace("https:", "http:"), .Available),
-    ]
-    for r in rows {
-        let w = new_world()
-        w.send(.CheckUpdate)
-        w.answer(0, .Text { status: r.0, body: r.1.clone() })
-        assert w.update.stage == r.2 && !w.update.can_install
-        w.send(.InstallUpdate)
-        assert w.jobs.is_empty() && !(w.calls.any { c => c.1 is .FetchFile { .. } })
-    }
-}
-
-test "a copy that does not update itself opens the page" {
-    let w = new_world()
-    w.e.hello.install = "portable"
-    w.send(.CheckUpdate)
-    w.answer(0, .Text { status: 200, body: RELEASE })
-    assert !w.e.update.view.can_install
-    w.send(.InstallUpdate)
-    assert if w.calls[0].1 is .Open { target } { target == RELEASE_PAGE } else { false }
-}
-
-test "the first look for an update is silent about failure, the asked one is not" {
-    let w = bare_world()
-    w.answer(0, .Failed("offline"))
-    assert w.e.update.view.stage == .Idle
-    w.send(.CheckUpdate)
-    w.answer(0, .Failed("offline"))
-    assert w.e.update.view.stage == .Failed
-}
 
 test "an answer nobody waits for changes nothing" {
     let w = new_world()
@@ -663,6 +724,12 @@ test "a step is no answer to a question that has none" {
     assert w.notices.is_empty() && w.e.calls.len() == 1
     w.answer(0, .Done)
     assert w.notices.len() == 1 && w.notices[0].tone == .Success
+}
+
+test "a folder that was emptied in the settings becomes the usual one" {
+    let w = new_world()
+    w.send(.SetSettings(Settings { theme: "dark", default_output_folder: "", ..default_settings("/x") }))
+    assert w.settings.settings.default_output_folder == "/music" && w.settings.settings.theme == "dark"
 }
 
 test "changes in quick succession are written once" {
@@ -695,10 +762,32 @@ test "only files of ours are opened, and a missing one is marked" {
     w.end_job(0, 0)
     assert w.calls[0].1 == .Reveal { path: path.clone() }
     w.answer(0, .Done)
-    w.send(.OpenFolder { id })
+    let before = w.notices.len()
+    w.send(.OpenFolder { id: id.clone() })
     w.end_job(0, 1)
-    assert w.calls[0].1 == .Open { target: "/music" }
+    assert w.calls[0].1 == .Open { target: "/music" } && w.notices.len() == before
     assert w.e.missing.contains(path)
+    w.answer(0, .Done)
+    // The folder is gone too.
+    w.send(.OpenFolder { id })
+    w.end_job(0, 2)
+    assert w.calls.is_empty() && w.notices.len() == before + 1
+}
+
+test "what waits or is over can be taken off the list, what runs cannot" {
+    let w = new_world()
+    w.queue_list()
+    for r in w.e.rows.clone() { w.send(.Remove { id: r.id.clone() }) }
+    assert w.e.rows.len() == downloads(w.jobs) && w.e.rows.all { r => is_running(r.status) }
+    w.settle()
+    for r in w.e.rows.clone() { w.send(.Remove { id: r.id.clone() }) }
+    assert w.queue.items.is_empty()
+}
+
+test "the page follows the settings at once" {
+    let w = new_world()
+    w.send(.SetSettings(Settings { default_output_folder: "/other", ..w.e.settings.clone() }))
+    assert w.draft.options.output_dir == "/other"
 }
 
 test "a record is opened, used again and removed without touching the others" {

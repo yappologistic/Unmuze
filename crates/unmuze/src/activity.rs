@@ -4,15 +4,14 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use rune::{Color, El, Live, LiveText};
-use rusty_glass::material3::state as states;
-use unmuze_link::protocol::{Event, Queue, Status};
+use rune::{El, Live, LiveText};
+use unmuze_link::protocol::{Download, Event, Queue, Status};
 
 use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::{LINE, Look, RIM, corner};
-use crate::type_scale;
-use crate::widgets::{RING, keycap, layer, line};
+use crate::type_scale::{self, figures};
+use crate::widgets::{keycap, line, live_progress, ring_inside, states};
 
 /// How long the last word stays.
 const STAY: Duration = Duration::from_secs(4);
@@ -31,29 +30,44 @@ enum Phase {
     Over { failed: usize },
 }
 
+/// How far something is. It is bound to the screen, so a step of it runs no view.
 #[derive(Debug)]
-pub(crate) struct Activity {
-    phase: Phase,
-    /// The ids that ran since it came. The core keeps a bounded queue, and so is this.
-    batch: HashSet<String>,
-    share: Live<f32>,
-    percent: LiveText,
-    /// How fast it goes and what is left, while there is one download to say it of.
-    speed: LiveText,
-    left: LiveText,
+pub(crate) struct Moves {
+    pub(crate) share: Live<f32>,
+    /// "64%", "2.4 MB/s" and "0:12 left", each for a place of its own.
+    pub(crate) percent: LiveText,
+    pub(crate) speed: LiveText,
+    pub(crate) left: LiveText,
 }
 
-impl Default for Activity {
+impl Default for Moves {
     fn default() -> Self {
         Self {
-            phase: Phase::Away,
-            batch: HashSet::new(),
             share: Live::new(0.0),
             percent: LiveText::new(""),
             speed: LiveText::new(""),
             left: LiveText::new(""),
         }
     }
+}
+
+impl Moves {
+    pub(crate) fn set(&self, fraction: f64, speed: &str, left: &str) {
+        let share = share(fraction);
+        self.share.set(share);
+        self.percent.set(percent(share));
+        self.speed.set(speed);
+        self.left.set(left);
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Activity {
+    phase: Phase,
+    /// The ids in the queue that ran since it came.
+    batch: HashSet<String>,
+    /// All of them together. How fast it goes and what is left is said while there is only one.
+    moves: Moves,
 }
 
 impl Activity {
@@ -70,8 +84,14 @@ impl Activity {
     }
 
     fn queue(&mut self, queue: &Queue) -> Option<Duration> {
-        let active = queue.items.iter().filter(|item| is_active(item.status));
-        self.batch.extend(active.map(|item| item.id.clone()));
+        let before = std::mem::take(&mut self.batch);
+        let of_it = |item: &&Download| is_active(item.status) || before.contains(&item.id);
+        self.batch = queue
+            .items
+            .iter()
+            .filter(of_it)
+            .map(|item| item.id.clone())
+            .collect();
         if queue.active > 0 {
             self.phase = Phase::Running(queue.active);
             let runs = queue.items.iter().find(|item| is_active(item.status));
@@ -109,13 +129,10 @@ impl Activity {
         over
     }
 
-    fn set(&mut self, fraction: f64, speed: &str, left: &str) {
-        let share = share(fraction);
-        self.share.set(share);
-        self.percent.set(percent(share));
+    fn set(&self, fraction: f64, speed: &str, left: &str) {
         let alone = self.phase == Phase::Running(1);
-        self.speed.set(if alone { speed } else { "" });
-        self.left.set(if alone { left } else { "" });
+        let (speed, left) = if alone { (speed, left) } else { ("", "") };
+        self.moves.set(fraction, speed, left);
     }
 
     /// Downloads that wait or run.
@@ -146,6 +163,11 @@ pub(crate) fn is_active(status: Status) -> bool {
     )
 }
 
+/// It has a place among those that work now.
+pub(crate) fn is_running(status: Status) -> bool {
+    status != Status::Waiting && is_active(status)
+}
+
 #[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
 pub(crate) fn share(fraction: f64) -> f32 {
     if fraction.is_finite() {
@@ -155,7 +177,7 @@ pub(crate) fn share(fraction: f64) -> f32 {
     }
 }
 
-pub(crate) fn percent(share: f32) -> String {
+fn percent(share: f32) -> String {
     format!("{:.0}%", share * 100.0)
 }
 
@@ -166,7 +188,7 @@ fn keys(page: Page, side: bool) -> [(&'static str, &'static str); 2] {
         Page::Download => [paste, ("Ctrl L", "Edit the link")],
         Page::Queue => [paste, ("Ctrl 3", "Library")],
         Page::Library => [("Ctrl F", "Search"), paste],
-        Page::Settings | Page::Help if side => [("Ctrl B", "Fold the side"), paste],
+        Page::Settings | Page::Help if side => [("Ctrl B", "Fold the sidebar"), paste],
         Page::Settings | Page::Help => [("Ctrl 1", "Download"), paste],
     }
 }
@@ -184,6 +206,7 @@ pub(crate) fn status(state: &State, look: &Look) -> El {
         });
         // Help has them all, in words that can be read out.
         rune::row()
+            .key("keys")
             .gap(16.0)
             .items_center()
             .a11y_hidden()
@@ -198,7 +221,7 @@ pub(crate) fn status(state: &State, look: &Look) -> El {
         .gap(16.0)
         .items_center()
         .children(running(state, look))
-        .child(rune::el().grow(1.0))
+        .child(rune::el().key("between").grow(1.0))
         .children(keys)
 }
 
@@ -208,28 +231,22 @@ fn running(state: &State, look: &Look) -> Option<El> {
     let words = now.words()?;
     let scheme = &look.scheme;
     let (ink, quiet) = (scheme.on_surface, scheme.on_surface_variant);
-    let desk = look.desk();
     let sign = match now.phase {
         Phase::Over { failed: 0 } => Some((&icons::CIRCLE_CHECK, quiet)),
         Phase::Over { .. } => Some((&icons::CIRCLE_ALERT, scheme.error)),
         Phase::Running(_) | Phase::Away => None,
     };
-    let button = rune::row()
+    let button = states(rune::row(), look, look.desk(), ink);
+    let button = ring_inside(button, look)
         .key("activity")
         .h(24.0)
         .px(11.0)
         .gap(8.0)
         .items_center()
         .radius(corner::SMALL)
-        .fill(desk)
-        .hover_fill(layer(desk, ink, states::HOVER))
-        .press_fill(layer(desk, ink, states::PRESSED))
-        .motion(look.motion.fast_effects)
-        .focus_ring(RING[0], -RING[0], scheme.primary)
         .role("button")
         .label(format!("{words}. Show the queue"))
         .focusable(true)
-        .press_on_return()
         .on_press(|state: &mut State| state.go(Page::Queue))
         .children(sign.map(|(icon, color)| rune::icon(icon, 14.0).color(color)))
         .child(line(words, type_scale::META, ink).a11y_hidden());
@@ -238,57 +255,34 @@ fn running(state: &State, look: &Look) -> Option<El> {
     }
     let fact = |longest: &str, value: &LiveText| {
         rune::text(longest)
-            .font(type_scale::META)
-            .font_features(NUMBERS)
+            .font(figures(type_scale::META))
             .color(quiet)
             .nowrap()
             .a11y_hidden()
             .live_text(value)
     };
+    let moves = &now.moves;
     let facts = (now.count() == 1 && look.width >= RATE).then(|| {
         rune::row()
             .pl(8.0)
             .gap(8.0)
-            .child(fact("888.8 MB/s", &now.speed).key("speed"))
-            .child(fact("88:88:88 left", &now.left))
+            .child(fact("888.8 MB/s", &moves.speed).key("speed"))
+            .child(fact("88:88:88 left", &moves.left))
     });
     Some(
         button
-            .child(track(now, look, scheme.primary))
-            .child(fact("100%", &now.percent))
+            .child(live_progress(look, "All downloads", &moves.share).w(96.0))
+            .child(fact("100%", &moves.percent))
             .children(facts),
     )
-}
-
-/// Numbers of one width, so that they do not dance.
-pub(crate) const NUMBERS: [([u8; 4], u16); 1] = [(*b"tnum", 1)];
-
-/// How far everything is, as a thin bar.
-fn track(now: &Activity, look: &Look, fill: Color) -> El {
-    const HIGH: f32 = 4.0;
-    rune::el()
-        .w(96.0)
-        .h(HIGH)
-        .clip_rounded(HIGH * 0.5)
-        .fill(look.scheme.on_surface.alpha(0.12))
-        .role("progressbar")
-        .label("All downloads")
-        .live_range_value(&now.share)
-        .child(
-            rune::el()
-                .h(HIGH)
-                .w_full()
-                .origin(0.0, 0.5)
-                .live_w_frac(now.share.smooth(look.motion.default_effects))
-                .radius(HIGH * 0.5)
-                .fill(fill),
-        )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use unmuze_link::protocol::{Download, Progress};
+    use unmuze_link::protocol::Progress;
+
+    use crate::keys::{Command, written};
 
     fn queue(items: &[(&str, Status)]) -> Event {
         let items: Vec<Download> = items
@@ -316,7 +310,7 @@ mod tests {
         let two = [("a", Status::Downloading), ("b", Status::Waiting)];
         activity.on_event(&queue(&two));
         assert_eq!(activity.words().as_deref(), Some("2 downloads"));
-        assert_eq!(activity.percent.get().to_string(), "64%");
+        assert_eq!(activity.moves.percent.get().to_string(), "64%");
 
         let done = two.map(|(id, _)| (id, Status::Completed));
         assert_eq!(activity.on_event(&queue(&done)), Some(STAY));
@@ -335,18 +329,31 @@ mod tests {
             total: 0.5,
             ..Progress::default()
         });
+        let speed = |activity: &Activity| {
+            [&activity.moves.speed, &activity.moves.left].map(|fact| fact.get().to_string())
+        };
+        let one = Queue {
+            active: 1,
+            items: vec![Download {
+                status: Status::Downloading,
+                speed: "1.2 MB/s".to_owned(),
+                eta: "0:30 left".to_owned(),
+                ..Download::default()
+            }],
+            ..Queue::default()
+        };
         let mut activity = Activity::default();
-        activity.on_event(&queue(&[("a", Status::Downloading)]));
+        activity.on_event(&Event::Queue(one));
+        assert_eq!(speed(&activity), ["1.2 MB/s", "0:30 left"]);
         activity.on_event(&step);
-        assert_eq!(activity.speed.get().to_string(), "2.4 MB/s");
-        assert_eq!(activity.left.get().to_string(), "0:12 left");
+        assert_eq!(speed(&activity), ["2.4 MB/s", "0:12 left"]);
         activity.on_event(&queue(&[
             ("a", Status::Downloading),
             ("b", Status::Downloading),
         ]));
         activity.on_event(&step);
-        assert_eq!(activity.speed.get().to_string(), "");
-        assert_eq!(activity.percent.get().to_string(), "50%");
+        assert_eq!(speed(&activity), ["", ""]);
+        assert_eq!(activity.moves.percent.get().to_string(), "50%");
     }
 
     #[test]
@@ -366,6 +373,25 @@ mod tests {
         assert_eq!(activity.phase, Phase::Over { failed: 0 });
     }
 
+    /// A person can add to the queue for days without it ever being empty.
+    #[test]
+    fn it_holds_no_more_than_the_queue_does() {
+        let mut activity = Activity::default();
+        for at in 1..500 {
+            let (old, new) = (format!("d{}", at - 1), format!("d{at}"));
+            activity.on_event(&queue(&[
+                (&old, Status::Failed),
+                (&new, Status::Downloading),
+            ]));
+            assert!(activity.batch.len() <= 2, "{at}: {}", activity.batch.len());
+        }
+        activity.on_event(&queue(&[
+            ("d498", Status::Failed),
+            ("d499", Status::Failed),
+        ]));
+        assert_eq!(activity.phase, Phase::Over { failed: 2 });
+    }
+
     #[test]
     fn it_leaves_at_once_when_all_is_cancelled_and_does_not_come_for_what_is_old() {
         let mut activity = Activity::default();
@@ -374,6 +400,28 @@ mod tests {
         activity.on_event(&queue(&[("b", Status::Waiting)]));
         assert_eq!(activity.on_event(&queue(&[("b", Status::Cancelled)])), None);
         assert_eq!(activity.phase, Phase::Away);
+    }
+
+    #[test]
+    fn the_keys_at_the_foot_do_what_stands_beside_them() {
+        for page in Page::ALL {
+            for side in [false, true] {
+                for (keys, does) in keys(page, side) {
+                    let then = match does {
+                        "Paste a link" => None,
+                        "Edit the link" => Some(Command::Link),
+                        "Search" => Some(Command::Search),
+                        "Fold the sidebar" => Some(Command::Names),
+                        name => Page::ALL
+                            .into_iter()
+                            .find(|page| page.name() == name)
+                            .map(Command::Go),
+                    };
+                    assert_eq!(written(keys), then, "{does}");
+                    assert_eq!(then.is_none(), keys == "Ctrl V", "{does}");
+                }
+            }
+        }
     }
 
     #[test]

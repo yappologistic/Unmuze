@@ -2,16 +2,18 @@
 
 use rune::{El, Icon, Key, KeyEvent, TextEdit, Tx};
 use rusty_glass::material3::{Elevation, state as states};
-use unmuze_link::protocol::{Filter, Mode, Msg, Record, Settings};
+use unmuze_link::protocol::{Download, Filter, Mode, Msg, Record, Settings};
 
 use crate::activity;
 use crate::app::{Page, State};
 use crate::icons;
-use crate::keys;
+use crate::keys::{self, Command};
+use crate::navigation::{icon, place_key};
+use crate::screens::queue;
 use crate::screens::settings::Section;
 use crate::theme::Look;
 use crate::type_scale;
-use crate::widgets::{floating, keycap, line, thumbnail};
+use crate::widgets::{LONGEST, floating, keycap, line, thumbnail};
 
 /// The key of the field.
 pub(crate) const FIELD: &str = "palette/field";
@@ -27,38 +29,23 @@ const SEEN: f32 = 8.5;
 const AROUND: f32 = 6.0;
 const CORNER: f32 = 14.0;
 
-/// What is typed, and the row that Return takes.
+/// What is typed, what was found for it, and the row that Return takes. The rows change only with
+/// the words: were they to follow the core, another one could slip under the mark.
 #[derive(Default)]
 pub(crate) struct Palette {
-    edit: TextEdit,
+    pub(crate) edit: TextEdit,
+    found: Vec<Entry>,
     at: usize,
-}
-
-#[cfg(any(test, feature = "snap"))]
-impl Palette {
-    pub(crate) fn typed(words: &str) -> Self {
-        Self {
-            edit: TextEdit::new(words),
-            at: 0,
-        }
-    }
-}
-
-type Change = fn(&mut Settings);
-
-enum Does {
-    Go(Page),
-    LookUp(String),
-    Send(Box<Msg>),
-    Change(Change),
-    /// Looks for these words in the library.
-    Find(String),
+    /// Something had the keyboard before.
+    held: bool,
 }
 
 enum Sign {
     Icon(&'static Icon),
     Picture(String, Mode),
 }
+
+type Does = Box<dyn FnOnce(&mut State, &mut Tx)>;
 
 struct Entry {
     sign: Sign,
@@ -72,52 +59,47 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(icon: &'static Icon, name: impl Into<String>, does: Does) -> Self {
+    fn new(
+        icon: &'static Icon,
+        name: impl Into<String>,
+        also: &'static str,
+        does: impl FnOnce(&mut State, &mut Tx) + 'static,
+    ) -> Self {
         Self {
             sign: Sign::Icon(icon),
             name: name.into(),
             detail: String::new(),
+            also,
+            keys: "",
+            does: Box::new(does),
+        }
+    }
+
+    fn file(record: &Record) -> Self {
+        let id = record.id.clone();
+        // A file that is gone cannot be opened, but its link can be used again.
+        let (detail, does): (_, Does) = if record.missing {
+            let again = |state: &mut State, _: &mut Tx| {
+                state.go(Page::Download);
+                state.send(Msg::UseRecord { id });
+            };
+            ("File is gone", Box::new(again))
+        } else {
+            (&*record.creator, Box::new(tell(Msg::OpenFile { id })))
+        };
+        Self {
+            sign: Sign::Picture(record.thumbnail.clone(), record.mode),
+            name: record.title.clone(),
+            detail: detail.to_owned(),
             also: "",
             keys: "",
             does,
         }
     }
+}
 
-    fn also(mut self, words: &'static str) -> Self {
-        self.also = words;
-        self
-    }
-
-    fn keys(mut self, keys: &'static str) -> Self {
-        self.keys = keys;
-        self
-    }
-
-    fn file(record: &Record) -> Self {
-        // A file that is gone cannot be opened, but its link can be used again.
-        let does = if record.missing {
-            Msg::UseRecord {
-                id: record.id.clone(),
-            }
-        } else {
-            Msg::OpenFile {
-                id: record.id.clone(),
-            }
-        };
-        let detail = if record.missing {
-            "File is gone".to_owned()
-        } else {
-            record.creator.clone()
-        };
-        Self {
-            sign: Sign::Picture(record.thumbnail.clone(), record.mode),
-            name: record.title.clone(),
-            detail,
-            also: "",
-            keys: "",
-            does: Does::Send(Box::new(does)),
-        }
-    }
+fn tell(msg: Msg) -> impl FnOnce(&mut State, &mut Tx) {
+    |state, _| state.send(msg)
 }
 
 /// How well `query` fits: the lower the better, `None` when a word of it is nowhere.
@@ -155,107 +137,81 @@ fn commands(state: &State) -> Vec<Entry> {
     let mut all = Vec::new();
     let draft = &state.core.draft;
     if draft.can_start {
-        all.push(Entry::new(
-            &icons::DOWNLOAD,
-            &*draft.start_label,
-            Does::Send(Box::new(Msg::Start)),
-        ));
+        let name = &*draft.start_label;
+        all.push(Entry::new(&icons::DOWNLOAD, name, "", |state, _| {
+            state.go(Page::Queue);
+            state.send(Msg::Start);
+        }));
     }
     let places = [
-        (&icons::DOWNLOAD, "Ctrl 1", "new paste link"),
-        (&icons::LIST, "Ctrl 2", "running progress"),
-        (&icons::LIBRARY, "Ctrl 3", "saved files history"),
-        (&icons::SETTINGS, "Ctrl ,", "options preferences"),
-        (
-            &icons::CIRCLE_QUESTION_MARK,
-            "Ctrl 5",
-            "keys shortcuts about version",
-        ),
+        ("Ctrl 1", "new paste link"),
+        ("Ctrl 2", "running progress"),
+        ("Ctrl 3", "saved files history"),
+        ("Ctrl ,", "options preferences"),
+        ("Ctrl 5", "keys shortcuts about version"),
     ];
-    for (page, (icon, keys, also)) in Page::ALL.into_iter().zip(places) {
+    for (page, (keys, also)) in Page::ALL.into_iter().zip(places) {
         if page != state.page {
             let name = format!("Go to {}", page.name());
-            all.push(Entry::new(icon, name, Does::Go(page)).also(also).keys(keys));
+            let go = Entry::new(icon(page), name, also, move |state, _| state.go(page));
+            all.push(Entry { keys, ..go });
         }
     }
     let queue = &state.core.queue;
     if queue.active > 0 {
-        all.push(
-            Entry::new(
-                &icons::CIRCLE_X,
-                "Cancel all downloads",
-                Does::Send(Box::new(Msg::CancelAll)),
-            )
-            .also("stop"),
-        );
+        let name = "Cancel all downloads";
+        all.push(Entry::new(&icons::CIRCLE_X, name, "stop", |state, _| {
+            queue::ask_to_stop(state);
+        }));
     }
-    if queue
-        .items
-        .iter()
-        .any(|item| !activity::is_active(item.status))
-    {
-        all.push(
-            Entry::new(
-                &icons::CHECK,
-                "Clear finished downloads",
-                Does::Send(Box::new(Msg::ClearFinished)),
-            )
-            .also("remove queue"),
-        );
+    let ended = |item: &Download| !activity::is_active(item.status);
+    if queue.items.iter().any(ended) {
+        let (name, also) = ("Clear finished downloads", "remove queue");
+        all.push(Entry::new(
+            &icons::CHECK,
+            name,
+            also,
+            tell(Msg::ClearFinished),
+        ));
     }
     if !draft.url.is_empty() {
-        all.push(
-            Entry::new(
-                &icons::X,
-                "Clear the link",
-                Does::Send(Box::new(Msg::ClearDraft)),
-            )
-            .also("new empty"),
-        );
+        let (name, also) = ("Clear the link", "new empty");
+        all.push(Entry::new(&icons::X, name, also, tell(Msg::ClearDraft)));
     }
     if let Some(view) = &state.core.settings {
-        let settings = &view.settings;
-        let themes: [(&str, &str, Change); 3] = [
-            ("light", "Use the light theme", |settings| {
-                "light".clone_into(&mut settings.theme);
-            }),
-            ("dark", "Use the dark theme", |settings| {
-                "dark".clone_into(&mut settings.theme);
-            }),
-            ("system", "Use the theme of the system", |settings| {
-                "system".clone_into(&mut settings.theme);
-            }),
-        ];
-        for (theme, name, change) in themes {
-            if settings.theme != theme {
-                all.push(
-                    Entry::new(&icons::SLIDERS_HORIZONTAL, name, Does::Change(change))
-                        .also("appearance colour color mode"),
-                );
+        let mut change = |name, also, set: fn(&mut Settings, &str), to: &'static str| {
+            let does = move |state: &mut State, _: &mut Tx| state.change(|now| set(now, to));
+            all.push(Entry::new(&icons::SLIDERS_HORIZONTAL, name, also, does));
+        };
+        for (theme, name) in [
+            ("light", "Use the light theme"),
+            ("dark", "Use the dark theme"),
+            ("system", "Use the theme of the system"),
+        ] {
+            if view.settings.theme != theme {
+                let set = |now: &mut Settings, to: &str| to.clone_into(&mut now.theme);
+                change(name, "appearance colour color mode", set, theme);
             }
         }
-        let (name, change): (_, Change) = if settings.appearance.density == "compact" {
-            ("Use comfortable rows", |settings| {
-                "comfortable".clone_into(&mut settings.appearance.density);
-            })
+        let (name, density) = if view.settings.appearance.density == "compact" {
+            ("Use comfortable rows", "comfortable")
         } else {
-            ("Use compact rows", |settings| {
-                "compact".clone_into(&mut settings.appearance.density);
-            })
+            ("Use compact rows", "compact")
         };
-        all.push(
-            Entry::new(&icons::SLIDERS_HORIZONTAL, name, Does::Change(change))
-                .also("appearance density size"),
-        );
+        let set = |now: &mut Settings, to: &str| to.clone_into(&mut now.appearance.density);
+        change(name, "appearance density size", set, density);
     }
-    all.push(
-        Entry::new(
-            &icons::MONITOR_DOWN,
-            "Look for a new version",
-            Does::Send(Box::new(Msg::CheckUpdate)),
-        )
-        .also("update"),
-    );
+    let name = "Look for a new version";
+    all.push(Entry::new(
+        &icons::MONITOR_DOWN,
+        name,
+        "update",
+        |state, tx| {
+            state.go(Page::Settings);
+            state.settings.open(Section::Updates, tx);
+            state.send(Msg::CheckUpdate);
+        },
+    ));
     all
 }
 
@@ -263,13 +219,10 @@ fn commands(state: &State) -> Vec<Entry> {
 fn found(state: &State, query: &str) -> Vec<Entry> {
     let query = query.trim();
     if let Some(link) = keys::link_in(query) {
-        let mut entry = Entry::new(
-            &icons::LINK,
-            "Look up this link",
-            Does::LookUp(link.clone()),
-        );
-        entry.detail = link;
-        return vec![entry];
+        let detail = link.clone();
+        let look = move |state: &mut State, tx: &mut Tx| state.take_link(&link, tx);
+        let entry = Entry::new(&icons::LINK, "Look up this link", "", look);
+        return vec![Entry { detail, ..entry }];
     }
     let commands = commands(state);
     if query.is_empty() {
@@ -293,93 +246,86 @@ fn found(state: &State, query: &str) -> Vec<Entry> {
     ranked.extend(files.map(|(rank, record)| (rank, Entry::file(record))));
     ranked.sort_by_key(|(rank, _)| *rank);
     let mut all: Vec<_> = ranked.into_iter().map(|(_, entry)| entry).collect();
-    if state.core.library.total > 0 {
+    if library.total > 0 {
         let name = format!("Search the library for \u{201c}{query}\u{201d}");
-        all.push(Entry::new(
-            &icons::SEARCH,
-            name,
-            Does::Find(query.to_owned()),
-        ));
+        // In all of it, as it says, and not in what an older filter left.
+        let filter = Filter {
+            query: query.to_owned(),
+            grouping: library.filter.grouping,
+            ..Filter::default()
+        };
+        all.push(Entry::new(&icons::SEARCH, name, "", |state, _| {
+            state.go(Page::Library);
+            state.send(Msg::SetFilter(filter));
+        }));
     }
     all
 }
 
 impl State {
     pub(crate) fn open_palette(&mut self, tx: &mut Tx) {
-        if self.dead.is_some() || self.ask.is_some() {
-            return;
-        }
         self.menu = None;
-        self.palette = Some(Palette::default());
+        self.search("");
+        if let Some(palette) = &mut self.palette {
+            palette.held = tx.focused().is_some();
+        }
         tx.focus_when_shown(FIELD, true);
     }
 
+    /// Opens the palette with `words` in its field.
+    pub(crate) fn search(&mut self, words: &str) {
+        self.palette = Some(Palette {
+            edit: TextEdit::new(words),
+            found: found(self, words),
+            at: 0,
+            held: false,
+        });
+    }
+
     fn take(&mut self, index: usize, tx: &mut Tx) {
-        let Some(palette) = &self.palette else {
+        let Some(mut palette) = self.palette.take() else {
             return;
         };
-        let Some(entry) = found(self, &palette.edit.text).into_iter().nth(index) else {
+        // The core went on since the rows were found. For one that cannot be done any more comes
+        // what can be done now, and nothing else happens.
+        let now = found(self, &palette.edit.text);
+        let same =
+            |row: &Entry, other: &Entry| row.name == other.name && row.detail == other.detail;
+        let row = palette.found.get(index);
+        if !row.is_some_and(|row| now.iter().any(|other| same(row, other))) {
+            (palette.found, palette.at) = (now, 0);
+            self.palette = Some(palette);
+            tx.scroll_into_view(row_key(0));
             return;
-        };
-        self.palette = None;
-        match entry.does {
-            Does::Go(page) => self.go(page),
-            Does::LookUp(link) => self.take_link(&link, tx),
-            Does::Send(msg) => {
-                match *msg {
-                    Msg::Start => self.go(Page::Queue),
-                    Msg::UseRecord { .. } => self.go(Page::Download),
-                    Msg::CheckUpdate => {
-                        self.go(Page::Settings);
-                        self.settings.open(Section::Updates, tx);
-                    }
-                    _ => {}
-                }
-                self.send(*msg);
-            }
-            Does::Change(change) => self.change(change),
-            Does::Find(query) => {
-                // In all of it, as it says, and not in what an older filter left.
-                let filter = Filter {
-                    query,
-                    grouping: self.core.library.filter.grouping,
-                    ..Filter::default()
-                };
-                self.go(Page::Library);
-                self.send(Msg::SetFilter(filter));
-            }
+        }
+        let entry = palette.found.swap_remove(index);
+        let (held, before) = (palette.held, self.page);
+        (entry.does)(self, tx);
+        // What it would go back to went with the old page.
+        if held && self.page != before {
+            tx.focus(place_key(self.page), true);
         }
     }
 
     /// A key while the palette is open. False for what belongs to its field.
     pub(crate) fn palette_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        let Some(palette) = &self.palette else {
+        let Some(palette) = &mut self.palette else {
             return false;
         };
-        let count = found(self, &palette.edit.text).len();
-        let at = palette.at;
-        let to = match event.key {
-            Key::Escape => {
-                self.palette = None;
-                return true;
+        let (count, at) = (palette.found.len(), palette.at);
+        match event.key {
+            Key::Enter => self.take(at, tx),
+            Key::Down | Key::Up if count > 0 => {
+                let step = if event.key == Key::Down { 1 } else { count - 1 };
+                palette.at = (at + step) % count;
+                tx.scroll_into_view(row_key(palette.at));
             }
-            _ if event.is_command('k') => {
-                self.palette = None;
-                return true;
-            }
-            Key::Enter => {
-                self.take(at, tx);
-                return true;
-            }
-            Key::Down if count > 0 => (at + 1) % count,
-            Key::Up if count > 0 => (at + count - 1) % count,
-            // The other places of the window are covered, and their keys rest.
-            _ => return keys::command(event).is_some(),
-        };
-        if let Some(palette) = &mut self.palette {
-            palette.at = to;
+            // The rest is for the field. What the window does by a key rests while it is covered.
+            _ => match keys::command(event) {
+                Some(Command::Close | Command::Palette) => self.palette = None,
+                _ => return false,
+            },
         }
-        tx.scroll_into_view(row_key(to));
         true
     }
 }
@@ -391,7 +337,7 @@ fn row_key(index: usize) -> String {
 /// The palette over the window, if it is open.
 pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
     let palette = state.palette.as_ref()?;
-    let entries = found(state, &palette.edit.text);
+    let entries = &palette.found;
     let width = WIDE.min(look.width - 32.0);
     let top = (look.height * 0.12).clamp(16.0, 120.0);
     #[expect(clippy::cast_precision_loss, reason = "a few rows")]
@@ -399,7 +345,6 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
     let list = (rows * ROW).min(look.height - top - HEAD - 2.0 * AROUND - 16.0);
     let height = HEAD + 1.0 + list + 2.0 * AROUND;
 
-    let surface = look.raised();
     let (ink, quiet) = (look.scheme.on_surface, look.scheme.on_surface_variant);
 
     let field = rune::row()
@@ -412,6 +357,7 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
         .child(
             rune::text_input(&palette.edit, type_scale::BODY_LARGE)
                 .single_line()
+                .max_len(LONGEST)
                 .key(FIELD)
                 .label("Paste a link, or search")
                 .placeholder("Paste a link, or search", quiet)
@@ -419,6 +365,8 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
                 .caret_color(look.scheme.primary)
                 .no_focus_ring()
                 .role("combobox")
+                .expanded(true)
+                .controls("palette/list")
                 .active_descendant(row_key(palette.at))
                 .min_w(0.0)
                 .grow(1.0)
@@ -426,8 +374,10 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
                     &mut state.palette.get_or_insert_with(Palette::default).edit
                 })
                 .on_input_change(|state: &mut State, tx: &mut Tx| {
-                    if let Some(palette) = &mut state.palette {
+                    if let Some(mut palette) = state.palette.take() {
+                        palette.found = found(state, &palette.edit.text);
                         palette.at = 0;
+                        state.palette = Some(palette);
                     }
                     tx.scroll_into_view(row_key(0));
                 }),
@@ -449,9 +399,9 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
     } else {
         rows.children(
             entries
-                .into_iter()
+                .iter()
                 .enumerate()
-                .map(|(index, entry)| row(state, look, index, palette.at, entry)),
+                .map(|(index, entry)| row(state, look, index, index == palette.at, entry)),
         )
     };
     let panel = rune::col()
@@ -459,7 +409,6 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
         .pin(Some((look.width - width) * 0.5), Some(top), None, None)
         .size(width, height)
         .radius(CORNER)
-        .fill(surface)
         .raise()
         .role("dialog")
         .label("Search and commands")
@@ -467,15 +416,13 @@ pub(crate) fn palette(state: &State, look: &Look) -> Option<El> {
         .child(field)
         .child(rune::el().w_full().h(1.0).fill(look.scheme.outline_variant))
         .child(rows);
-    let panel = floating(panel, look, Elevation::Level3);
-    Some(panel)
+    Some(floating(panel, look, Elevation::Level3))
 }
 
-fn row(state: &State, look: &Look, index: usize, at: usize, entry: Entry) -> El {
+fn row(state: &State, look: &Look, index: usize, chosen: bool, entry: &Entry) -> El {
     let surface = look.raised();
     let (ink, quiet) = (look.scheme.on_surface, look.scheme.on_surface_variant);
     let fill = |share: f32| states::layer(surface, ink, share);
-    let chosen = index == at;
     let sign = match &entry.sign {
         Sign::Icon(icon) => rune::icon(icon, 18.0).color(quiet),
         Sign::Picture(url, mode) => thumbnail(state, look, url, [28.0, 28.0], *mode).radius(6.0),
@@ -499,13 +446,13 @@ fn row(state: &State, look: &Look, index: usize, at: usize, entry: Entry) -> El 
         .a11y_selected(chosen)
         .on_press(move |state: &mut State, tx: &mut Tx| state.take(index, tx))
         .child(sign)
-        .child(line(entry.name, type_scale::BODY_MEDIUM, ink).shrink());
+        .child(line(&*entry.name, type_scale::BODY_MEDIUM, ink).shrink());
     if chosen {
         row = row.fill(fill(0.09));
     }
     row = row.child(rune::row().grow(1.0));
     if !entry.detail.is_empty() {
-        row = row.child(line(entry.detail, type_scale::BODY_SMALL, quiet).max_w(200.0));
+        row = row.child(line(&*entry.detail, type_scale::BODY_SMALL, quiet).max_w(200.0));
     }
     if !entry.keys.is_empty() {
         row = row.child(keycap(look, entry.keys));
@@ -628,6 +575,22 @@ mod tests {
             theme.clone_into(&mut view.settings.theme);
             crate::scenes::put(&mut state, unmuze_link::protocol::Event::Settings(view));
             assert!(!has(&state, name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_keys_beside_a_page_go_there() {
+        for page in Page::ALL {
+            let mut state = full();
+            state.page = page;
+            for entry in commands(&state) {
+                let to = entry.name.strip_prefix("Go to ");
+                if let Some(to) = to.and_then(|to| Page::ALL.into_iter().find(|p| p.name() == to)) {
+                    assert_eq!(keys::written(entry.keys), Some(Command::Go(to)));
+                } else {
+                    assert_eq!(entry.keys, "", "{}", entry.name);
+                }
+            }
         }
     }
 

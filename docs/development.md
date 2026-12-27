@@ -19,13 +19,14 @@
 
 ```sh
 cargo xtask run          # build both programs and start the app
-cargo xtask check        # what CI checks: `lint`, then `test`
+cargo xtask check        # what a change must pass: `lint`, then `test`
 cargo xtask core         # only the core, put beside the app in target/debug
 cargo xtask              # all tasks
 ```
 
 The app looks for the core beside itself, so `cargo run` alone works once `cargo xtask core` has run.
-Set `XDG_DATA_HOME` on Linux to keep your real settings out of it.
+Set `XDG_DATA_HOME` on Linux, or `APPDATA` on Windows, to another folder to keep your real settings out
+of it. Without that, and with an installed Unmuze open, only that one comes to the front.
 
 In `core/`, Blood's own commands work as usual: `blood check`, `blood lint`, `blood test`. Some of the
 core's tests start the built program with a stand-in for yt-dlp and FFmpeg; `cargo xtask test` builds
@@ -53,13 +54,18 @@ the two programs. The setup, the MSI and the ZIP are put together from them on L
 cargo xtask package windows-installers <folder with both programs>
 ```
 
-`packaging/<system>/test` installs the finished packages, updates from 0.5.3 and starts the app.
+`packaging/<system>/test` installs the finished packages, over older versions on Linux and Windows,
+and starts the app.
 [Releasing](releasing.md) has the rest.
 
 ## Dependencies
 
 Each one needs a reason, and only the features that are used. Versions live in the root `Cargo.toml`.
-Rune and Rusty Glass are pinned to a commit; Rusty Glass names the same Rune commit, so the two move
-together. After a change, `cargo xtask notices` writes `THIRD_PARTY_NOTICES.md` again.
+Rune and Rusty Glass are pinned to a commit. Rusty Glass names the same Rune commit, so the two move
+together. Rune has its own manifest, `crates/rune/Cargo.toml`, with the list of its parts that the app
+uses. A part that is missing there often still compiles and then does nothing, so try what needs it.
+Rune's own debug checks need its developer tools, so those are in a debug build and in no package.
+
+After a change, `cargo xtask notices` writes `THIRD_PARTY_NOTICES.md` again.
 
 yt-dlp and FFmpeg are pinned in `core/tool_rules.blood`, with a size and a SHA-256 for each system.

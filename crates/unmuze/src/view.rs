@@ -9,21 +9,22 @@ use crate::app::{Dead, Page, State};
 use crate::backdrop::backdrop;
 use crate::icons;
 use crate::keys::{self, Command};
-use crate::navigation::{hint, navigation};
+use crate::navigation::{hint, navigation, place_key};
 use crate::palette::palette;
 use crate::screens;
 use crate::theme::{self, Around, LINE, Look, RIM, corner};
 use crate::title::title;
 use crate::type_scale;
-use crate::widgets::{self, Button, EDGE, Kind, floating, line, words};
+use crate::widgets::{self, EDGE, Kind, floating, line, over_all, places_below, words};
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let zoom = theme::zoom(state.scale());
+    let zoom = theme::share(state.scale(), 80, 150);
     cx.zoom(zoom);
     let look = &*state.look_around(&Around::of(cx));
     let scheme = &look.scheme;
     state.glass.set_env(look.env);
     cx.reduced_motion(look.env.reduced_motion);
+    cx.press_on_return();
     cx.focus_ring(widgets::RING[0], widgets::RING[1], scheme.primary);
     let ink = scheme.inverse_on_surface;
     cx.help_look(
@@ -39,11 +40,11 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     );
 
     let page = match state.page {
-        Page::Download => screens::download::view(state, cx),
-        Page::Queue => screens::queue::view(state, cx),
-        Page::Library => screens::library::view(state, cx),
-        Page::Settings => screens::settings::view(state, cx),
-        Page::Help => screens::help::view(state, cx),
+        Page::Download => screens::download::view(state, look),
+        Page::Queue => screens::queue::view(state, look),
+        Page::Library => screens::library::view(state, look),
+        Page::Settings => screens::settings::view(state, look),
+        Page::Help => screens::help::view(state, look),
     };
     rune::el()
         .key("window")
@@ -68,7 +69,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
             state
                 .ask
                 .as_ref()
-                .map(|ask| widgets::ask(look, ask, cx.layout(&state.ask_from))),
+                .map(|ask| widgets::ask(look, ask, cx.layout(&ask.from))),
         )
 }
 
@@ -77,7 +78,8 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
 fn sheet(state: &State, look: &Look, page: El) -> El {
     let [x, y, width, height] = look.page();
     let edge = look.env.increased_contrast.then(|| {
-        whole("edge")
+        over_all(rune::row())
+            .key("edge")
             .radius(corner::SHEET)
             .border(1.0, look.hairline())
             .inert()
@@ -90,36 +92,26 @@ fn sheet(state: &State, look: &Look, page: El) -> El {
         .fill(look.sheet())
         .children(backdrop(state, look))
         .child(
-            whole(&state.page.key())
+            over_all(rune::row())
+                .key(state.page.key())
                 .transition(Transition::none())
                 .child(page),
         )
         .children(edge)
 }
 
-/// A layer over the whole window.
-fn whole(key: &str) -> El {
-    rune::row()
-        .key(key.to_owned())
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-}
-
 /// The last message, over the end of the page
 /// (<https://m3.material.io/components/snackbar>).
 fn message(state: &State, look: &Look) -> El {
-    let below = if look.has_rail() {
-        0.0
-    } else {
-        look.bar() + EDGE
-    };
     let [x, _, _, _] = look.page();
     // The region is there before a message is, or a screen reader would miss the first.
     rune::row()
+        .key("messages")
         .pin(
             Some(x),
             None,
             Some(RIM),
-            Some(LINE + below + state.foot.get() + EDGE),
+            Some(LINE + places_below(look) + state.foot.get() + EDGE),
         )
         .justify_center()
         .role("status")
@@ -137,21 +129,16 @@ fn snackbar(state: &State, look: &Look) -> El {
         text.push_str(&notice.suggestion);
     }
     let button = |key: &str, label: &str, ink: Color| {
-        rune::row()
+        widgets::states(rune::row(), look, fill, ink)
             .key(format!("message/{key}"))
             .h(40.0)
             .min_w(40.0)
             .center()
             .radius(20.0)
-            .fill(fill)
-            .hover_fill(states::layer(fill, ink, states::HOVER))
-            .press_fill(states::layer(fill, ink, states::PRESSED))
-            .motion(look.motion.fast_effects)
             .focus_ring(widgets::RING[0], -widgets::RING[0], ink)
             .role("button")
             .label(label)
             .focusable(true)
-            .press_on_return()
     };
     let action = |label: &str| {
         let ink = scheme.inverse_primary;
@@ -159,7 +146,7 @@ fn snackbar(state: &State, look: &Look) -> El {
             .px(12.0)
             .child(line(label, type_scale::LABEL_LARGE, ink))
     };
-    let first = if state.can_undo() {
+    let first = if state.offers_undo {
         Some(action("Undo").on_press(State::undo))
     } else {
         notice.action.clone().map(|what| {
@@ -188,6 +175,8 @@ fn snackbar(state: &State, look: &Look) -> El {
         .raise()
         .transition(Transition::opacity().combined(Transition::offset(0.0, 16.0)))
         .motion(look.motion.fast_spatial)
+        .on_hover_change(State::hold_notice)
+        .on_focus_within_change(State::hold_notice)
         .child(
             words(text, type_scale::BODY_MEDIUM, ink)
                 .max_lines(2)
@@ -245,14 +234,13 @@ fn dropping(look: &Look) -> El {
 
 /// The core is gone, and with it everything that works. One way on.
 fn stopped(look: &Look, dead: &Dead) -> El {
-    const TITLE: &str = "Unmuze stopped working";
+    const TITLE: &str = "Unmuze is not working";
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
-    let again = Button::new(look, "stopped/again", "Start again")
-        .kind(Kind::Filled)
+    let again = Kind::Filled
+        .button(look, "stopped/again", "Start again")
         .icon(&icons::ROTATE_CCW)
         .on_press(State::restart)
-        .el()
         .autofocus();
     let detail = (!dead.detail.is_empty()).then(|| {
         words(&*dead.detail, type_scale::BODY_SMALL, quiet)
@@ -274,7 +262,8 @@ fn stopped(look: &Look, dead: &Dead) -> El {
         .children(detail)
         .child(rune::row().w_full().mt(12.0).justify_end().child(again));
     let panel = floating(panel, look, Elevation::Level3);
-    whole("stopped/scrim")
+    over_all(rune::row())
+        .key("stopped/scrim")
         .pl(2.0 * look.aside())
         .center()
         .fill(scheme.scrim.alpha(states::SCRIM))
@@ -292,16 +281,16 @@ pub(crate) fn key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match keys::command(event) {
         Some(Command::Palette) => state.open_palette(tx),
-        Some(Command::Go(page)) => state.go(page),
+        Some(Command::Go(page)) => state.go_by_key(page, tx),
         Some(Command::Search) => {
-            state.go(Page::Library);
+            state.go_by_key(Page::Library, tx);
             // An empty library has nothing to search, and no field.
             if state.core.library.total > 0 {
                 tx.focus_when_shown(screens::library::SEARCH, true);
             }
         }
         Some(Command::Link) => {
-            state.go(Page::Download);
+            state.go_by_key(Page::Download, tx);
             tx.focus_when_shown(screens::download::LINK, true);
         }
         Some(Command::Names) => {
@@ -318,16 +307,21 @@ pub(crate) fn key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 impl State {
+    /// Goes to a page, and takes the keyboard along: what had it goes with the old one. Where
+    /// nothing had it, the arrows are left to scroll.
+    fn go_by_key(&mut self, page: Page, tx: &mut Tx) {
+        if page != self.page && tx.focused().is_some() {
+            tx.focus(place_key(page), true);
+        }
+        self.go(page);
+    }
+
     /// Text that was pasted or dropped on the window, and not into a field.
     pub(crate) fn take_link(&mut self, text: &str, tx: &mut Tx) {
-        if self.dead.is_some() || self.ask.is_some() {
-            return;
-        }
         let Some(link) = keys::link_in(text) else {
-            self.say("There is no link in that.", tx);
+            self.say("There is no link in this text.", tx);
             return;
         };
-        self.dropping = false;
         self.palette = None;
         self.go(Page::Download);
         self.pages.put_link(&link);

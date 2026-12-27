@@ -55,9 +55,10 @@ pub(super) fn package(root: &Path) -> Result {
         .arg("Unmuze.app"))?;
 
     run(cmd("ln", &stage).args(["-s", "/Applications", "Applications"]))?;
+    // ULMO is the smallest of the formats, and every macOS since 10.15 opens it.
     run(cmd("hdiutil", root)
         .args([
-            "create", "-quiet", "-fs", "HFS+", "-format", "ULFO", "-volname", "Unmuze",
+            "create", "-quiet", "-fs", "HFS+", "-format", "ULMO", "-volname", "Unmuze",
         ])
         .arg("-srcfolder")
         .arg(&stage)

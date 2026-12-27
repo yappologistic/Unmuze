@@ -25,7 +25,7 @@ what a person did. So the rules can be tested without a window, and the window w
 **The core has no network.** `core/package.blood` lists what the program may use, and the compiler
 refuses the rest. When the core needs a tool, the list of releases, or the target of a short link, it
 asks the window. The window fetches exactly that over HTTPS; the core or the signature check says
-whether what came is what was wanted.
+whether what came is what was wanted. By itself the window only fetches the covers it shows.
 
 yt-dlp does reach the network, since that is its work. It is a program of its own, started by the core
 with a fixed set of arguments.
@@ -40,16 +40,18 @@ with a fixed set of arguments.
 | `crates/unmuze/` | the window: pages, widgets, theme, keys |
 | `crates/unmuze-link/` | the protocol's types, and the core as a child process |
 | `crates/unmuze-host/` | what only the window may do: HTTPS, signatures, updates, the system |
+| `crates/rune/` | the list of what the app uses of Rune, the framework under the window |
 | `xtask/` | the repository's own tasks: checks, packages, releases |
 | `packaging/` | what the packages are made from, and tests that install them |
 
 ## The protocol
 
 `crates/unmuze-link/src/protocol.rs` is where the messages are described; `core/protocol.blood` has the
-same types in the same order. The window opens with `Hello`, which says where the folders are and how
-this copy was installed. The core answers `Ready` and then sends each section of its state, whole,
-whenever it changed: `Draft` (the link and how to save it), `Queue`, `Library`, `Settings`, `Tools`
-and `Update`. Only the steps of a running download travel alone, as `Progress`.
+same types in the same order, and `core/wire.blood` reads the messages. The window opens with `Hello`,
+which says where the folders are and how this copy was installed. The core answers `Ready` and then
+sends each section of its state, whole, whenever it changed: `Draft` (the link and how to save it),
+`Queue`, `Library`, `Settings`, `Tools` and `Update`. Only the steps of a running download travel
+alone, as `Progress`, and what a person should hear of once, as `Notice`.
 
 `Host` goes both ways. The core asks the window for something with a number, and the answer carries
 that number.
@@ -67,8 +69,14 @@ one for files, one for looking up links, three for downloads and one for tools. 
 flag that each job looks at many times a second; the program it runs is ended with everything it
 started.
 
-The other files are rules without side effects: `links`, `formats`, `names`, `media`, `ytdlp`,
-`settings`, `history`, `queue_rules`, `tool_rules` and `update_rules`, each with its tests beside it.
+A download of one item starts from what its look-up found, so the site is asked once. When that has
+expired, it starts from the link. Each program gets a folder of its own for temporary files, which
+only this person can read and which goes with it. What the look-up found lies in there.
+
+Rules without side effects are in files of their own: `links`, `draft`, `media`, `formats`, `quality`,
+`names`, `words`, `ytdlp`, `settings`, `history`, `queue_rules`, `tool_rules` and `update_rules`, each
+with its tests beside it. `queue`, `tools`, `update` and `host` are parts of the engine; `disk` and
+`process` are what the jobs use.
 
 ## Inside the window
 
@@ -85,11 +93,23 @@ person can choose more colour in the settings.
 
 If the core dies, the window says so, shows its last words and offers to start it again.
 
+There is one window for each data folder: a second start brings the first window to the front. When
+the window closes it hides at once, and ends when its core has written everything. No core starts
+without the lock on the file `in-use` in that folder. When the first window hangs, the second one says
+that the folder is taken, and can try again.
+
 ## Files
 
-Everything is in one folder, whose place [depends on the system](docs/troubleshooting.md#the-data-folder).
+The core keeps everything in one folder, whose place and content
+[depend on the system](docs/troubleshooting.md#the-data-folder). The window keeps one small file by
+itself, with the place and size it had.
+
 Files are written beside the old one and then moved over it, so a crash leaves one or the other, never
 half of both. A damaged file is set aside, and a missing or strange value gets its default.
+`queue.json`, the downloads that did not finish, is written five seconds after they change and on the
+way out. The next run removes it before it starts the first of them, so that one that brings the core
+down does it once. Without a library it is not written, and nothing is added to
+`history.json`.
 
 Downloads are made in a hidden folder inside the target folder and moved out when they are complete. A
 name that is taken gets a number.
@@ -97,8 +117,8 @@ name that is taken gets a number.
 ## Updates
 
 The core reads `latest.json` and picks the file for this copy. How a copy was installed is known from
-`install-kind`, a file with one word that each package puts beside the programs; a copy without it never
-updates itself. The window downloads the file, checks its signature, and hands it to the system's
+`install-kind`, a file with one word that the Linux packages, the setup and the MSI put beside the
+programs. A Mac app is known by its folder. Any other copy never updates itself. The window downloads the file, checks its signature, and hands it to the system's
 installer or puts it in place.
 
 ## Sizes that are bounded

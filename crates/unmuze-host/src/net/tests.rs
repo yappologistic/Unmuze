@@ -48,7 +48,9 @@ impl Server {
             )
             .unwrap();
         let config = Arc::new(config);
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        // On the address that a client tries first. On Windows that is `::1`, and there a refusal
+        // takes longer than the short limits of these tests.
+        let listener = TcpListener::bind("localhost:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let (tell, asked) = channel();
         let reply = Arc::new(reply);
@@ -185,6 +187,23 @@ fn progress_comes_at_most_ten_times_a_second() {
     fs::remove_file(dest).unwrap();
 }
 
+/// Reading the certificates of the system takes longer than all else in a short request, so it
+/// happens once. What a server gives for a quicker return is kept in the same place, so one that
+/// knows the client again shows that no request set up its own.
+#[test]
+fn every_kind_of_request_uses_the_same_certificates() {
+    let server = Server::start(|_, tls| {
+        let again = tls.conn.handshake_kind() == Some(rustls::HandshakeKind::Resumed);
+        body(tls, "200 OK", "", if again { b"again" } else { b"first" })
+    });
+    let first = server.client.redirect(&server.url("/"), &Cancel::default());
+    assert_eq!(first, Ok(None));
+    assert_eq!(server.text("/", 5).unwrap().body, "again");
+    let dest = dest("again");
+    assert_eq!(server.file("/", &dest, 5).unwrap().sha256, sum(b"again"));
+    fs::remove_file(dest).unwrap();
+}
+
 /// Every way a body can go wrong ends in words, and with no file.
 #[test]
 fn a_damaged_download_leaves_no_file() {
@@ -199,7 +218,8 @@ fn a_damaged_download_leaves_no_file() {
                 "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100\r\nabc"
             )
         }
-        "/said-too-big" => body(tls, "200 OK", "", &[1; 1001]),
+        // It is not waited for.
+        "/said-too-big" => write!(tls, "HTTP/1.1 200 OK\r\nContent-Length: 1001\r\n\r\n"),
         "/is-too-big" => {
             write!(tls, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")?;
             for _ in 0..11 {
@@ -253,16 +273,18 @@ fn a_header_without_an_end_is_refused() {
 
 #[test]
 fn cancel_ends_a_waiting_fetch_at_once() {
-    let server = Server::start(|_, tls| {
+    let (hung_up, ended) = channel();
+    let server = Server::start(move |_, tls| {
         write!(tls, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc")?;
         tls.flush()?;
-        thread::sleep(Duration::from_secs(20));
+        // Until the client hangs up, which is at once and not when it is tired of waiting.
+        let _ = tls.read(&mut [0]);
+        let _ = hung_up.send(());
         Ok(())
     });
     // Longer than the test may take, so only the cancel can end it.
-    let config = server.client.agent.config();
-    let tls = config.tls_config().root_certs().clone();
-    let client = Client::build(tls, None, CONNECT, Duration::from_secs(20));
+    let roots = RootCerts::from(server.roots.clone());
+    let client = Client::build(roots, None, CONNECT, Duration::from_secs(20));
     let (dest, url, cancel) = (dest("cancel"), server.url("/"), Cancel::default());
     let begin = Instant::now();
     let error = thread::scope(|scope| {
@@ -273,6 +295,7 @@ fn cancel_ends_a_waiting_fetch_at_once() {
         fetch.join().unwrap().unwrap_err()
     });
     assert_eq!(error, "Stopped.");
+    ended.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(begin.elapsed() < Duration::from_secs(5));
     assert!(!dest.exists());
 
@@ -296,6 +319,118 @@ fn cancel_ends_a_fast_fetch_that_is_ahead_of_the_disk() {
         .fetch_file(&url, &dest, 1_000_000, &cancel, &mut slow_disk);
     assert_eq!(fetch.unwrap_err(), "Stopped.");
     assert!(!dest.exists());
+}
+
+/// Whoever waits is woken by the cancel itself. Nothing else ends a connection that is being made.
+#[test]
+fn cancel_wakes_whoever_waits() {
+    let (wake, steps) = sync_channel(AHEAD);
+    let client = Client::build(RootCerts::from(Vec::new()), None, CONNECT, CONNECT);
+    let agent = client.pictures;
+    let cancel = Cancel::default();
+    assert!(cancel.watch(Fetch { agent, wake }));
+    cancel.cancel();
+    assert!(matches!(steps.try_recv(), Ok(Err(_))));
+}
+
+/// Never silent for long, and never done.
+#[test]
+fn a_server_that_drips_holds_nobody() {
+    let server = Server::start(|path, tls| {
+        write!(tls, "HTTP/1.1 200 OK\r\nConnection: close\r\n")?;
+        write!(tls, "{}", if path == "/body" { "\r\n" } else { "X-Head: " })?;
+        for _ in 0..100 {
+            tls.write_all(b"x")?;
+            tls.flush()?;
+            thread::sleep(STALL / 4);
+        }
+        Ok(())
+    });
+    let begin = Instant::now();
+    let error = server.text("/body", 1000).unwrap_err();
+    assert!(error.contains("stopped answering"), "{error}");
+    let error = server.file("/head", &dest("drips"), 1000).unwrap_err();
+    assert!(error.contains("stopped answering"), "{error}");
+    // Each would last ten seconds.
+    assert!(begin.elapsed() < Duration::from_secs(8));
+}
+
+#[test]
+fn the_other_family_comes_after_the_first_address() {
+    let at = |addrs: &str| -> Vec<SocketAddr> {
+        let addrs = addrs.split(' ').filter(|addr| !addr.is_empty());
+        addrs.map(|addr| addr.parse().unwrap()).collect()
+    };
+    let turns = |addrs: &str| turns(&at(addrs)).map(|(first, rest)| (vec![first], rest));
+    let four = "1.1.1.1:443 1.1.1.2:443";
+    let six = "[2606::1]:443 [2606::2]:443";
+    assert_eq!(
+        turns(&format!("{six} {four}")),
+        Some((
+            at("[2606::1]:443"),
+            at(&format!("{four} [2606::2]:443 [2606::1]:443"))
+        ))
+    );
+    assert_eq!(
+        turns(four),
+        Some((at("1.1.1.1:443"), at("1.1.1.2:443 1.1.1.1:443")))
+    );
+    assert_eq!(turns("1.1.1.1:443"), None);
+    assert_eq!(turns(""), None);
+}
+
+/// Gives these addresses for every name.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct Leads(Vec<SocketAddr>);
+
+#[cfg(target_os = "linux")]
+impl ureq::unversioned::resolver::Resolver for Leads {
+    fn resolve(
+        &self,
+        _: &Uri,
+        _: &Config,
+        _: NextTimeout,
+    ) -> std::result::Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let mut all = self.empty();
+        for addr in &self.0 {
+            all.push(*addr);
+        }
+        Ok(all)
+    }
+}
+
+/// An address that loses all that is sent to it, as broken IPv6 does.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_address_that_never_answers_costs_a_second() {
+    use std::os::fd::AsRawFd;
+
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    #[expect(
+        unsafe_code,
+        reason = "the standard library has no word for a full queue"
+    )]
+    // SAFETY: the socket is open and listens already. Only the length of its queue changes.
+    let shorter = unsafe { libc::listen(silent.as_raw_fd(), 0) };
+    assert_eq!(shorter, 0);
+    let lost = silent.local_addr().unwrap();
+    let wait = Duration::from_millis(100);
+    let _full: Vec<TcpStream> =
+        std::iter::from_fn(|| TcpStream::connect_timeout(&lost, wait).ok()).collect();
+
+    let server = Server::start(|_, tls| body(tls, "200 OK", "", b"hello"));
+    let there = std::net::ToSocketAddrs::to_socket_addrs(&("localhost", server.port));
+    let there = there.unwrap().next().unwrap();
+    let roots = RootCerts::from(server.roots.clone());
+    let client = Client::build(roots, None, CONNECT, CONNECT);
+    for (addrs, longest) in [(vec![there, lost], 900), (vec![lost, there], 5000)] {
+        let agent = Agent::with_parts(client.texts.clone(), client.connector.clone(), Leads(addrs));
+        let begin = Instant::now();
+        let (status, _) = small(agent, &server.url("/"), 10, &Cancel::default()).unwrap();
+        assert_eq!(status, 200);
+        assert!(begin.elapsed() < Duration::from_millis(longest));
+    }
 }
 
 /// Accepts and never answers: neither the handshake nor anything else gets anywhere.
@@ -424,7 +559,7 @@ fn proxy(to: u16) -> (u16, Receiver<String>) {
             request.read_line(&mut line).unwrap();
             let _ = tell.send(line.split(' ').nth(1).unwrap().to_owned());
             while request.read_line(&mut line).unwrap() > 2 {}
-            let mut far = TcpStream::connect(("127.0.0.1", to)).unwrap();
+            let mut far = TcpStream::connect(("localhost", to)).unwrap();
             near.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
             let (mut from, mut into) = (far.try_clone().unwrap(), near.try_clone().unwrap());
             thread::spawn(move || io::copy(&mut from, &mut into));
@@ -449,7 +584,7 @@ fn a_picture_comes_from_the_internet_or_not_at_all() {
     let (port, asked) = proxy(server.port);
     let through = Proxy::new(&format!("http://127.0.0.1:{port}")).unwrap();
     let roots = RootCerts::from(server.roots.clone());
-    let client = Client::build(roots, Some(through), STALL, STALL);
+    let client = Client::build(roots, Some(&through), STALL, STALL);
     let fetch = |path: &str| client.fetch_bytes(&format!("https://pictures.test{path}"), 10);
     assert_eq!(fetch("/").unwrap(), b"picture");
     for path in ["/to-localhost", "/to-router", "/error"] {
@@ -464,13 +599,8 @@ fn the_public_internet_is_known_by_its_addresses() {
         "a.b",
         "i.ytimg.com",
         "a.b.",
-        "1.1.1.1",
-        "100.63.0.1",
-        "172.32.0.1",
         "198.18.0.7",
         "[2606:4700::1111]",
-        "::ffff:1.1.1.1",
-        "64:ff9b::1.1.1.1",
     ] {
         assert!(is_public_name(public), "{public}");
     }
@@ -484,25 +614,149 @@ fn the_public_internet_is_known_by_its_addresses() {
         "2130706433",
         "0x7f.1",
         "127.1",
-        "127.0.0.1",
-        "0.0.0.0",
-        "10.0.0.1",
-        "172.16.0.1",
-        "192.168.1.1",
-        "169.254.169.254",
-        "100.64.0.1",
-        "224.0.0.1",
-        "255.255.255.255",
         "[::1]",
         "::",
         "fe80::1",
         "fd00::1",
         "ff02::1",
-        "::ffff:127.0.0.1",
-        "64:ff9b::10.0.0.1",
     ] {
         assert!(!is_public_name(private), "{private}");
     }
+}
+
+/// A name is not enough: it may lead home, and one of its addresses is one too many.
+#[test]
+fn a_public_name_that_leads_home_is_refused() {
+    let uri = Uri::from_static("https://a.b/c");
+    let at = |addrs: &[&str]| -> Vec<SocketAddr> {
+        addrs.iter().map(|addr| addr.parse().unwrap()).collect()
+    };
+    assert!(is_outside(
+        &uri,
+        &at(&["1.1.1.1:443", "[2606:4700::1]:443"])
+    ));
+    assert!(!is_outside(&uri, &at(&["1.1.1.1:443", "192.168.1.1:443"])));
+    assert!(!is_outside(&uri, &at(&["[::1]:443"])));
+    assert!(!is_outside(
+        &Uri::from_static("https://localhost/"),
+        &at(&["1.1.1.1:443"])
+    ));
+}
+
+/// Random addresses against the list of the special ones, written down a second time as IANA does:
+/// <https://www.iana.org/assignments/iana-ipv4-special-registry>
+#[test]
+fn no_address_of_a_private_network_is_public() {
+    let special = [
+        ([0, 0, 0, 0], 8),
+        ([10, 0, 0, 0], 8),
+        ([100, 64, 0, 0], 10),
+        ([127, 0, 0, 0], 8),
+        ([169, 254, 0, 0], 16),
+        ([172, 16, 0, 0], 12),
+        ([192, 168, 0, 0], 16),
+        ([224, 0, 0, 0], 4),
+        ([240, 0, 0, 0], 4),
+    ];
+    let mut random = random();
+    let check = |bits: u32| {
+        let inside = |(start, length): &([u8; 4], u32)| {
+            (bits ^ u32::from_be_bytes(*start)) >> (32 - length) == 0
+        };
+        let public = !special.iter().any(inside);
+        let four = Ipv4Addr::from(bits);
+        let [a, b, c, d] = four.octets();
+        assert_eq!(is_public(four.into()), public, "{four}");
+        for host in [
+            format!("{four}"),
+            format!("[::ffff:{four}]"),
+            format!("[64:ff9b::{a:02x}{b:02x}:{c:02x}{d:02x}]"),
+            format!("[2002:{a:02x}{b:02x}:{c:02x}{d:02x}::1]"),
+        ] {
+            assert_eq!(is_public_name(&host), public, "{host}");
+        }
+    };
+    for (start, length) in special {
+        // The first and the last address inside, and their neighbours outside.
+        let first = u32::from_be_bytes(start);
+        let last = first | u32::MAX >> length;
+        for bits in [first, last, first.wrapping_sub(1), last.wrapping_add(1)] {
+            check(bits);
+        }
+        for _ in 0..200 {
+            check(first | low(random()) >> length);
+        }
+    }
+    for _ in 0..2000 {
+        check(low(random()));
+    }
+}
+
+/// Numbers that look random and are the same every time.
+fn random() -> impl FnMut() -> u64 {
+    let mut state = 0x9e37_79b9_u64;
+    move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    }
+}
+
+fn low(number: u64) -> u32 {
+    u32::try_from(number & 0xffff_ffff).unwrap()
+}
+
+/// Whatever a server sends as an answer ends in a result: text no longer than allowed, or words.
+#[test]
+fn nonsense_from_a_server_ends_in_words() {
+    const PIECES: [&[u8]; 14] = [
+        b"HTTP/1.1 200 OK\r\n",
+        b"HTTP/1.1 302 Found\r\n",
+        b"HTTP/1.1 100 Continue\r\n\r\n",
+        b"HTTP/9.9 abc\r\n",
+        b"Content-Length: 5\r\n",
+        b"Content-Length: 18446744073709551615\r\n",
+        b"Content-Length: -1\r\n",
+        b"Transfer-Encoding: chunked\r\n",
+        b"Location: //\r\n",
+        b"Location: \xff\xfe\r\n",
+        b"\r\n",
+        b"5\r\nhello\r\n",
+        b"ffffffffffffffff\r\n",
+        b"\0\xff: \n",
+    ];
+    let server = Server::start(|path, tls| {
+        let mut state: usize = path.trim_start_matches('/').parse().unwrap();
+        while state > 0 {
+            tls.write_all(PIECES[state % PIECES.len()])?;
+            state /= PIECES.len();
+        }
+        Ok(())
+    });
+    let (mut random, mut good) = (random(), 0);
+    for _ in 0..100 {
+        // A head that can be read, most often: a status, a header and the empty line.
+        let digits = [
+            random() % 3,
+            3 + random() % 6,
+            10,
+            random() % 14,
+            random() % 14,
+        ];
+        let number = digits.iter().rev().fold(0, |all, digit| all * 14 + digit);
+        match server.text(&format!("/{number}"), 8) {
+            Ok(text) => {
+                assert!(text.body.len() <= 8);
+                good += 1;
+            }
+            Err(words) => assert!(words.contains("localhost"), "{number}: {words}"),
+        }
+        let _ = server
+            .client
+            .redirect(&server.url(&format!("/{number}")), &Cancel::default());
+    }
+    assert!(good > 0);
 }
 
 #[test]
@@ -547,6 +801,8 @@ fn every_failure_has_its_words() {
             io(ErrorKind::NetworkUnreachable),
             "a.b could not be reached",
         ),
+        (io(ErrorKind::NetworkDown), "a.b could not be reached"),
+        (io(ErrorKind::AddrNotAvailable), "a.b could not be reached"),
         (Error::Timeout(Timeout::Global), "a.b stopped answering"),
         (io(ErrorKind::TimedOut), "a.b stopped answering"),
         (Error::LargeResponseHeader(9, 1), "makes no sense"),
@@ -586,7 +842,7 @@ impl Write for FullDisk {
 fn a_full_disk_is_named() {
     let mut disk = FullDisk { room: 100_000 };
     let next = || Ok(Some(vec![1; 30_000]));
-    let error = copy(next, &mut disk, "https://a/", (0, u64::MAX), &mut |_, _| ()).unwrap_err();
+    let error = copy(next, &mut disk, &mut |_| ()).unwrap_err();
     assert!(error.contains("disk is full"), "{error}");
 }
 
@@ -607,6 +863,8 @@ fn locations_resolve_like_in_a_browser() {
         ("https://a.b/", "HTTPS://c.d", "HTTPS://c.d"),
         ("https://a.b/c", "d?e=f:g", "https://a.b/d?e=f:g"),
         ("https://a.b/c", "intent:x", "intent:x"),
+        ("https://a.b/c/d?e", "?f", "https://a.b/c/d?f"),
+        ("https://a.b", "?f", "https://a.b/?f"),
     ] {
         assert_eq!(resolve(base, to), end, "{base} {to}");
     }
@@ -617,6 +875,7 @@ fn hosts_are_short() {
     for (url, name) in [
         ("https://a.b/c@d", "a.b"),
         ("https://user:word@a.b:443?x", "a.b"),
+        ("https://[::1]:443/x", "[::1]"),
         ("https://", "The server"),
     ] {
         assert_eq!(host(url), name);

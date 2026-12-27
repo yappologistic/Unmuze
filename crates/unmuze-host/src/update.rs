@@ -2,7 +2,10 @@
 //!
 //! One rule for every kind: until the new version is there, whole, the old one stays and works.
 
-use std::fs::{self, File, Permissions};
+#[cfg(unix)]
+mod bundle;
+
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -27,49 +30,41 @@ pub fn install(update: &Verified, over: &Install) -> Result<Next> {
     let from = update.path();
     let next = match over {
         Install::AppImage(target) => {
-            check_start(from, "an AppImage", |start| {
-                start.starts_with(b"\x7fELF") && start.get(8..10) == Some(b"AI")
-            })?;
+            check_mark(from, "an AppImage", 0, b"\x7fELF")?;
+            check_mark(from, "an AppImage", 8, b"AI")?;
             replace_file(update, target)?;
             Next::Restart
         }
         Install::Deb => {
-            check_start(from, "a deb package", |start| {
-                start.starts_with(b"!<arch>\ndebian")
-            })?;
-            as_admin("pkexec", "dpkg", "-i", update)?;
+            check_mark(from, "a deb package", 0, b"!<arch>\ndebian")?;
+            as_admin("pkexec", "update.deb", &APT_GET, update)?;
             Next::Restart
         }
         Install::Rpm => {
-            check_start(from, "an rpm package", |start| {
-                start.starts_with(b"\xed\xab\xee\xdb")
-            })?;
-            as_admin("pkexec", "rpm", "-U", update)?;
+            check_mark(from, "an rpm package", 0, b"\xed\xab\xee\xdb")?;
+            as_admin("pkexec", "update.rpm", &["rpm", "-U"], update)?;
             Next::Restart
         }
         Install::Nsis => {
-            check_start(from, "an installer", |start| start.starts_with(b"MZ"))?;
+            check_mark(from, "an installer", 0, b"MZ")?;
             update.check_again(from)?;
             launch(&mut nsis(from))?;
             Next::Leave
         }
         Install::Msi => {
-            check_start(from, "an installer", |start| {
-                start.starts_with(b"\xd0\xcf\x11\xe0")
-            })?;
+            check_mark(from, "an installer", 0, b"\xd0\xcf\x11\xe0")?;
             update.check_again(from)?;
             launch(&mut msi(from))?;
             Next::Leave
         }
-        Install::App(bundle) => {
-            check_start(from, "an app archive", |start| {
-                start.starts_with(b"\x1f\x8b")
-            })?;
+        #[cfg(unix)]
+        Install::App(app) => {
+            check_mark(from, "an app archive", 0, b"\x1f\x8b")?;
             update.check_again(from)?;
-            replace_bundle(from, bundle, &|old, new| fs::rename(old, new))?;
+            bundle::replace(update, app, bundle::exchange, "/usr/bin/osascript")?;
             Next::Restart
         }
-        Install::Portable | Install::Dev => {
+        _ => {
             return Err("This copy cannot update itself. Get the new one from the website.".into());
         }
     };
@@ -79,16 +74,15 @@ pub fn install(update: &Verified, over: &Install) -> Result<Next> {
     Ok(next)
 }
 
-/// The signature says who made the file, the first bytes say whether it fits this copy.
-fn check_start(path: &Path, what: &str, fits: impl Fn(&[u8]) -> bool) -> Result<()> {
+/// The signature says who made the file, the `mark` at byte `at` whether it fits this copy.
+fn check_mark(path: &Path, what: &str, at: usize, mark: &[u8]) -> Result<()> {
     let mut start = Vec::new();
     File::open(path)
         .and_then(|file| file.take(32).read_to_end(&mut start))
         .map_err(|error| format!("The update could not be read: {error}."))?;
-    if fits(&start) {
-        Ok(())
-    } else {
-        Err(format!("The update is not {what}."))
+    match start.get(at..) {
+        Some(rest) if rest.starts_with(mark) => Ok(()),
+        _ => Err(format!("The update is not {what}.")),
     }
 }
 
@@ -104,27 +98,15 @@ fn replace_file(update: &Verified, target: &Path) -> Result<()> {
     let done = (|| {
         fs::copy(update.path(), &new).map_err(failed)?;
         update.check_again(&new)?;
-        fs::set_permissions(&new, runnable(&mode)).map_err(failed)?;
-        File::open(&new)
-            .and_then(|file| file.sync_all())
-            .map_err(failed)?;
-        fs::rename(&new, &target).map_err(failed)
+        fs::set_permissions(&new, mode)
+            .and_then(|()| File::open(&new)?.sync_all())
+            .and_then(|()| fs::rename(&new, &target))
+            .map_err(failed)
     })();
     if done.is_err() {
         let _ = fs::remove_file(&new);
     }
     done
-}
-
-#[cfg(unix)]
-fn runnable(mode: &Permissions) -> Permissions {
-    use std::os::unix::fs::PermissionsExt;
-    Permissions::from_mode(mode.mode() | 0o100)
-}
-
-#[cfg(not(unix))]
-fn runnable(mode: &Permissions) -> Permissions {
-    mode.clone()
 }
 
 /// `/x/.Unmuze.app.new-123` for `/x/Unmuze.app`: the same disk, so a rename is one step.
@@ -136,6 +118,18 @@ fn beside(path: &Path, word: &str) -> Result<PathBuf> {
     Ok(path.with_file_name(format!(".{name}.{word}-{}", std::process::id())))
 }
 
+/// dpkg puts the new files in place before it looks at what they need, and on a system that is too
+/// old for them nothing works after that. apt-get looks first, and gets what is missing. It waits
+/// a minute for one that is at work already.
+const APT_GET: [&str; 6] = [
+    "apt-get",
+    "install",
+    "--yes",
+    "--no-remove",
+    "--no-install-recommends",
+    "--option=DPkg::Lock::Timeout=60",
+];
+
 /// Runs as root: installs what comes in, if it is what was checked.
 ///
 /// The person may take minutes to type the password, and until then the downloaded file is theirs
@@ -143,21 +137,26 @@ fn beside(path: &Path, word: &str) -> Result<PathBuf> {
 /// manager writes to a file, because a pipe would break when Unmuze is closed meanwhile.
 const INSTALL_AS_ROOT: &str = r#"dir=$(mktemp -d) || exit 1
 trap 'rm -rf "$dir"' EXIT
-cat > "$dir/update" || exit 1
-echo "$3  $dir/update" | sha256sum -c > /dev/null 2>&1 || exit 99
-"$1" "$2" "$dir/update" 2> "$dir/said"
+file=$dir/$1
+cat > "$file" || exit 1
+echo "$2  $file" | sha256sum -c > /dev/null 2>&1 || exit 99
+shift 2
+DEBIAN_FRONTEND=noninteractive "$@" "$file" 2> "$dir/said"
 code=$?
 tail -c 2000 "$dir/said" >&2
 exit $code"#;
 
 /// Runs a package manager as administrator. The system asks for the password, never Unmuze.
-fn as_admin(asker: &str, program: &str, option: &str, update: &Verified) -> Result<()> {
+/// `name` has the ending that the manager knows its packages by.
+fn as_admin(asker: &str, name: &str, manager: &[&str], update: &Verified) -> Result<()> {
     const BY_HAND: &str = "You can install the package from the website yourself.";
+    let program = manager.first().copied().unwrap_or_default();
     let package = File::open(update.path())
         .map_err(|error| format!("The update could not be read: {error}."))?;
     let output = Command::new(asker)
         .args(["/bin/sh", "-c", INSTALL_AS_ROOT, "unmuze-update"])
-        .args([program, option, &update.sha256])
+        .args([name, &update.sha256])
+        .args(manager)
         .stdin(package)
         .stdout(Stdio::null())
         .output();
@@ -176,10 +175,9 @@ fn as_admin(asker: &str, program: &str, option: &str, update: &Verified) -> Resu
         _ => {
             let said = String::from_utf8_lossy(&output.stderr);
             let said = said.lines().map(str::trim).rfind(|line| !line.is_empty());
-            let said = said.unwrap_or("no reason given").chars().take(200);
-            let said: String = said.collect();
             Err(format!(
-                "{program} could not install the update: {said}. {BY_HAND}"
+                "{program} could not install the update: {:.200}. {BY_HAND}",
+                said.unwrap_or("no reason given")
             ))
         }
     }
@@ -206,136 +204,17 @@ fn msi(package: &Path) -> Command {
 
 /// Starts an installer that outlives this app.
 fn launch(command: &mut Command) -> Result<()> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+    silent(command)
         .spawn()
         .map(drop)
         .map_err(|error| format!("The installer could not be started: {error}."))
 }
 
-type Rename<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
-
-/// Unpacks the archive and swaps it with the installed bundle.
-fn replace_bundle(archive: &Path, bundle: &Path, rename: Rename<'_>) -> Result<()> {
-    let stage = beside(bundle, "new")?;
-    match fs::create_dir(&stage) {
-        Ok(()) => {
-            let done = unpack(archive, &stage).and_then(|new| swap(&new, bundle, rename));
-            let _ = fs::remove_dir_all(&stage);
-            match done {
-                Err(Swap::Denied) => replace_bundle_as_admin(archive, bundle),
-                Err(Swap::Failed(why)) => Err(why),
-                Ok(()) => Ok(()),
-            }
-        }
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-            replace_bundle_as_admin(archive, bundle)
-        }
-        Err(error) => Err(cannot_write(&error)),
-    }
-}
-
-#[derive(Debug)]
-enum Swap {
-    /// This user may not change the bundle.
-    Denied,
-    Failed(String),
-}
-
-impl From<String> for Swap {
-    fn from(why: String) -> Self {
-        Self::Failed(why)
-    }
-}
-
-/// Unpacks with the tar every Mac has, and gives back the one bundle inside.
-fn unpack(archive: &Path, into: &Path) -> std::result::Result<PathBuf, Swap> {
-    let damaged = || Swap::Failed("The update could not be unpacked.".to_owned());
-    let status = Command::new("/usr/bin/tar")
-        .arg("-xzf")
-        .arg(archive)
-        .arg("-C")
-        .arg(into)
+fn silent(command: &mut Command) -> &mut Command {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
-    if !status.is_ok_and(|status| status.success()) {
-        return Err(damaged());
-    }
-    let mut found = fs::read_dir(into)
-        .map_err(|_| damaged())?
-        .flatten()
-        .map(|entry| entry.path());
-    match (found.next(), found.next()) {
-        (Some(app), None)
-            if app.extension().is_some_and(|ending| ending == "app")
-                && app.join("Contents/Info.plist").is_file()
-                && app.join("Contents/MacOS").is_dir() =>
-        {
-            Ok(app)
-        }
-        _ => Err(damaged()),
-    }
-}
-
-fn swap(new: &Path, bundle: &Path, rename: Rename<'_>) -> std::result::Result<(), Swap> {
-    let old = beside(bundle, "old")?;
-    rename(bundle, &old).map_err(|error| match error.kind() {
-        ErrorKind::PermissionDenied => Swap::Denied,
-        _ => Swap::Failed(cannot_write(&error)),
-    })?;
-    if let Err(error) = rename(new, bundle) {
-        return Err(Swap::Failed(match rename(&old, bundle) {
-            Ok(()) => cannot_write(&error),
-            Err(_) => format!(
-                "The update failed halfway. Unmuze is now at {}. Rename it to {} to use it again.",
-                old.display(),
-                bundle.display()
-            ),
-        }));
-    }
-    let _ = fs::remove_dir_all(&old);
-    Ok(())
-}
-
-/// The same swap for a person who may not write to `/Applications`. macOS asks for the password.
-const SWAP_AS_ADMIN: &str = r#"on run argv
-set newApp to quoted form of item 1 of argv
-set theApp to quoted form of item 2 of argv
-set oldApp to quoted form of item 3 of argv
-do shell script "/bin/mv " & theApp & " " & oldApp & " || exit 1; /bin/mv " & newApp & " " & theApp & " || { /bin/rm -rf " & theApp & "; /bin/mv " & oldApp & " " & theApp & "; exit 1; }; /bin/rm -rf " & oldApp with administrator privileges
-end run"#;
-
-fn replace_bundle_as_admin(archive: &Path, bundle: &Path) -> Result<()> {
-    let failed = |error: io::Error| cannot_write(&error);
-    let stage = std::env::temp_dir().join(format!("unmuze-update-{}", std::process::id()));
-    fs::create_dir(&stage).map_err(failed)?;
-    let done = (|| {
-        let new = match unpack(archive, &stage) {
-            Ok(new) => new,
-            Err(Swap::Failed(why)) => return Err(why),
-            Err(Swap::Denied) => return Err(cannot_write(&ErrorKind::PermissionDenied.into())),
-        };
-        let old = beside(bundle, "old")?;
-        let output = Command::new("/usr/bin/osascript")
-            .args(["-e", SWAP_AS_ADMIN])
-            .args([new.as_os_str(), bundle.as_os_str(), old.as_os_str()])
-            .stdin(Stdio::null())
-            .output();
-        if output.is_ok_and(|output| output.status.success()) {
-            Ok(())
-        } else {
-            Err(
-                "The update was not installed, because Unmuze may not change this folder."
-                    .to_owned(),
-            )
-        }
-    })();
-    let _ = fs::remove_dir_all(&stage);
-    done
 }
 
 /// Starts the program at `exe` once this one has ended.

@@ -2,12 +2,13 @@
 //! from right to left, missing pictures, one row and thousands.
 
 use unmuze_link::protocol::{
-    Appearance, Choice, DateRange, Download, Draft, DraftStage, Entry, Event, Filter, Group,
-    Grouping, Library, Media, Mode, Options, Platform, Playlist, Problem, Queue, Record, Status,
+    Choice, DateRange, Download, Draft, DraftStage, Entry, Event, Filter, Group, Grouping, Library,
+    Media, Mode, Options, Platform, Playlist, Problem, Queue, Record, Status,
 };
 
+use crate::activity::is_active;
 use crate::app::{Page, State};
-use crate::scenes;
+use crate::scenes::{self, Scene, look};
 
 /// A title, who made it, and how long it is.
 const WORKS: [(&str, &str, &str); 12] = [
@@ -122,13 +123,15 @@ pub(crate) fn draft_empty() -> Draft {
 }
 
 /// A link to a place that is not supported.
-pub(crate) fn draft_unsupported() -> Draft {
+fn draft_unsupported() -> Draft {
     Draft {
         url: "https://vimeo.com/76979871".into(),
         platform_label: "Unsupported".into(),
         problem: Some(Problem {
-            message: "This platform is not supported.".into(),
-            suggestion: "Paste a public YouTube, SoundCloud, TikTok, Instagram, Twitter/X or Pinterest link.".into(),
+            message:
+                "Unmuze works with YouTube, SoundCloud, TikTok, Instagram, Twitter/X and Pinterest."
+                    .into(),
+            suggestion: String::new(),
         }),
         ..draft_empty()
     }
@@ -138,41 +141,49 @@ pub(crate) fn draft_unsupported() -> Draft {
 pub(crate) fn draft_typed() -> Draft {
     Draft {
         url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ".into(),
-        platform: Platform::YouTube,
         platform_label: "YouTube".into(),
         can_inspect: true,
         ..draft_empty()
     }
 }
 
-pub(crate) fn draft_checking() -> Draft {
+fn draft_checking() -> Draft {
     Draft {
         stage: DraftStage::Checking,
         ..draft_typed()
     }
 }
 
-pub(crate) fn draft_failed() -> Draft {
+fn draft_failed() -> Draft {
     Draft {
         stage: DraftStage::Blocked,
         problem: Some(Problem {
-            message: "The link could not be read: the site did not answer in time.".into(),
-            suggestion: "Check the connection and try again.".into(),
+            message: "The site could not be reached.".into(),
+            suggestion: "Check your internet connection and try again.".into(),
         }),
         ..draft_typed()
     }
 }
 
-pub(crate) fn draft_blocked() -> Draft {
+/// It waits for the tools.
+pub(crate) fn draft_early() -> Draft {
+    Draft {
+        problem: Some(Problem {
+            message: "yt-dlp is missing.".into(),
+            suggestion: "This link is looked up as soon as the tools are there.".into(),
+        }),
+        ..draft_failed()
+    }
+}
+
+fn draft_blocked() -> Draft {
     Draft {
         url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC".into(),
         stage: DraftStage::Blocked,
-        platform: Platform::Spotify,
         platform_label: "Spotify".into(),
         problem: Some(Problem {
-            message: "Spotify protects its music, so it cannot be downloaded.".into(),
-            suggestion: "Look for the same title on YouTube or SoundCloud and paste that link."
-                .into(),
+            message: "Spotify has no files that Unmuze could save.".into(),
+            suggestion: String::new(),
         }),
         ..draft_empty()
     }
@@ -220,10 +231,9 @@ pub(crate) fn draft_single(at: usize, mode: Mode) -> Draft {
 }
 
 /// SoundCloud: audio only, no exact formats, and a folder far down.
-pub(crate) fn draft_audio_only() -> Draft {
+fn draft_audio_only() -> Draft {
     let mut draft = draft_single(4, Mode::Audio);
     draft.url = "https://soundcloud.com/ferro-pine/slow-tram".into();
-    draft.platform = Platform::SoundCloud;
     draft.platform_label = "SoundCloud".into();
     draft.options.modes = vec![Mode::Audio];
     draft.options.formats.clear();
@@ -240,7 +250,7 @@ pub(crate) fn draft_no_folder() -> Draft {
     draft.options.output_dir.clear();
     draft.can_start = false;
     draft.problem = Some(Problem {
-        message: "Choose an output folder before saving.".into(),
+        message: "Choose a folder before saving.".into(),
         suggestion: String::new(),
     });
     draft
@@ -286,7 +296,7 @@ pub(crate) fn draft_playlist(count: usize, skip: usize) -> Draft {
         },
         can_start: selected > 0,
         start_label: match selected {
-            0 => "Nothing selected".into(),
+            0 => "Nothing chosen".into(),
             1 => "Download 1 item".into(),
             _ => format!("Download {selected} items"),
         },
@@ -300,19 +310,19 @@ fn download(at: usize, status: Status) -> Download {
     let video = at % 3 == 1;
     let (message, suggestion, fraction) = match status {
         Status::Waiting => ("Waiting", "", 0.0),
-        Status::Checking => ("Looking the link up", "", 0.0),
+        Status::Checking => ("Checking the link", "", 0.0),
         Status::Downloading => ("Downloading", "", 0.64),
-        Status::Converting if video => ("Writing the MP4", "", 1.0),
-        Status::Converting => ("Writing the MP3", "", 1.0),
+        Status::Converting if video => ("Joining picture and sound", "", 1.0),
+        Status::Converting => ("Converting", "", 1.0),
         Status::Completed => ("Saved", "", 1.0),
         Status::Failed if at == 8 => (
-            "This item needs a sign-in, which Unmuze does not do",
-            "Try another public upload of the same title.",
+            "The site asks to sign in, or to wait.",
+            "Unmuze cannot sign in. Try again later, or use a public link.",
             0.0,
         ),
         Status::Failed => (
-            "The connection was lost at 38 of 91 MB",
-            "Check the connection, then try again. What is there already is used again.",
+            "A part could not be downloaded.",
+            "Check your internet connection and try again.",
             0.41,
         ),
         Status::Cancelled => ("Cancelled", "", 0.2),
@@ -323,11 +333,6 @@ fn download(at: usize, status: Status) -> Download {
         title: title.into(),
         creator: creator.into(),
         thumbnail: picture(at),
-        platform: if at.is_multiple_of(4) {
-            Platform::SoundCloud
-        } else {
-            Platform::YouTube
-        },
         mode: if video { Mode::Video } else { Mode::Audio },
         format_label: if video { "MP4 · 1080p" } else { "MP3 · Best" }.into(),
         playlist_label: from_playlist(at),
@@ -341,9 +346,10 @@ fn download(at: usize, status: Status) -> Download {
     }
 }
 
+/// The newest stands first, so the numbers go down.
 fn from_playlist(at: usize) -> String {
     if at % 2 == 1 {
-        format!("Songs for a long train ride · {} of 12", at % 12)
+        format!("Songs for a long train ride · {} of 12", 12 - at % 12)
     } else {
         String::new()
     }
@@ -355,14 +361,10 @@ fn saved_at(at: usize) -> String {
 }
 
 pub(crate) fn queue(statuses: &[Status]) -> Queue {
-    let count = |test: fn(Status) -> bool| {
-        statuses
-            .iter()
-            .map(|status| u32::from(test(*status)))
-            .sum::<u32>()
-    };
-    let active = count(super::running::is_active);
-    let finished = count(|status| !super::running::is_active(status));
+    let active = statuses.iter().map(|status| u32::from(is_active(*status)));
+    let active = active.sum();
+    let finished = statuses.iter().filter(|status| !is_active(**status));
+    let finished = finished.count();
     Queue {
         items: statuses
             .iter()
@@ -398,23 +400,15 @@ pub(crate) fn queue_mixed() -> Queue {
 fn record(at: usize) -> Record {
     let (title, creator, duration) = work(at);
     let video = at % 3 == 1;
-    let cloud = at.is_multiple_of(4);
     Record {
         id: format!("r{at}"),
         title: title.into(),
         creator: if at % 9 == 8 { "" } else { creator }.into(),
         thumbnail: picture(at),
         duration: duration.into(),
-        platform: if cloud {
-            Platform::SoundCloud
-        } else {
-            Platform::YouTube
-        },
-        platform_label: if cloud { "SoundCloud" } else { "YouTube" }.into(),
         mode: if video { Mode::Video } else { Mode::Audio },
         format_label: if video { "MP4 · 1080p" } else { "MP3 · Best" }.into(),
         playlist_label: from_playlist(at),
-        path: saved_at(at),
         saved_label: match at {
             0..3 => "Today, 14:02".into(),
             3..6 => "Yesterday, 21:40".into(),
@@ -428,7 +422,7 @@ fn record(at: usize) -> Record {
 /// `count` records, in groups or not.
 pub(crate) fn library(count: usize, grouping: Grouping) -> Library {
     let mut groups: Vec<Group> = Vec::new();
-    for record in (0..count).map(record) {
+    for (at, record) in (0..count).map(record).enumerate() {
         let title = match grouping {
             Grouping::None => String::new(),
             Grouping::Date => record
@@ -437,7 +431,8 @@ pub(crate) fn library(count: usize, grouping: Grouping) -> Library {
                 .next()
                 .unwrap_or_default()
                 .to_owned(),
-            Grouping::Platform => record.platform_label.clone(),
+            Grouping::Platform if at.is_multiple_of(4) => "SoundCloud".into(),
+            Grouping::Platform => "YouTube".into(),
             Grouping::Playlist if record.playlist_label.is_empty() => "Not from a playlist".into(),
             Grouping::Playlist => "Songs for a long train ride".into(),
         };
@@ -495,7 +490,7 @@ fn library_filtered() -> Library {
 }
 
 /// Records exist, and none passes the filter.
-pub(crate) fn library_no_match() -> Library {
+fn library_no_match() -> Library {
     Library {
         filter: Filter {
             query: "tuba concerto".into(),
@@ -527,18 +522,10 @@ fn saved(state: &mut State, library: Library) {
     show(state, Page::Library, Event::Library(library));
 }
 
-fn look(state: &mut State, change: fn(&mut Appearance)) {
-    let mut view = scenes::settings();
-    change(&mut view.settings.appearance);
-    scenes::put(state, Event::Settings(view));
-}
-
 /// Less room around everything, as the settings offer it.
 fn compact(state: &mut State) {
     look(state, |look| "compact".clone_into(&mut look.density));
 }
-
-type Scene = (&'static str, fn(&mut State));
 
 /// What fills the scene `name`.
 pub(crate) fn get(name: &str) -> Option<fn(&mut State)> {
@@ -682,6 +669,7 @@ pub(crate) const SCENES: &[Scene] = &[
     }),
     ("playlist-more", |state| {
         draft(state, draft_playlist(12, 4));
+        state.pages.choices = true;
         state.pages.further = true;
     }),
     ("playlist-compact", |state| {

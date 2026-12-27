@@ -1,7 +1,7 @@
 namespace unmuze_core
 
-/// Saved files are small. Anything bigger was not written by us.
-const SAVED_LIMIT: u64 = 16_777_216
+/// Saved files are small. Anything bigger was not written by us. The largest is a queue of 10 000.
+const SAVED_LIMIT: u64 = 67_108_864
 
 /// Blood's plain path functions only know `/`. These two follow the system: Explorer does not show
 /// a file whose path mixes both separators, and paths saved by 0.5 have none but `\`.
@@ -26,7 +26,9 @@ pub fn read_saved(path: str) -> Loaded needs { std.sys.Fs } {
     try {
         if !std.sys.Fs.exists(path)? { return .Missing }
         let resolved = std.sys.Fs.resolve(path)?
-        if std.sys.Fs.stat(resolved)?.len > SAVED_LIMIT { return .Damaged }
+        let found = std.sys.Fs.stat(resolved)?
+        // Reading a pipe would wait for ever.
+        if found.kind != .File || found.len > SAVED_LIMIT { return .Damaged }
         .Text(std.sys.Fs.read_text(path)?)
     } catch {
         std.sys.IoError { kind, .. } => if kind == .NotFound { .Missing } else { .Damaged }
@@ -48,8 +50,9 @@ pub fn set_aside(path: str, now_ms: u64) -> Option<str> needs { std.sys.Fs } {
     .None
 }
 
-/// A new file next to the old one, flushed, then renamed over it.
+/// A new file next to the old one, flushed, then renamed over it. Without a text there is no file.
 pub fn save_text(path: str, text: str) -> bool needs { std.sys.Fs } {
+    if text.is_empty() { return (try std.sys.Fs.remove(path)).is_ok() || !(std.sys.Fs.exists(path) ?? true) }
     try {
         std.sys.Fs.make_dir_all(folder_of(path))?
         std.sys.write_text(path, text)?
@@ -68,6 +71,11 @@ pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
 
 pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
     is_kind(path, .Dir)
+}
+
+/// Zero for a file that is not there.
+fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.len } catch { std.sys.IoError { .. } => 0 }
 }
 
 fn is_kind(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } {
@@ -95,45 +103,54 @@ pub enum DirError {
     Outside
 }
 
+/// How often a playlist's folder is made again when another item of it removed it just then.
+const PREPARE_TRIES: u64 = 50
+
 /// Makes the folder a download saves to, and its work folder in there. `folder` is the playlist's
 /// folder name, or empty.
 pub fn prepare_dirs(base: str, folder: str, id: str) -> str needs { std.sys.Fs } fails { DirError } {
     if !is_dir(base) { fail .Missing }
     let dir = if folder.is_empty() { base.clone() } else { path_in(base, folder) }
-    try {
-        std.sys.Fs.make_dir_all(dir)?
-        let root = std.sys.Fs.resolve(base)?
-        let real = std.sys.Fs.resolve(dir)?
-        if !folder.is_empty() && !std.path.is_under_in(std.path.host_flavor(), real, root) { fail .Outside }
-        std.sys.Fs.remove_tree(work_dir(dir, id))?
-        std.sys.Fs.create_dir(work_dir(dir, id))?
-    } catch {
-        std.sys.IoError { .. } => fail .Refused
-        DirError.Outside => fail .Outside
-        _ => ?
+    for _ in 0..PREPARE_TRIES {
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            let root = std.sys.Fs.resolve(base)?
+            let real = std.sys.Fs.resolve(dir)?
+            if !folder.is_empty() && !std.path.is_under_in(std.path.host_flavor(), real, root) { fail .Outside }
+            std.sys.Fs.remove_tree(work_dir(dir, id))?
+            std.sys.Fs.create_dir(work_dir(dir, id))?
+        } catch {
+            std.sys.IoError { .. } => continue
+            DirError.Outside => fail .Outside
+            _ => ?
+        }
+        return dir
     }
-    dir
+    fail .Refused
 }
 
-/// Removes the work folder, and the playlist's folder when nothing was saved to it. On Windows a
-/// program that was just ended holds its files for a moment longer.
-pub fn drop_work(dir: str, base: str, id: str) needs { std.sys.Fs, std.sys.Clock } {
+/// Removes the folder of a program that was just ended. Windows holds its files for a moment longer.
+pub fn remove_soon(path: str) needs { std.sys.Fs, std.sys.Clock } {
     for _ in 0..20 {
-        if (try std.sys.Fs.remove_tree(work_dir(dir, id))).is_ok() { break }
+        if (try std.sys.Fs.remove_tree(path)).is_ok() { return }
         std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS.to_i64() })
     }
+}
+
+/// Removes the work folder, and the playlist's folder when nothing was saved to it.
+pub fn drop_work(dir: str, base: str, id: str) needs { std.sys.Fs, std.sys.Clock } {
+    remove_soon(work_dir(dir, id))
     if dir == base { return }
-    let left = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
-    if left.is_empty() { let _ = try std.sys.Fs.remove_tree(dir) }
+    // Not the whole tree: another item may put its work folder in there right now.
+    let _ = try std.sys.Fs.remove(dir)
 }
 
 /// Leftovers a program may keep next to the media: half files, pictures, notes.
 fn is_leftover(leaf: str) -> bool {
     let last = std.path.extension_view(leaf) ?? ""
-    for e in ["part", "ytdl", "temp", "tmp", "json", "jpg", "jpeg", "png", "webp", "description"] {
-        if last == e { return true }
-    }
-    leaf.contains(".temp.") || leaf.contains(".part-")
+    if (["part", "ytdl", "temp", "tmp", "json", "jpg", "jpeg", "png", "webp", "description"].any { e => e == last }) { return true }
+    // The rest of a chapter's name is its title, and that may say anything.
+    read_part(leaf) is .None && (leaf.contains(".temp.") || leaf.contains(".part-"))
 }
 
 @derive(Copy, Eq, Show)
@@ -147,45 +164,45 @@ pub enum PlaceError {
 /// its name there as far as the program told it. A name that is taken gets " (2)": nothing is ever
 /// overwritten.
 pub fn place_files(work: str, dir: str, stem: str, wanted: str) -> str needs { std.sys.Fs } fails { PlaceError } {
-    let leaves: Vec<str> = []
-    let main: Option<u64> = .None
+    let main = ""
     let main_rank: u64 = 0
+    let others: Vec<str> = []
     for e in std.sys.Fs.list(work) catch { std.sys.IoError { .. } => fail .Refused } {
         if e.kind != .File || is_leftover(e.name) { continue }
-        if read_part(e.name) is .None && subtitle_name(stem, e.name) is .None {
-            // Only one file is neither a chapter nor subtitles. Should there be more, then it is
-            // the one the program named, else the largest.
-            let size = try { std.sys.Fs.stat(path_in(work, e.name))?.len } catch { std.sys.IoError { .. } => 0 }
-            let rank = if e.name == wanted { std.u64.MAX } else { size }
-            if main is .Some(_) && rank <= main_rank { continue }
-            main = .Some(leaves.len())
-            main_rank = rank
+        if name_beside(stem, e.name) is .Some(_) {
+            others.push(e.name.clone())
+            continue
         }
-        leaves.push(e.name.clone())
+        // Only one file is neither a chapter nor subtitles. Should there be more, then it is the
+        // one the program named, else the largest. The rest are steps on the way.
+        let rank = if e.name == wanted { std.u64.MAX } else { size_of(path_in(work, e.name)) }
+        if !main.is_empty() && rank <= main_rank { continue }
+        main = e.name.clone()
+        main_rank = rank
     }
-    let .Some(first) = main else { fail .Nothing }
+    if main.is_empty() { fail .Nothing }
     for n in 1..10_000u64 {
         let name = numbered_name(stem, n)
-        let targets = [path_in(dir, placed_name(name, leaf)) for leaf in leaves]
-        let free = true
-        for t in targets { if std.sys.Fs.exists(t) ?? true { free = false } }
-        if !free { continue }
+        let target = path_in(dir, "$name.${std.path.extension_view(main) ?? ""}")
+        let beside = [path_in(dir, name_beside(name, leaf) ?? leaf.clone()) for leaf in others]
+        if (std.sys.Fs.exists(target) ?? true) || (beside.any { t => std.sys.Fs.exists(t) ?? true }) { continue }
         // The main file goes first: when its name was taken in this moment, nothing has moved yet.
-        if !(move_new(path_in(work, leaves[first]), targets[first]) catch { std.sys.IoError { .. } => fail .Refused }) { continue }
-        for i in 0..leaves.len() {
-            if i != first { let _ = try move_new(path_in(work, leaves[i]), targets[i]) }
-        }
-        return targets[first].clone()
+        if !(move_new(path_in(work, main), target) catch { std.sys.IoError { .. } => fail .Refused }) { continue }
+        for i in 0..others.len() { let _ = try move_new(path_in(work, others[i]), beside[i]) }
+        return target
     }
     fail .Refused
 }
 
-fn placed_name(stem: str, leaf: str) -> str {
-    if read_part(leaf) is .Some(p) {
-        return "${chapter_name(stem, p.index, p.title)}.${p.extension}"
-    }
-    if subtitle_name(stem, leaf) is .Some(name) { return name.clone() }
-    "$stem.${std.path.extension_view(leaf) ?? ""}"
+/// Whether `place_files` had to leave a chapter or subtitles in the work folder.
+pub fn left_behind(work: str) -> bool needs { std.sys.Fs } {
+    names_in(work).any { n => !is_leftover(n) && name_beside("", n) is .Some(_) }
+}
+
+/// What a chapter or subtitles are called next to `stem`. Any other file has no name there.
+fn name_beside(stem: str, leaf: str) -> Option<str> {
+    let .Some(p) = read_part(leaf) else { return subtitle_name(stem, leaf) }
+    .Some("${chapter_name(stem, p.index, p.title)}.${p.extension}")
 }
 
 /// Moves a file to a name nobody has. False when the name is taken. A hard link says so without a
@@ -205,9 +222,10 @@ fn move_new(from: str, to: str) -> bool needs { std.sys.Fs } fails { std.sys.IoE
     }
 }
 
-/// Work folders of a run that was killed. A day is longer than any download takes.
+/// A day is longer than any download takes.
 const STALE_NS: i64 = 86_400_000_000_000
 
+/// Removes the folders that a run left behind when it was killed.
 pub fn sweep_work(dir: str, now: std.time.Timestamp) needs { std.sys.Fs } {
     let listed = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
     for e in listed {
@@ -219,12 +237,8 @@ pub fn sweep_work(dir: str, now: std.time.Timestamp) needs { std.sys.Fs } {
 }
 
 fn is_work_name(name: str) -> bool {
-    if !name.starts_with(WORK_PREFIX) || name.len() != WORK_PREFIX.len() + ID_LEN { return false }
-    for i in WORK_PREFIX.len()..name.len() {
-        let c = name.byte(i)
-        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
-    }
-    true
+    let id = std.text.strip_prefix(name, WORK_PREFIX) ?? ""
+    id.len() == ID_LEN && std.enc.is_lower_hex(id)
 }
 
 const ID_LEN: u64 = 16
@@ -233,12 +247,12 @@ const ID_LEN: u64 = 16
 /// at least for each id, and 16 bits of `salt` against a second window.
 pub fn next_id(mut last_ms: u64, now_ms: u64, salt: u64) -> str {
     last_ms = std.num.max(now_ms, last_ms + 1)
-    hex16((last_ms << 16) | (salt & 65_535))
+    std.text.fmt_hex_u64((last_ms << 16) | (salt & 65_535), ID_LEN)
 }
 
-fn hex16(value: u64) -> str {
-    let digits = b"0123456789abcdef"
-    let out = std.bytes.Bytes.with_capacity(ID_LEN)
-    for i in 0..ID_LEN { out.push_byte(digits[(value >> (60 - 4 * i)) & 15]) }
-    out.to_str() ?? ""
+/// 48 bits that differ from run to run, or 0 on a system that has none to give.
+fn random_bits() -> u64 needs { std.sys.Random } {
+    let bits: u64 = 0
+    for b in std.sys.Random.bytes(6) catch { std.os.Errno { .. } => [] } { bits = bits << 8 | b.to_u64() }
+    bits
 }

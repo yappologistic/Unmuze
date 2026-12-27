@@ -2,7 +2,12 @@
 
 use crate::theme::ratio;
 
+use std::collections::BTreeMap;
+
+use rune::rune_json::Value;
+
 use super::*;
+use crate::type_scale;
 
 #[test]
 fn the_side_stays_beside_the_page_while_downloads_run() {
@@ -23,7 +28,9 @@ fn the_side_stays_beside_the_page_while_downloads_run() {
 #[test]
 fn a_narrow_window_cuts_no_button_and_no_word_of_its_own() {
     let size = (507.0, 900.0);
-    let runtime = open("playlist", size);
+    let mut runtime = open("playlist", size);
+    runtime.click("form");
+    settle(&mut runtime);
     let width = |key: &str| by_key(&runtime, key).unwrap().rect[2];
     assert!(width("presets") > 300.0, "{}", width("presets"));
 
@@ -34,6 +41,66 @@ fn a_narrow_window_cuts_no_button_and_no_word_of_its_own() {
 
     let runtime = open("queue", size);
     assert!(!texts(&runtime).iter().any(|text| text == "Downloading"));
+}
+
+/// The window is as narrow as this beside another one.
+#[test]
+fn what_is_said_of_a_quality_of_a_playlist_is_not_cut() {
+    let runtime = open("playlist", (1000.0, 700.0));
+    for words in ["MP3, plays everywhere", "WAV, uncompressed", "Chapters"] {
+        let elements = runtime.elements();
+        let shown = elements.iter().find(|el| el.text.as_deref() == Some(words));
+        let shown = shown.unwrap_or_else(|| panic!("no {words}")).rect[2];
+        let whole = widths(type_scale::SECOND, &[words])[0];
+        assert!(shown >= whole, "{words} is {whole} wide and has {shown}");
+    }
+}
+
+/// The choices about a playlist are longer than a small window, and stood over all of its items.
+#[test]
+fn a_narrow_window_begins_with_the_items_of_a_playlist() {
+    for size in [(480.0, 560.0), (507.0, 900.0), (760.0, 560.0)] {
+        let mut runtime = open("playlist", size);
+        let place = |runtime: &Runtime<State>, key: &str| by_key(runtime, key).map(|el| el.rect);
+        let foot = place(&runtime, "act").unwrap()[1];
+        let [_, y, _, height] = place(&runtime, "entry/2").unwrap();
+        assert!(
+            y + height < foot,
+            "{size:?}: the second ends at {}",
+            y + height
+        );
+        assert!(place(&runtime, "folder").is_none());
+
+        runtime.click("form");
+        settle(&mut runtime);
+        assert!(place(&runtime, "folder").is_some() && place(&runtime, "presets").is_some());
+        runtime.click("form");
+        settle(&mut runtime);
+
+        let [_, link, _, high] = place(&runtime, "link/field").unwrap();
+        for _ in 0..6 {
+            runtime.wheel(size.0 * 0.5, foot - 20.0, -200.0);
+            runtime.frame(1.0 / 60.0);
+        }
+        settle(&mut runtime);
+        assert!(place(&runtime, "entry/12").is_some(), "{size:?}");
+        let [_, all, _, _] = place(&runtime, "all").unwrap();
+        assert!(
+            all >= link + high && all < link + high + 24.0,
+            "{size:?}: {all}"
+        );
+    }
+}
+
+/// Without a folder nothing can start, and the only way to one must not be folded away.
+#[test]
+fn the_choices_are_open_while_there_is_no_folder() {
+    let mut runtime = open("playlist", (507.0, 900.0));
+    let mut draft = Draft::clone(&runtime.state.core.draft);
+    draft.options.output_dir.clear();
+    hear(&mut runtime, Event::Draft(draft));
+    settle(&mut runtime);
+    assert!(by_key(&runtime, "folder").is_some());
 }
 
 #[test]
@@ -127,6 +194,67 @@ fn the_columns_of_the_qualities_are_aligned() {
     }
 }
 
+/// Large text in the smallest window leaves 507 by 373 points, and less is possible beside others.
+#[test]
+fn a_menu_stays_in_the_window_and_its_last_line_can_be_pressed() {
+    for (scene, menu, last) in [
+        ("queue-menu", "more/d0", "more/d0/4"),
+        ("library-filters", "filter", "grouping/3"),
+        ("download-exact", "exact", "exact/4"),
+    ] {
+        for size in [(507.0, 373.0), (480.0, 300.0), (760.0, 560.0)] {
+            let mut runtime = open(scene, size);
+            press(&mut runtime, Key::Escape);
+            runtime.update(|_, tx| tx.scroll_into_view(menu));
+            settle(&mut runtime);
+            runtime.click(menu);
+            settle(&mut runtime);
+            let list = by_key(&runtime, &format!("{menu}/list"));
+            let [x, y, width, height] = list.expect(scene).rect;
+            let inside = x >= 0.0 && x + width <= size.0 && y >= 0.0 && y + height <= size.1;
+            assert!(inside, "{scene} at {size:?}: {:?}", [x, y, width, height]);
+            runtime.update(|_, tx| tx.scroll_into_view(last));
+            settle(&mut runtime);
+            let [_, line, _, high] = by_key(&runtime, last).unwrap().rect;
+            assert!(
+                line >= y && line + high <= y + height,
+                "{scene} at {size:?}: the last is at {line}, the menu from {y} to {}",
+                y + height
+            );
+            runtime.click(last);
+            assert_eq!(sent(&runtime).len(), 1, "{scene} at {size:?}");
+            // More than one filter can be asked for.
+            let open = runtime.state.menu.is_some();
+            assert_eq!(open, menu == "filter", "{scene} at {size:?}");
+        }
+    }
+}
+
+/// Large text in the smallest window: what a page is for, and what to do next, without scrolling.
+#[test]
+fn a_page_with_nothing_on_it_says_so_in_the_lowest_window() {
+    for (scene, words) in [
+        ("queue-empty", ["Nothing in the queue", "Add a link"]),
+        ("library-empty", ["Nothing saved yet", "Add a link"]),
+        ("library-no-match", ["No match", "Reset filters"]),
+        ("download-empty", ["Paste a link to save it", "Paste"]),
+        ("download-failed", ["Paste a link to save it", "Try again"]),
+    ] {
+        let runtime = open(scene, (507.0, 373.0));
+        let foot = by_key(&runtime, "places/0").unwrap().rect[1];
+        for word in words {
+            let elements = runtime.elements();
+            let shown = elements.iter().find(|el| el.text.as_deref() == Some(word));
+            let [_, y, _, height] = shown.unwrap_or_else(|| panic!("{scene}: {word}")).rect;
+            assert!(
+                y + height <= foot,
+                "{scene}: {word} ends at {}, the page at {foot}",
+                y + height
+            );
+        }
+    }
+}
+
 /// The foot of the page neither covers a menu nor takes what is pressed in it.
 #[test]
 fn a_menu_that_reaches_over_the_foot_can_be_pressed_there() {
@@ -171,21 +299,49 @@ fn the_rows_of_a_playlist_keep_to_the_columns_below_them() {
     }
 }
 
-/// Whether a screen reader is told that the switch `key` is on.
-fn told(runtime: &Runtime<State>, key: &str) -> bool {
+/// What a screen reader is told of `key`: what it is, and whether it is on.
+pub(super) fn told(runtime: &Runtime<State>, key: &str) -> (String, bool) {
     let tree = runtime.accessibility_json();
     let mut left = vec![&tree];
     while let Some(node) = left.pop() {
         if node["key"] == key {
-            assert_eq!(node["role"], "switch");
             let states = node["states"].as_array().unwrap();
             let on = states.iter().any(|state| *state == "checked");
             assert!(on || states.iter().any(|state| *state == "unchecked"));
-            return on;
+            return (node["role"].as_str().unwrap().to_owned(), on);
         }
         left.extend(node["children"].as_array().into_iter().flatten());
     }
     panic!("nothing is said of {key}")
+}
+
+/// What can be on or off says which, and of what excludes each other one is on at most.
+#[test]
+fn every_choice_says_whether_it_holds() {
+    let mut met = BTreeMap::new();
+    for (scene, _) in fixtures::SCENES {
+        let tree = open(scene, (1120.0, 760.0)).accessibility_json();
+        let mut left = vec![&tree];
+        while let Some(node) = left.pop() {
+            let has = |node: &Value, state: &str| {
+                let mut states = node["states"].as_array().into_iter().flatten();
+                states.any(|one| *one == state)
+            };
+            let role = node["role"].as_str().unwrap_or_default();
+            if ["switch", "check-box", "radio-button", "list-box-option"].contains(&role) {
+                let all = ["checked", "unchecked", "mixed", "selected", "unselected"];
+                let says = all.into_iter().any(|state| has(node, state));
+                assert!(says, "{scene}: {} says nothing", node["key"]);
+                *met.entry(role.to_owned()).or_insert(0) += 1;
+            }
+            let inside = node["children"].as_array().into_iter().flatten();
+            let radios = inside.clone().filter(|one| one["role"] == "radio-button");
+            let on = radios.filter(|one| has(one, "checked")).count();
+            assert!(on < 2, "{scene}: {on} in {}", node["key"]);
+            left.extend(inside);
+        }
+    }
+    assert_eq!(met.len(), 4, "{met:?}");
 }
 
 #[test]
@@ -197,7 +353,7 @@ fn a_switch_looks_and_reads_as_what_holds() {
             draft.options.playlist_folder = on;
             hear(&mut runtime, Event::Draft(draft));
             settle(&mut runtime);
-            assert_eq!(told(&runtime, "own-folder"), on);
+            assert_eq!(told(&runtime, "own-folder"), ("switch".into(), on));
             let [x, y, width, height] = by_key(&runtime, "own-folder").unwrap().rect;
             assert!(width >= 24.0 && height >= 24.0);
             let inside: Vec<_> = runtime
@@ -217,6 +373,18 @@ fn a_switch_looks_and_reads_as_what_holds() {
             knob.rect[0] - x
         };
         assert!(place(true) > place(false) + 10.0);
+    }
+}
+
+/// The figures give way first, one column after the other.
+#[test]
+fn a_title_in_the_queue_has_room_in_every_width() {
+    for width in (6_u16..20).map(|step| step * 80) {
+        let runtime = open("queue", (width.into(), 760.0));
+        let elements = runtime.elements();
+        let title = elements.iter().find(|el| el.key.as_deref() == Some("said"));
+        let room = title.unwrap().rect[2];
+        assert!(room >= 150.0, "{room} in a window of {width}");
     }
 }
 
@@ -331,5 +499,95 @@ fn what_floats_has_a_line_around_it() {
         });
         let line = panel.expect("a line").border_color.unwrap();
         assert!(ratio(line, look.raised()) > 1.1, "{dark}");
+    }
+}
+
+/// What is held in sight beside a long list, but does not fit, could never be reached.
+#[test]
+fn the_form_of_a_playlist_stays_in_sight_only_where_all_of_it_fits() {
+    for height in [560.0, 640.0, 700.0, 760.0] {
+        for more in [false, true] {
+            let mut runtime = open("playlist", (1120.0, height));
+            runtime.state.pages.further = more;
+            runtime.invalidate();
+            settle(&mut runtime);
+            let top = |runtime: &Runtime<State>| by_key(runtime, "mode").unwrap().rect[1];
+            let before = top(&runtime);
+            runtime.wheel(400.0, 400.0, -200.0);
+            settle(&mut runtime);
+            let stays = before - top(&runtime) < 40.0;
+            assert_eq!(stays, height >= 700.0 && !more, "{height}, {more}");
+            if stays {
+                let [_, y, _, own] = by_key(&runtime, "further").unwrap().rect;
+                let [_, foot, _, _] = by_key(&runtime, "act").unwrap().rect;
+                assert!(y + own <= foot, "{y} + {own} over {foot} at {height}");
+            }
+        }
+    }
+}
+
+/// Without a key, Rune takes the second part of a row for the same one after the first is gone,
+/// and hands it what is hovered, focused and half way to somewhere else.
+#[test]
+fn no_part_takes_over_what_belongs_to_another() {
+    let sizes = [(480.0, 560.0), SIZES[0], SIZES[1], SIZES[2]];
+    let mut runtime = open("queue", SIZES[0]);
+    runtime.enable_key_warnings();
+    let mut step = |size, change: &mut dyn FnMut(&mut State)| {
+        runtime.set_viewport(size, 1.0);
+        change(&mut runtime.state);
+        runtime.invalidate();
+        runtime.frame(1.0 / 60.0);
+        let shifts = runtime.key_warnings().unwrap();
+        assert!(shifts.is_empty(), "at {size:?}: {shifts:?}");
+    };
+    let fresh = |state: &mut State, fill: fn(&mut State)| {
+        *state = State::new();
+        state.bridge = Some(Bridge::off());
+        fill(state);
+    };
+
+    let mut all = scenes::ALL.to_vec();
+    // Each after another one of its page.
+    all.sort_by_cached_key(|(_, fill)| {
+        let mut state = State::new();
+        fill(&mut state);
+        state.page.name()
+    });
+    for size in sizes {
+        for (_, fill) in &all {
+            step(size, &mut |state| fresh(state, *fill));
+        }
+    }
+    for (_, fill) in &all {
+        step(sizes[3], &mut |state| fresh(state, *fill));
+        for size in sizes {
+            step(size, &mut |_| {});
+        }
+    }
+    for size in sizes {
+        for status in [
+            Status::Waiting,
+            Status::Checking,
+            Status::Downloading,
+            Status::Converting,
+            Status::Completed,
+            Status::Waiting,
+            Status::Failed,
+            Status::Cancelled,
+        ] {
+            step(size, &mut |state| {
+                state.page = Page::Queue;
+                scenes::put(state, Event::Queue(fixtures::queue(&[status])));
+            });
+        }
+        for missing in [false, true, false] {
+            step(size, &mut |state| {
+                state.page = Page::Library;
+                let mut library = fixtures::library(3, Grouping::None);
+                library.groups[0].records[1].missing = missing;
+                scenes::put(state, Event::Library(library));
+            });
+        }
     }
 }

@@ -52,11 +52,14 @@ If you have them already, Unmuze finds them on your `PATH`.
 
 1. Copy the link of a public video, track, post or playlist.
 2. Press Ctrl+V anywhere in Unmuze (Command+V on a Mac). It looks up what is behind the link.
-3. Choose audio or video and the quality. In a playlist, choose the items as well.
+3. Choose audio or video and the quality. In a playlist, choose the items as well. [Features and
+   limits](features.md) says what each quality is.
 4. Press **Download**. The file goes into the folder shown there.
 
 The Queue page shows what runs and what waits. The Library page keeps the last 100 downloads, to
-open them, show them in their folder or save them again.
+open them, show them in their folder or get them again. What Unmuze starts with, such as the folder and
+the quality, is up to you: [Settings](settings.md) has the list. If something fails, see
+[Troubleshooting](troubleshooting.md).
 
 ## Update
 

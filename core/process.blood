@@ -15,7 +15,8 @@ const LINE_LIMIT: u64 = 65_536
 
 @derive(Copy, Eq, Show)
 pub enum RunEnd {
-    Done { ok: bool }
+    /// `code` is -1 when a signal ended it, or nobody knows.
+    Done { code: i64 }
     Stopped
     TimedOut
     TooLarge
@@ -28,13 +29,9 @@ pub struct Ran {
     pub err: str
 }
 
-/// One bit for each running job. Only the state loop writes it, so a plain store is enough there.
+/// One bit for each running job. Only the state loop writes it.
 pub struct Stops {
-    bits: std.sync.Atomic<u64>
-}
-
-pub fn Stops.new() -> Stops {
-    Stops { bits: std.sync.Atomic.new(0u64) }
+    bits: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
 }
 
 pub fn Stops.is_set(s: Stops, slot: u64) -> bool {
@@ -42,13 +39,11 @@ pub fn Stops.is_set(s: Stops, slot: u64) -> bool {
 }
 
 pub fn Stops.set(s: Stops, slot: u64) {
-    let bit: u64 = 1
-    let _ = s.bits.fetch_or(bit << slot, .AcqRel)
+    let _ = s.bits.fetch_or(1u64 << slot, .AcqRel)
 }
 
 pub fn Stops.clear(s: Stops, slot: u64) {
-    let bit: u64 = 1
-    let _ = s.bits.fetch_and(~(bit << slot), .AcqRel)
+    let _ = s.bits.fetch_and(~(1u64 << slot), .AcqRel)
 }
 
 pub fn Stops.set_all(s: Stops) {
@@ -57,13 +52,9 @@ pub fn Stops.set_all(s: Stops) {
 
 /// Splits a program's output into lines. `\r` ends a line too: progress bars use it.
 pub struct Lines {
-    held: std.bytes.Bytes
+    held: std.bytes.Bytes = std.bytes.Bytes.new()
     /// The rest of a line that was too long is thrown away.
-    skipping: bool
-}
-
-pub fn Lines.new() -> Lines {
-    Lines { held: std.bytes.Bytes.new(), skipping: false }
+    skipping: bool = false
 }
 
 pub fn Lines.feed(mut l: Lines, chunk: [u8], limit: u64, on_line: str -> () from { on_line }) {
@@ -93,9 +84,9 @@ fn Lines.hold(mut l: Lines, part: [u8], limit: u64) {
     if l.held.len() + part.len() > limit {
         l.held.clear()
         l.skipping = true
-        return
+    } else {
+        l.held.push_bytes(part)
     }
-    l.held.push_bytes(part)
 }
 
 /// Keeps the last `keep` bytes of `b`, and lets it grow to twice that before it moves any.
@@ -106,56 +97,106 @@ fn keep_tail(mut b: std.bytes.Bytes, keep: u64) {
     b = move tail
 }
 
-fn command_of(program: str, args: Vec<str>, cwd: str) -> std.sys.Command {
-    let cmd = std.sys.command(program)
-    for a in args { std.sys.arg(mut cmd, a) }
-    std.sys.in_dir(mut cmd, cwd)
+/// What all programs are started with. `env` has no folder for temporary files: `temp` is where each
+/// slot gets one of its own.
+pub struct Launcher {
+    pub stops: Stops
+    pub path: str
+    pub env: Vec<str>
+    pub temp: str
+    /// Of this run alone. The number of a process is not, for containers can share a folder.
+    pub salt: u64
+}
+
+/// The folder for temporary files of one slot. A run that is killed leaves it, so it has a name
+/// that `sweep_work` knows.
+fn Launcher.temp_of(on: Launcher, slot: u64) -> str {
+    work_dir(on.temp, std.text.fmt_hex_u64(on.salt << 8 | slot, ID_LEN))
+}
+
+const INFO_FILE: str = "found.json"
+
+const TEMP_NAMES: [str; 3] = ["TMPDIR", "TEMP", "TMP"]
+
+pub fn Launcher.new(path: str) -> Launcher needs { std.sys.Env, std.sys.Random } {
+    Launcher {
+        stops: Stops {}
+        path: path.clone()
+        env: ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !(TEMP_NAMES.any { n => std.text.eq_ignore_ascii_case(v.0, n) })]
+        temp: std.sys.temp_dir()
+        salt: random_bits()
+    }
+}
+
+/// One program to run. It has nothing to read: on Windows a write to one that does not read waits
+/// until it does, and no stop or limit would be seen.
+pub struct Program {
+    pub path: str
+    pub args: Vec<str>
+    pub cwd: str = ""
+    /// What it finds as `INFO_FILE` in its folder for temporary files. The addresses in it can hold
+    /// keys, so nobody else may read that folder, and it lies where no cloud looks.
+    pub info: str = ""
+    pub limit_ns: u64
+    pub slot: u64
+}
+
+/// A yt-dlp in one file unpacks 90 MB to run, and cannot tidy up when it is stopped. So it does that
+/// in a folder that goes with it. Without the folder, it works where it always does.
+fn command_of(p: Program, on: Launcher, temp: str) -> std.sys.Command needs { std.sys.Fs } {
+    let cmd = std.sys.command(p.path)
+    for a in p.args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, p.cwd)
+    let _ = try std.sys.Fs.remove_tree(temp)
+    if (try std.sys.Fs.create_dir_mode(temp, 0o700)).is_ok() {
+        if !p.info.is_empty() { let _ = try std.sys.write_text(path_in(temp, INFO_FILE), p.info) }
+        let env = on.env.clone()
+        for name in TEMP_NAMES { env.push("$name=$temp") }
+        cmd.env = .Some(env)
+    }
     cmd
 }
 
 /// Runs a program and hands every piece of its output to `on_out`, which answers whether to go on.
 /// The program and all it starts are one group: they are gone when this returns, whatever happened.
-pub fn run_program(
-    program: str,
-    args: Vec<str>,
-    cwd: str,
-    limit_ns: u64,
-    stops: Stops,
-    slot: u64,
-    on_out: [u8] -> bool from { on_out },
-) -> Ran needs { std.sys.Process, std.sys.Clock } {
+pub fn run_program(p: Program, on: Launcher, on_out: [u8] -> bool from { on_out }) -> Ran
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let said = std.bytes.Bytes.new()
-    let opts = std.sys.SpawnOptions { stdin: .Null, ..std.sys.SpawnOptions.piped() }
-    let started = try std.sys.spawn_io(command_of(program, args, cwd), opts)
+    let temp = on.temp_of(p.slot)
+    defer remove_soon(temp)
+    let started = try std.sys.spawn_io(command_of(p, on, temp), std.sys.SpawnOptions { stdin: .Null, ..std.sys.SpawnOptions.piped() })
     let .Ok(child) = move started else {
         return Ran { end: .NotStarted, out: move said, err: "" }
     }
-    let deadline = std.sys.Clock.now().saturating_add(limit_ns)
-    let end = follow(mut child, deadline, stops, slot, mut said, on_out)
+    let end = follow(mut child, p, on.stops, mut said, on_out)
     child.abort()
     let err = std.text.from_utf8_lossy(said.view_of())
     Ran { end, out: std.bytes.Bytes.new(), err }
 }
 
+fn done(exit: std.sys.Exit) -> RunEnd {
+    .Done { code: if exit is .Code(n) { n.to_i64() } else { -1 } }
+}
+
 fn follow(
     mut child: std.sys.IoChild,
-    deadline: u64,
+    p: Program,
     stops: Stops,
-    slot: u64,
     mut said: std.bytes.Bytes,
     on_out: [u8] -> bool from { on_out },
-) -> RunEnd needs { std.sys.Clock } {
+) -> RunEnd needs { std.sys.Process, std.sys.Clock } {
+    let deadline = std.sys.Clock.now().saturating_add(p.limit_ns)
     let buf = std.bytes.Bytes.new()
     let out_open = true
     let err_open = true
     let looks: u64 = 0
     let exit: Option<std.sys.Exit> = .None
     loop {
-        if stops.is_set(slot) { return .Stopped }
+        if stops.is_set(p.slot) { return .Stopped }
         if std.sys.Clock.now() >= deadline { return .TimedOut }
         if !out_open && !err_open {
-            let over = child.wait_within(LOOK_NS) catch { std.sys.IoError { .. } => return .Done { ok: false } }
-            if over is .Some(code) { return .Done { ok: code == std.sys.Exit.Code(0) } }
+            let over = child.wait_within(LOOK_NS) catch { std.sys.IoError { .. } => return .Done { code: -1 } }
+            if over is .Some(code) { return done(code) }
             continue
         }
         let quiet = true
@@ -183,22 +224,15 @@ fn follow(
         if exit is .None { exit = child.try_wait() catch { std.sys.IoError { .. } => .None } }
         if exit is .Some(code) {
             looks += 1
-            if looks >= LINGER_LOOKS { return .Done { ok: code == std.sys.Exit.Code(0) } }
+            if looks >= LINGER_LOOKS { return done(code) }
         }
     }
 }
 
 /// Runs a program and keeps what it wrote, up to `max_out` bytes.
-pub fn capture_program(
-    program: str,
-    args: Vec<str>,
-    limit_ns: u64,
-    max_out: u64,
-    stops: Stops,
-    slot: u64,
-) -> Ran needs { std.sys.Process, std.sys.Clock } {
+pub fn capture_program(p: Program, max_out: u64, on: Launcher) -> Ran needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let out = std.bytes.Bytes.new()
-    let ran = run_program(program, args, "", limit_ns, stops, slot) { piece =>
+    let ran = run_program(p, on) { piece =>
         out.push_bytes(piece)
         out.len() <= max_out
     }

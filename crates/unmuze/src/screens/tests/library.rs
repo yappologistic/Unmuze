@@ -1,5 +1,7 @@
 //! The library: its filters, its keys and what leaves it.
 
+use unmuze_link::protocol::{Library, Platform};
+
 use super::*;
 
 #[test]
@@ -113,12 +115,6 @@ fn what_has_no_room_beside_the_other_facts_is_left_out() {
     assert!(playlist(&line(&runtime)));
 }
 
-fn focused(runtime: &Runtime<State>) -> String {
-    let mut elements = runtime.elements().into_iter();
-    let focused = elements.find(|element| element.focused);
-    focused.and_then(|element| element.key).unwrap_or_default()
-}
-
 #[test]
 fn arrows_pick_a_record_in_a_list_and_in_tiles() {
     for (scene, keys, end) in [
@@ -223,10 +219,82 @@ fn tab_stops_at_one_record_and_then_at_its_buttons() {
         stops.push(focused(&runtime));
     }
     assert_eq!(stops[..3], ["open/r2", "folder/r2", "more/r2"]);
+    // Not at one of the others, nor at a button of one.
     assert!(
-        stops.iter().all(|stop| !stop.starts_with("record/")),
+        stops[3..].iter().all(|stop| !stop.contains("/r")),
         "{stops:?}"
     );
+}
+
+/// Beside that there is no room for anything else but in cut words.
+#[test]
+fn a_tile_of_a_file_that_is_gone_says_that_alone() {
+    let texts = texts(&open("library-tiles", (760.0, 1600.0)));
+    let gone = texts
+        .iter()
+        .position(|text| text == "File is gone")
+        .unwrap();
+    assert_eq!(texts[gone - 1], "How paper is made");
+    assert!(!texts.contains(&"Workshop Diaries".into()), "{texts:?}");
+}
+
+#[test]
+fn a_menu_opens_with_the_keyboard_at_its_first_line() {
+    let mut runtime = open("library", (1120.0, 760.0));
+    runtime.click("more/r2");
+    settle(&mut runtime);
+    assert_eq!(focused(&runtime), "more/r2/0");
+    // The filter opens at what holds.
+    for (platform, at) in [(None, 0), (Some(Platform::SoundCloud), 2)] {
+        let mut runtime = open("library", (1120.0, 760.0));
+        let mut library = Library::clone(&runtime.state.core.library);
+        library.filter.platform = platform;
+        hear(&mut runtime, Event::Library(library));
+        runtime.click("filter");
+        settle(&mut runtime);
+        assert_eq!(focused(&runtime), format!("platform/{at}"));
+    }
+}
+
+/// The arrows go on from what holds.
+#[test]
+fn a_list_opens_with_the_keyboard_at_its_chosen_line() {
+    let mut runtime = open("download-video", (1120.0, 760.0));
+    let mut draft = fixtures::draft_single(1, Mode::Video);
+    draft.options.format = draft
+        .options
+        .formats
+        .get(1)
+        .map(|format| format.value.clone());
+    assert!(draft.options.format.is_some());
+    hear(&mut runtime, Event::Draft(draft));
+    runtime.update(|state, _| state.pages.further = true);
+    settle(&mut runtime);
+    runtime.click("exact");
+    settle(&mut runtime);
+    // The first line leaves it to the quality.
+    assert_eq!(focused(&runtime), "exact/2");
+}
+
+/// A record of an old version can be without its link.
+#[test]
+fn a_file_that_is_gone_is_only_offered_again_where_its_link_is_known() {
+    for known in [true, false] {
+        let mut runtime = open("library", (1120.0, 760.0));
+        let mut library = fixtures::library(12, Grouping::None);
+        let records = &mut library.groups[0].records;
+        let gone = records.iter_mut().find(|record| record.missing).unwrap();
+        gone.has_source = known;
+        let id = gone.id.clone();
+        hear(&mut runtime, Event::Library(library));
+        assert_eq!(by_key(&runtime, &format!("again/{id}")).is_some(), known);
+        let row = format!("record/{id}");
+        runtime.update(move |_, tx| tx.focus(row, true));
+        runtime.frame(1.0 / 60.0);
+        press(&mut runtime, Key::Enter);
+        let again = known.then_some(Msg::UseRecord { id });
+        assert_eq!(sent(&runtime), again.into_iter().collect::<Vec<_>>());
+    }
 }
 
 #[test]
@@ -268,5 +336,125 @@ fn the_library_is_only_cleared_after_a_yes() {
         let mut runtime = open("library-clear", (1120.0, 900.0));
         runtime.click(answer);
         assert_eq!(sent(&runtime), then);
+    }
+}
+
+/// Its last record can be gone, and what is not shown could not be taken back.
+#[test]
+fn a_filter_that_holds_is_shown_also_where_nothing_is_left_to_choose() {
+    for holds in [false, true] {
+        let mut runtime = open("library", (1120.0, 760.0));
+        let mut library = Library::clone(&runtime.state.core.library);
+        library.platforms.truncate(1);
+        library.from_playlists = 0;
+        library.filter.platform = holds.then_some(Platform::TikTok);
+        library.filter.playlist = holds.then_some(true);
+        hear(&mut runtime, Event::Library(library));
+        runtime.click("filter");
+        settle(&mut runtime);
+        for key in ["platform/0", "saves/0"] {
+            assert_eq!(by_key(&runtime, key).is_some(), holds, "{key}");
+        }
+    }
+}
+
+#[test]
+fn one_is_not_said_like_many() {
+    for (count, said) in [
+        (1, ["1 download", "1 file gone"]),
+        (2, ["2 downloads", "2 files gone"]),
+    ] {
+        let mut runtime = open("library", (1120.0, 760.0));
+        let mut library = Library::clone(&runtime.state.core.library);
+        (library.total, library.shown, library.missing) = (count, count, count);
+        hear(&mut runtime, Event::Library(library));
+        let texts = texts(&runtime);
+        for words in said {
+            assert!(texts.contains(&words.into()), "{words} in {texts:?}");
+        }
+    }
+}
+
+#[test]
+fn every_choice_of_the_filter_asks_for_what_it_says() {
+    let dates = [
+        ("Any time", DateRange::All),
+        ("Today", DateRange::Today),
+        ("Past week", DateRange::Week),
+        ("Past month", DateRange::Month),
+    ];
+    let grouping = [
+        ("Nothing", Grouping::None),
+        ("Date", Grouping::Date),
+        ("Source", Grouping::Platform),
+        ("Playlist", Grouping::Playlist),
+    ];
+    let dates = dates.map(|(label, dates)| {
+        (
+            "dates",
+            label,
+            Filter {
+                dates,
+                ..Filter::default()
+            },
+        )
+    });
+    let grouping = grouping.map(|(label, grouping)| {
+        (
+            "grouping",
+            label,
+            Filter {
+                grouping,
+                ..Filter::default()
+            },
+        )
+    });
+    let saves = [
+        ("All", None),
+        ("Playlists", Some(true)),
+        ("Singles", Some(false)),
+    ];
+    let saves = saves.map(|(label, playlist)| {
+        (
+            "saves",
+            label,
+            Filter {
+                playlist,
+                ..Filter::default()
+            },
+        )
+    });
+    for (group, label, wanted) in dates.into_iter().chain(grouping).chain(saves) {
+        let mut runtime = open("library-filters", (1120.0, 760.0));
+        let mut library = Library::clone(&runtime.state.core.library);
+        library.filter = Filter::default();
+        hear(&mut runtime, Event::Library(library));
+        settle(&mut runtime);
+        let elements = runtime.elements();
+        let ours = |one: &&ElementInfo| {
+            one.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(&format!("{group}/")))
+        };
+        let line = elements
+            .iter()
+            .filter(ours)
+            .find(|one| {
+                let [x, y, width, height] = one.rect;
+                elements.iter().any(|text| {
+                    let [left, top, ..] = text.rect;
+                    text.text.as_deref() == Some(label)
+                        && (x..x + width).contains(&left)
+                        && (y..y + height).contains(&top)
+                })
+            })
+            .unwrap();
+        runtime.click(line.key.as_deref().unwrap());
+        let set = match &sent(&runtime)[..] {
+            [Msg::SetFilter(filter)] => filter.clone(),
+            [] => Filter::default(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(set, wanted, "{group}: {label}");
     }
 }

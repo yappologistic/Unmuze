@@ -37,10 +37,7 @@ priv struct Version {
 /// One number as version numbers write it: digits, without a zero in front.
 priv fn read_number(text: str) -> Option<u64> {
     if text.is_empty() || text.len() > 9 || (text.len() > 1 && text.byte(0) == '0') { return .None }
-    for i in 0..text.len() {
-        if !std.text.is_ascii_digit(text.byte(i)) { return .None }
-    }
-    (try std.num.parse_u64(text)).ok()
+    if is_made_of(text, { b => std.text.is_ascii_digit(b) }) { (try std.num.parse_u64(text)).ok() } else { .None }
 }
 
 priv fn read_version_number(text: str) -> Option<Version> {
@@ -53,10 +50,7 @@ priv fn read_version_number(text: str) -> Option<Version> {
     let parts = halves[0].split(".")
     if parts.len() != 3 { return .None }
     let numbers: [u64; 3] = [0, 0, 0]
-    for i in 0..3 {
-        let .Some(n) = read_number(parts[i]) else { return .None }
-        numbers[i] = n
-    }
+    for i in 0..3 { numbers[i] = read_number(parts[i])? }
     if halves.len() == 2 && halves[1].is_empty() { return .None }
     .Some(Version { numbers, pre: if halves.len() == 2 { halves[1].clone() } else { "" } })
 }
@@ -135,7 +129,7 @@ priv fn install_ending(os: str, install: str) -> Option<str> {
 /// The file that replaces this copy. Nothing means it cannot replace itself, and the release page
 /// is the way.
 pub fn release_file(r: Release, os: str, arch: str, install: str) -> Option<ReleaseFile> {
-    let .Some(ending) = install_ending(os, install) else { return .None }
+    let ending = install_ending(os, install)?
     let system = if os == "macos" { "darwin-$arch" } else { "$os-$arch" }
     // The key without a kind stands for whichever kind was built last, so the ending decides.
     for key in ["$system-$install", system] {

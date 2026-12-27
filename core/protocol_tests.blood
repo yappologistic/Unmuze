@@ -14,7 +14,7 @@ test "every message survives the trip byte for byte" {
     provide { std.sys.Host } {
         let names = Set.new<str>()
         for line in fixture("messages.jsonl")? {
-            assert std.json.encode(std.json.decode<Msg>(line)?) == line
+            assert read_msg(line) is .Some(m) && std.json.encode(m) == line
             names.insert(line_name(line))
         }
         // One of each: adding a message without a line here is a mistake.
@@ -34,11 +34,14 @@ test "every event survives the trip byte for byte" {
 }
 
 test "an unknown or damaged message is refused, never taken for another one" {
-    for line in ["", "null", "{}", "\"stop\"", "\"cancel\"", "{\"cancel\":{}}", "{\"cancel\":{\"id\":1}}", "{\"cancel\":{\"id\":\"a\"},\"start\":{}}", "\"start\" \"quit\"", "{\"setMode\":{\"mode\":\"Audio\"}}"] {
-        assert (try std.json.decode<Msg>(line)).is_err()
+    for line in ["", "null", "{}", "\"stop\"", "\"cancel\"", "{\"cancel\":{}}", "{\"cancel\":{\"id\":1}}", "{\"cancel\":{\"id\":\"a\"},\"start\":{}}", "\"start\" \"quit\"", "{\"setMode\":{\"mode\":\"Audio\"}}",
+        "{\"start\":{}}", "{\"selectEntry\":{\"index\":4294967296,\"on\":true}}", "{\"selectEntry\":{\"index\":1.5,\"on\":true}}", "{\"selectAll\":{\"on\":1}}",
+        "{\"setFilter\":{\"query\":\"\",\"dates\":\"never\",\"grouping\":\"none\"}}", "{\"hello\":{\"appVersion\":\"0.6.0\"}}",
+        "{\"host\":{\"id\":-1,\"reply\":\"done\"}}", "{\"host\":{\"id\":1,\"reply\":\"text\"}}", "{\"host\":{\"id\":1,\"reply\":{\"file\":{\"bytes\":1}}}}"] {
+        assert read_msg(line) is .None
     }
 }
 
 test "a message with an extra field is still read" {
-    assert std.json.decode<Msg>("{\"cancel\":{\"id\":\"a\",\"why\":[1]}}")? == Msg.Cancel("a")
+    assert read_msg("{\"cancel\":{\"id\":\"a\",\"why\":[1]}}") == .Some(Msg.Cancel("a"))
 }

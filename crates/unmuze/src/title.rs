@@ -8,7 +8,7 @@ use crate::app::State;
 use crate::icons;
 use crate::theme::{BAR, Look, corner};
 use crate::type_scale;
-use crate::widgets::{COMMAND, IconButton, RING, keycap, layer, line};
+use crate::widgets::{Button, COMMAND, keycap, layer, line};
 
 /// The width of the field in the middle, where there is room for it.
 const FIELD: f32 = 360.0;
@@ -31,18 +31,16 @@ pub(crate) fn title(look: &Look, cx: &mut Cx<State>, zoom: f32) -> El {
 fn bar(look: &Look, insets: ChromeInsets) -> El {
     let fold = look.has_rail().then(|| {
         let does = if look.labels {
-            "Fold the side"
+            "Fold the sidebar"
         } else {
-            "Unfold the side"
+            "Unfold the sidebar"
         };
-        IconButton::new(look, "fold", &icons::PANEL_LEFT, does)
-            .ground(look.desk())
+        Button::sign(look, "fold", &icons::PANEL_LEFT, does)
             .on_press(|state: &mut State, tx: &mut Tx| {
                 // Short, and all of the window on one curve: the page grows by what the side loses.
                 tx.motion(state.look().motion.default_effects);
                 state.fold();
             })
-            .el()
             .size(FOLD, FOLD)
             .help_keys([COMMAND, "B"])
             .help_side(Side::Bottom)
@@ -83,11 +81,9 @@ fn search(look: &Look, width: f32) -> El {
         .hover_fill(tone(0.05 + states::HOVER))
         .press_fill(tone(0.05 + states::PRESSED))
         .motion(look.motion.fast_effects)
-        .focus_ring(RING[0], RING[1], scheme.primary)
         .role("button")
         .label("Paste a link or search")
         .focusable(true)
-        .press_on_return()
         .on_press(State::open_palette)
         .child(rune::icon(&icons::SEARCH, 16.0).color(quiet))
         .child(line("Paste a link or search", type_scale::SECOND, quiet).grow(1.0))

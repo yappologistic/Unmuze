@@ -1,5 +1,5 @@
-//! A faint light at the top of the sheet, in the colours of the cover of what is
-//! open, or of the accent. It ends before the middle of the page: the rest stays neutral.
+//! A faint light at the top of the sheet, in the colours of the cover of what is open, or of the
+//! accent. It ends before the middle of the page: the rest stays neutral.
 //!
 //! It is drawn once and stands still. It keeps to tones close to the page's own, whatever the
 //! cover looks like, because words stand on it.
@@ -8,11 +8,11 @@ use std::cell::RefCell;
 
 use rune::{Color, El, Transition};
 use rusty_glass::material3::{Hct, TonalPalette};
-use unmuze_link::protocol::{Download, Queue, Status};
 
-use crate::activity::is_active;
+use crate::activity::is_running;
 use crate::app::{Page, State};
 use crate::theme::{Look, corner};
+use crate::widgets::over_all;
 
 /// The tone of the light on a light page and on a dark one, and how colourful it may be.
 const TONES: [(f64, f64); 2] = [(97.5, 5.0), (14.0, 8.0)];
@@ -33,19 +33,11 @@ impl Cover {
         {
             return Some(*colours);
         }
-        let colours = pixels(state, url)?.with_rgba(|wide, _, rgba| colours(wide, rgba))??;
+        let picture = state.picture(url, 64.0, 1.0)?;
+        let colours = picture.with_rgba(|wide, _, rgba| colours(wide, rgba))??;
         self.0.replace(Some((url.to_owned(), colours)));
         Some(colours)
     }
-}
-
-fn pixels(state: &State, url: &str) -> Option<rune::Pixels> {
-    #[cfg(any(test, feature = "snap"))]
-    if let Some(picture) = crate::scenes::picture(url) {
-        return Some(picture);
-    }
-    let image = state.bridge.as_ref()?.thumbnail(url, 64.0, 1.0)?;
-    image.is_ready().then(|| image.pixels().clone())
 }
 
 /// The average of the left, the middle and the right of a picture. Colourful pixels count more:
@@ -95,17 +87,13 @@ fn colours(wide: u32, rgba: &[u8]) -> Option<[TonalPalette; 3]> {
 fn cover(state: &State) -> Option<&str> {
     let url = match state.page {
         Page::Download => &state.core.draft.media.as_ref()?.thumbnail,
-        Page::Queue => &running(&state.core.queue)?.thumbnail,
+        Page::Queue => {
+            let mut items = state.core.queue.items.iter();
+            &items.find(|item| is_running(item.status))?.thumbnail
+        }
         Page::Library | Page::Settings | Page::Help => return None,
     };
     (!url.is_empty()).then_some(url)
-}
-
-fn running(queue: &Queue) -> Option<&Download> {
-    queue
-        .items
-        .iter()
-        .find(|item| item.status != Status::Waiting && is_active(item.status))
 }
 
 /// What a light becomes on this page.
@@ -141,8 +129,7 @@ pub(crate) fn backdrop(state: &State, look: &Look) -> Option<El> {
         // Close to a bell curve: a straight fade would show where it ends.
         let stops = [(0.0, 1.0), (0.25, 0.8), (0.5, 0.4), (0.75, 0.1), (1.0, 0.0)]
             .map(|(at, share)| (at, color.alpha(share)));
-        rune::el()
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        over_all(rune::el())
             .corners(round)
             .radial_gradient([at, 0.0], [wide * 0.5, REACH], stops)
     };
@@ -161,6 +148,8 @@ pub(crate) fn backdrop(state: &State, look: &Look) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
+    use unmuze_link::protocol::{Download, Queue, Status};
+
     use super::*;
     use crate::theme::{ACCENTS, Around, appearance, look};
 
@@ -189,6 +178,26 @@ mod tests {
         let poster = picture(|x| if x % 6 == 0 { [220, 30, 60] } else { [120; 3] });
         let parts = colours(60, &poster).unwrap();
         assert!(parts.iter().all(|part| part.chroma > 25.0), "{parts:?}");
+    }
+
+    #[test]
+    fn the_queue_has_the_light_of_what_runs() {
+        let item = |status| Download {
+            thumbnail: format!("{status:?}"),
+            status,
+            ..Download::default()
+        };
+        let mut state = State::new();
+        state.page = Page::Queue;
+        let mut queue = Queue {
+            items: vec![item(Status::Completed), item(Status::Waiting)],
+            ..Queue::default()
+        };
+        state.core.queue = queue.clone().into();
+        assert_eq!(cover(&state), None);
+        queue.items.push(item(Status::Downloading));
+        state.core.queue = queue.into();
+        assert_eq!(cover(&state), Some("Downloading"));
     }
 
     #[test]

@@ -17,7 +17,7 @@ priv fn link(text: str) -> Link {
 }
 
 test "each host belongs to its platform" {
-    let rows: [(str, Platform); 26] = [
+    let rows: [(str, Platform); 33] = [
         ("https://www.youtube.com/watch?v=abc", .YouTube),
         ("https://youtu.be/abc", .YouTube),
         ("https://music.youtube.com/watch?v=abc", .YouTube),
@@ -36,7 +36,14 @@ test "each host belongs to its platform" {
         ("https://mobile.twitter.com/someone/statuses/1234567890", .Twitter),
         ("https://api.x.com/someone/status/1234567890", .Unsupported),
         ("https://www.pinterest.com/pin/1234567890/", .Pinterest),
-        ("https://ca.pinterest.com/pin/1234567890/", .Unsupported),
+        ("https://ca.pinterest.com/pin/1234567890/", .Pinterest),
+        ("https://www.pinterest.de/pin/1234567890/", .Pinterest),
+        ("https://www.pinterest.com.au/pin/1234567890/", .Pinterest),
+        ("https://pinterest.co.uk/pin/1234567890/", .Pinterest),
+        ("https://pinterest.evil.example/pin/1234567890/", .Unsupported),
+        ("https://pinterest.co.uk.example/pin/1234567890/", .Unsupported),
+        ("https://evilpinterest.com/pin/1234567890/", .Unsupported),
+        ("https://mobile.x.com/someone/status/1234567890", .Twitter),
         ("https://pin.it/abc123", .Pinterest),
         ("https://open.spotify.com/track/abc", .Spotify),
         ("https://example.com/file.mp4", .Unsupported),
@@ -65,7 +72,7 @@ test "single items are accepted" {
         "https://youtu.be/abc", "http://youtu.be/abc", "https://on.soundcloud.com/abc123", "https://www.tiktok.com/@artist/video/1234567890",
         "https://m.tiktok.com/v/1234567890.html", "https://www.tiktok.com/t/ZT123/", "https://vm.tiktok.com/ZMabc123/", "https://vt.tiktok.com/ZMabc123/",
         "https://www.instagram.com/p/Abc123/", "https://www.instagram.com/reel/Abc123/", "https://www.instagram.com/reels/Abc123/",
-        "https://www.instagram.com/tv/Abc123/?igsh=1", "https://x.com/someone/status/1234567890/video/1",
+        "https://www.instagram.com/tv/Abc123/?igsh=1", "https://www.instagram.com/some.one/reel/Abc123/", "https://www.instagram.com/some.one/p/Abc123/", "https://x.com/someone/status/1234567890/video/1",
         "https://twitter.com/someone/statuses/1234567890/photo/1", "https://mobile.twitter.com/i/web/status/1234567890",
         "https://mobile.twitter.com/i/status/1234567890", "https://www.pinterest.com/pin/1234567890/", "https://pin.it/abc123",
         "  https://youtu.be/abc\n",
@@ -75,30 +82,32 @@ test "single items are accepted" {
 }
 
 test "profiles, boards, searches and the like are refused in words" {
-    let rows: [(str, str); 24] = [
-        ("https://www.tiktok.com/@artist", "individual public TikTok"),
-        ("https://www.tiktok.com/", "individual public TikTok"),
-        ("https://vm.tiktok.com/", "individual public TikTok"),
-        ("https://www.tiktok.com/@artist/video/", "individual public TikTok"),
-        ("https://www.instagram.com/someone/", "Instagram post"),
-        ("https://www.instagram.com/p/", "Instagram post"),
-        ("https://www.instagram.com/stories/someone/1234567890/", "Instagram post"),
-        ("https://x.com/someone", "Twitter/X post"),
-        ("https://twitter.com/search?q=someone", "Twitter/X post"),
-        ("https://x.com/someone/lists/123", "Twitter/X post"),
-        ("https://x.com/someone/status/12a", "Twitter/X post"),
-        ("https://x.com/someone/status/123/photo/x", "Twitter/X post"),
-        ("https://x.com/someone/status/123/likes", "Twitter/X post"),
-        ("https://www.pinterest.com/someone/board-name/", "Pinterest video Pin"),
-        ("https://www.pinterest.com/example/pin/1234567890/", "Pinterest video Pin"),
-        ("https://www.pinterest.com/search/pins/?q=someone", "Pinterest video Pin"),
-        ("https://www.pinterest.com/pin/123/sent/", "Pinterest video Pin"),
-        ("https://pin.it/abc123/extra", "Pinterest video Pin"),
-        ("https://open.spotify.com/track/abc", "Spotify links cannot"),
-        ("https://example.com/video", "currently supports"),
+    let rows: [(str, str); 26] = [
+        ("https://www.tiktok.com/@artist", "of a TikTok video"),
+        ("https://www.tiktok.com/", "of a TikTok video"),
+        ("https://vm.tiktok.com/", "of a TikTok video"),
+        ("https://www.tiktok.com/@artist/video/", "of a TikTok video"),
+        ("https://www.instagram.com/someone/", "of an Instagram post"),
+        ("https://www.instagram.com/p/", "of an Instagram post"),
+        ("https://www.instagram.com/stories/someone/1234567890/", "of an Instagram post"),
+        ("https://www.instagram.com/share/reel/Abc123/", "of an Instagram post"),
+        ("https://www.instagram.com/reels/audio/123/", "of an Instagram post"),
+        ("https://x.com/someone", "of a Twitter/X post"),
+        ("https://twitter.com/search?q=someone", "of a Twitter/X post"),
+        ("https://x.com/someone/lists/123", "of a Twitter/X post"),
+        ("https://x.com/someone/status/12a", "of a Twitter/X post"),
+        ("https://x.com/someone/status/123/photo/x", "of a Twitter/X post"),
+        ("https://x.com/someone/status/123/likes", "of a Twitter/X post"),
+        ("https://www.pinterest.com/someone/board-name/", "of a Pinterest video"),
+        ("https://www.pinterest.com/example/pin/1234567890/", "of a Pinterest video"),
+        ("https://www.pinterest.com/search/pins/?q=someone", "of a Pinterest video"),
+        ("https://www.pinterest.com/pin/123/comments/", "of a Pinterest video"),
+        ("https://pin.it/abc123/extra", "of a Pinterest video"),
+        ("https://open.spotify.com/track/abc", "Spotify has no files"),
+        ("https://example.com/video", "Unmuze works with"),
         ("ftp://youtu.be/abc", "starts with https://"),
         ("youtu.be/abc", "starts with https://"),
-        ("not a url", "complete media URL"),
+        ("not a url", "a complete link"),
         ("https://youtu.be/abc https://youtu.be/def", "starts with https://"),
     ]
     for r in rows { assert refusal(r.0).contains(r.1) }
@@ -122,6 +131,13 @@ test "playlists are told from single items" {
     assert link("https://www.youtube.com/watch?v=abc&list=PL123").video == "abc"
     assert link("https://youtu.be/abc?list=PL123").video == "abc" && link("https://www.youtu.be/abc?list=PL123").video == "abc"
     assert link("https://www.youtube.com/playlist?list=PL123").video == ""
+}
+
+test "a pin is asked for at one address, wherever its link was copied" {
+    // The last one is where a browser ends that opened a pin.it link.
+    for text in ["https://www.pinterest.com/pin/123/", "https://de.pinterest.com/pin/123/?utm=1", "https://pinterest.co.uk/pin/123", "https://www.pinterest.com/pin/123/sent/?invite_code=a"] {
+        assert link(text).url == "https://www.pinterest.com/pin/123/"
+    }
 }
 
 test "a name and a password never stay in the link" {

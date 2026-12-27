@@ -1,7 +1,7 @@
 /// What a download can be saved as: the presets, and the exact formats a source offers.
 namespace unmuze_core
 
-/// A source can list hundreds of formats. The best ones stay.
+/// A source can list hundreds of formats of a kind. The best ones stay.
 priv const MAX_FORMATS: u64 = 120
 
 priv const AUDIO_PRESETS: [(str, str, str); 6] = [
@@ -31,10 +31,8 @@ pub struct Formats {
 }
 
 pub fn presets(mode: Mode) -> Vec<Choice> {
-    let out: Vec<Choice> = []
     let rows: [(str, str, str)] = if mode == .Audio { AUDIO_PRESETS } else { VIDEO_PRESETS }
-    for r in rows { out.push(Choice { value: r.0.clone(), label: r.1.clone(), detail: r.2.clone() }) }
-    out
+    [Choice { value: r.0.clone(), label: r.1.clone(), detail: r.2.clone() } for r in rows]
 }
 
 /// `preset` if this mode has it, otherwise "best".
@@ -63,13 +61,7 @@ pub fn format_label(mode: Mode, preset: str, format: Option<str>) -> str {
 }
 
 priv fn joined(parts: [str], between: str) -> str {
-    let out = ""
-    for p in parts {
-        if p.trim().is_empty() { continue }
-        if !out.is_empty() { out.push(between) }
-        out.push(p.trim())
-    }
-    out
+    std.text.join([p.trim().clone() for p in parts if !p.trim().is_empty()], between)
 }
 
 /// A text that says something: yt-dlp writes "none" and "unknown" for what is not there.
@@ -121,19 +113,11 @@ priv fn format_choice(f: std.json.DocNode, id: str, kind: Mode) -> Choice {
     }
     let bytes = if positive(f, "filesize") > 0.0 { positive(f, "filesize") } else { positive(f, "filesize_approx") }
     let label = if kind == .Audio {
-        let name = if !note.is_empty() { note.clone() } else if !audio.is_empty() { audio.clone() } else { "Audio" }
+        let name = first_of([note, audio.clone(), "Audio"])
         let codec = if audio == name { "" } else { audio.clone() }
         joined([name, codec, ext, rate_label(rate, "")], " · ")
     } else {
-        let name = if !note.is_empty() {
-            note.clone()
-        } else if !resolution.is_empty() {
-            resolution.clone()
-        } else if height > 0 {
-            "${height}p"
-        } else {
-            id.clone()
-        }
+        let name = first_of([note, resolution.clone(), if height > 0 { "${height}p" } else { "" }, id.clone()])
         let size = if resolution == name { "" } else { resolution.clone() }
         joined([name, size, ext, fps.clone(), rate_label(rate, "")], " · ")
     }
@@ -145,25 +129,21 @@ priv fn format_choice(f: std.json.DocNode, id: str, kind: Mode) -> Choice {
     Choice { value: id.clone(), label, detail: joined([metrics, codecs], ". ") }
 }
 
-/// The exact formats of an item, best first. yt-dlp lists the best one last.
+/// The exact formats of an item, best first.
 pub fn read_formats(item: std.json.DocNode, duration: Option<u64>) -> Formats {
+    let offers = read_offers(item)
     let out = Formats {
         audio: [],
         video: [],
-        audio_presets: preset_rows(item, .Audio, duration),
-        video_presets: preset_rows(item, .Video, duration),
+        audio_presets: preset_rows(offers, .Audio, duration),
+        video_presets: preset_rows(offers, .Video, duration),
     }
-    let .Some(list) = item.get("formats") else { return out }
-    if !list.is_array() { return out }
-    let left = list.len()
-    while left > 0 && out.audio.len() + out.video.len() < MAX_FORMATS {
-        left -= 1
-        let .Some(f) = list.at(left) else { break }
-        let .Some(id) = clean_format_id(text_of(f, "format_id")) else { continue }
+    for_each_format(item) { f =>
+        let .Some(id) = clean_format_id(text_of(f, "format_id")) else { return }
         match format_kind(f) {
-            .Some(.Audio) => out.audio.push(format_choice(f, id, .Audio))
-            .Some(.Video) => out.video.push(format_choice(f, id, .Video))
-            .None => {}
+            .Some(.Audio) if out.audio.len() < MAX_FORMATS => out.audio.push(format_choice(f, id, .Audio))
+            .Some(.Video) if out.video.len() < MAX_FORMATS => out.video.push(format_choice(f, id, .Video))
+            _ => {}
         }
     }
     out

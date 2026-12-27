@@ -1,5 +1,7 @@
 //! The side, the line at the foot, and what is the same on every page.
 
+use unmuze_link::protocol::{Filter, Library, Queue};
+
 use super::*;
 
 /// The places stand below each other where there is room at the side, and else in a line at the foot.
@@ -82,6 +84,66 @@ fn the_downloads_are_told_of_on_every_page_and_move_nothing() {
         assert!(!says(&window, "All saved"), "it left");
         assert_eq!(window.next_wake(), None);
     }
+}
+
+/// The core kept what was not finished at the last end. Nobody has started that just now.
+#[test]
+fn what_the_queue_has_at_the_start_is_shown_and_not_announced() {
+    let mut window = window(SIZES[0], false, |_| ());
+    window.update(|state, tx| {
+        let version = String::new();
+        for event in [
+            Event::Ready { version },
+            Event::Draft(unmuze_link::protocol::Draft::default()),
+            Event::Queue(scenes::running(3)),
+            Event::Settings(scenes::settings()),
+        ] {
+            state.apply(event, tx);
+        }
+    });
+    rest(&mut window);
+    assert_eq!(window.state.page, Page::Download);
+    assert!(!window.state.notice_shown);
+    assert_eq!(window.find("show-queue"), None, "as after Start");
+    assert!(says(&window, "3 downloads"), "at the foot");
+    let label = |key: &str| {
+        let there = window.elements();
+        let mut there = there.iter().filter(|el| el.key.as_deref() == Some(key));
+        there.next().and_then(|el| el.label.clone())
+    };
+    assert_eq!(
+        label("places/1").as_deref(),
+        Some("Queue, 3 downloads are running")
+    );
+    window.update(|state, _| state.go(Page::Queue));
+    rest(&mut window);
+    for id in 0..3 {
+        assert!(window.find(&format!("download/{id}")).is_some(), "{id}");
+    }
+}
+
+/// They would push what the downloads do out of a narrow window.
+#[test]
+fn the_keys_at_the_foot_are_there_where_there_is_room() {
+    for (size, room) in SIZES.into_iter().zip([true, true, false]) {
+        let mut window = window(size, false, settings);
+        rest(&mut window);
+        assert_eq!(says(&window, "Paste a link"), room, "{size:?}");
+    }
+}
+
+/// Rows that come and go because of the core do so in sight, though nobody pressed anything.
+#[test]
+fn a_row_that_the_core_takes_away_leaves_and_does_not_vanish() {
+    let mut window = window(SIZES[0], false, scene_named("queue"));
+    rest(&mut window);
+    let mut queue = scenes::running(3);
+    queue.items.truncate(1);
+    window.update(|state, tx| {
+        state.apply(Event::Queue(queue), tx);
+    });
+    window.frame(FRAME);
+    assert!(window.elements().iter().any(|el| el.exiting));
 }
 
 /// How fast it goes is told of one download, where there is room.
@@ -273,9 +335,17 @@ fn the_head_has_a_line_only_while_something_lies_under_it() {
     window.update(|_, tx| tx.scroll_to_y("settings/scroll", 200.0));
     rest(&mut window);
     assert_eq!(window.state.edge.get(), 1.0);
-    window.update(|state, _| state.go(Page::Help));
-    rest(&mut window);
-    assert_eq!(window.state.edge.get(), 0.0);
+    // The next page begins at its top, and is never seen with the line.
+    for page in Page::ALL.into_iter().filter(|page| *page != Page::Settings) {
+        window.update(|state, _| state.go(page));
+        window.frame(FRAME);
+        assert_eq!(window.state.edge.get(), 0.0, "{}", page.name());
+        window.update(|state, _| state.go(Page::Settings));
+        rest(&mut window);
+        window.update(|_, tx| tx.scroll_to_y("settings/scroll", 200.0));
+        rest(&mut window);
+        assert_eq!(window.state.edge.get(), 1.0);
+    }
 }
 
 /// The buttons of the system lie over the bar: on a Mac at its left, on Windows at its right, and
@@ -335,7 +405,7 @@ fn the_field_at_the_top_opens_what_finds_everything() {
     }
 }
 
-fn scene_named(name: &str) -> fn(&mut State) {
+pub(super) fn scene_named(name: &str) -> fn(&mut State) {
     let scene = scenes::ALL.iter().find(|(own, _)| *own == name);
     scene.expect("a scene").1
 }
@@ -376,23 +446,228 @@ fn a_page_fades_away_under_the_glass_and_nowhere_else() {
 #[test]
 fn the_window_starts_with_the_look_of_a_new_installation() {
     let core = include_str!("../../../../core/settings.blood");
-    let from = core.split("fn default_appearance()").nth(1).unwrap();
-    let from = from.split("\n}").next().unwrap();
     let own = crate::theme::appearance();
+    // The usual one of some words stands first, and that of a number between its two ends.
     for (name, value) in [
-        ("glass", own.glass.to_string()),
-        ("scale", own.scale.to_string()),
-        ("labels", own.labels.to_string()),
-        ("style", format!("{:?}", own.style)),
-        ("contrast", format!("{:?}", own.contrast)),
-        ("motion", format!("{:?}", own.motion)),
-        ("density", format!("{:?}", own.density)),
-        ("start_page", format!("{:?}", own.start_page)),
-        ("backdrop", format!("{:?}", own.backdrop)),
-        ("navigation", format!("{:?}", own.navigation)),
+        ("style", own.style),
+        ("contrast", own.contrast),
+        ("motion", own.motion),
+        ("density", own.density),
+        ("startPage", own.start_page),
+        ("backdrop", own.backdrop),
+        ("navigation", own.navigation),
     ] {
-        let line = format!("\n        {name}: {value},");
-        assert!(from.contains(&line), "{line}");
+        let line = format!("one_of(look, \"{name}\", [\"{value}\"");
+        assert!(core.contains(&line), "{line}");
     }
-    assert!(core.contains(&format!("\"{}\"", own.accent)));
+    for (name, low, value) in [("glass", 0, own.glass), ("scale", 80, own.scale)] {
+        let line = format!("count_in(look, \"{name}\", {low}, {value}, ");
+        assert!(core.contains(&line), "{line}");
+    }
+    assert!(core.contains(&format!("bool_at(look, \"labels\") ?? {}", own.labels)));
+    assert!(core.contains(&format!("ACCENT: str = \"{}\"", own.accent)));
+}
+
+/// The menu of a row goes with the row. Were it still open for the window, Escape would not reach
+/// a message, and it would be there again with the row.
+#[test]
+fn a_menu_goes_with_its_row_and_the_keyboard_stays() {
+    let mut window = window(SIZES[0], false, scene_named("queue"));
+    rest(&mut window);
+    window.click("more/d5");
+    rest(&mut window);
+    assert!(window.state.menu.is_some());
+    window.update(|state, tx| {
+        state.apply(Event::Queue(Queue::default()), tx);
+    });
+    rest(&mut window);
+    assert_eq!(window.state.menu, None);
+    let elements = window.elements();
+    let focused = elements.iter().find(|el| el.focused);
+    assert_eq!(focused.and_then(|el| el.key.as_deref()), Some("places/1"));
+}
+
+/// Seconds go by, and the window is drawn as it wants to be.
+fn wait(window: &mut Runtime<State>, seconds: u32) {
+    for _ in 0..seconds * 10 {
+        window.frame(0.1);
+    }
+}
+
+/// Nobody has to be quick to press the button on it or to read it to its end
+/// (<https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html>).
+#[test]
+fn a_message_stays_while_it_is_pointed_at_or_has_the_keyboard() {
+    for keyboard in [false, true] {
+        let mut window = window(SIZES[0], false, settings);
+        window.update(|state, tx| state.say("No.", tx));
+        rest(&mut window);
+        let [x, y, width, height] = rect(&window, "message");
+        if keyboard {
+            window.update(|_, tx| tx.focus("message/dismiss", true));
+        } else {
+            window.pointer_move(x + width * 0.3, y + height * 0.5);
+        }
+        wait(&mut window, 30);
+        assert!(window.state.notice_shown, "keyboard {keyboard}");
+        if keyboard {
+            window.update(|_, tx| tx.focus("places/0", true));
+        } else {
+            window.pointer_move(x, 10.0);
+        }
+        wait(&mut window, 6);
+        assert!(!window.state.notice_shown, "keyboard {keyboard}");
+        assert_eq!(window.next_wake(), None);
+    }
+}
+
+/// The second one comes to where the pointer or the keyboard is already.
+#[test]
+fn a_message_that_follows_another_stays_as_long_as_that_one() {
+    for (keyboard, reset) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut window = window(SIZES[0], false, settings);
+        window.update(|state, tx| state.say("No.", tx));
+        rest(&mut window);
+        let [x, y, width, height] = rect(&window, "message");
+        if keyboard {
+            window.update(|_, tx| tx.focus("message/dismiss", true));
+        } else {
+            window.pointer_move(x + width * 0.3, y + height * 0.5);
+        }
+        wait(&mut window, 1);
+        window.update(|state, tx| {
+            if reset {
+                state.reset(SettingsPart::Appearance, tx);
+            } else {
+                state.say("No again.", tx);
+            }
+        });
+        wait(&mut window, 30);
+        assert!(window.state.notice_shown, "keyboard {keyboard}");
+        if keyboard {
+            window.update(|_, tx| tx.focus("places/0", true));
+        } else {
+            window.pointer_move(x, 10.0);
+        }
+        wait(&mut window, 6);
+        assert!(!window.state.notice_shown, "keyboard {keyboard}");
+    }
+}
+
+/// The message offers it for a while, and the menu of the settings until something else is changed.
+#[test]
+fn the_way_back_from_a_reset_outlives_its_message() {
+    let undoes = |window: &mut Runtime<State>| {
+        window.click("settings/more");
+        rest(window);
+        let shown = window.elements().into_iter();
+        let mut lines = shown.filter(|el| el.role == "menuitem");
+        let offered = lines.any(|el| el.label.as_deref() == Some("Undo the reset"));
+        if !offered {
+            press(window, Key::Escape, false);
+        }
+        offered
+    };
+    let mut window = window(SIZES[0], false, settings);
+    let before = scenes::settings().settings;
+    assert!(!undoes(&mut window));
+    window.update(|state, tx| state.reset(SettingsPart::Appearance, tx));
+    wait(&mut window, 8);
+    assert!(window.state.notice_shown, "it has a button");
+    assert!(window.state.offers_undo);
+    window.update(|state, tx| state.say("Something else.", tx));
+    assert!(!window.state.offers_undo, "another message offers its own");
+    wait(&mut window, 60);
+    assert!(!window.state.notice_shown);
+    assert_eq!(window.next_wake(), None);
+    assert!(undoes(&mut window));
+    window.click("settings/more/0");
+    rest(&mut window);
+    assert_eq!(sent(&window).last(), Some(&Msg::SetSettings(before)));
+    assert!(!undoes(&mut window));
+
+    let changes: [fn(&mut State); 2] = [State::fold, |state| {
+        crate::screens::settings::ask_to_reset(state);
+        state.answer(true);
+    }];
+    for change in changes {
+        window.update(|state, tx| state.reset(SettingsPart::Appearance, tx));
+        window.update(|state, _| change(state));
+        assert!(!window.state.notice_shown, "its message goes with it");
+        assert!(
+            !undoes(&mut window),
+            "it would take back more than the reset"
+        );
+    }
+}
+
+/// The name beside a sign is that of the place under the pointer, and goes with the pointer.
+#[test]
+fn the_name_of_a_place_follows_the_pointer() {
+    let bare = |state: &mut State| {
+        settings(state);
+        state.fold();
+    };
+    for size in [SIZES[0], SIZES[2]] {
+        let mut window = window(size, false, bare);
+        rest(&mut window);
+        for (at, page) in [(0, Page::Download), (1, Page::Queue), (4, Page::Help)] {
+            let (x, y) = window.find(&format!("places/{at}")).unwrap();
+            window.pointer_move(x, y);
+            window.frame(FRAME);
+            assert_eq!(window.state.pointed, Some(page), "{size:?}");
+            let hint = format!("hint/{}", page.name());
+            assert!(window.find(&hint).is_some(), "{size:?}");
+        }
+        window.pointer_move(size.0 * 0.5, 80.0);
+        window.frame(FRAME);
+        assert_eq!(window.state.pointed, None, "{size:?}");
+    }
+}
+
+#[test]
+fn a_name_that_is_there_is_not_shown_twice() {
+    let mut window = window(SIZES[0], false, settings);
+    rest(&mut window);
+    let (x, y) = window.find("places/1").unwrap();
+    window.pointer_move(x, y);
+    press(&mut window, Key::Command('3'), true);
+    rest(&mut window);
+    assert_eq!(window.state.pointed, Some(Page::Queue));
+    assert_eq!(window.find("hint/Queue"), None);
+}
+
+/// One Escape closes one thing, and what lies on top goes first.
+#[test]
+fn escape_closes_a_menu_before_a_message() {
+    let mut window = window(SIZES[0], false, scene_named("queue"));
+    window.update(|state, tx| state.say("No.", tx));
+    rest(&mut window);
+    window.click("more/d5");
+    rest(&mut window);
+    press(&mut window, Key::Escape, false);
+    assert!(window.state.menu.is_none() && window.state.notice_shown);
+    press(&mut window, Key::Escape, false);
+    assert!(!window.state.notice_shown);
+}
+
+/// What stands beside the button changes with what is chosen in its menu, and the menu stays.
+#[test]
+fn a_menu_stays_when_only_its_place_changes() {
+    let mut window = window(SIZES[0], false, scene_named("library-filters"));
+    rest(&mut window);
+    if window.state.menu.is_none() {
+        window.click("filter");
+        rest(&mut window);
+    }
+    window.update(|state, tx| {
+        let mut library = Library::clone(&state.core.library);
+        library.filter = Filter::default();
+        state.apply(Event::Library(library), tx);
+    });
+    rest(&mut window);
+    assert_eq!(window.state.menu.as_deref(), Some("filter"));
+    let elements = window.elements();
+    let focused = elements.iter().find(|el| el.focused).expect("a focus");
+    assert!(focused.path.contains("filter%2F"), "{}", focused.path);
 }

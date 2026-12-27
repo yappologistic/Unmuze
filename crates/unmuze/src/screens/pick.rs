@@ -6,28 +6,12 @@ use unmuze_link::protocol::{Entry, Msg};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Anchor(Option<u32>);
 
-/// How many of all rows are chosen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Share {
-    None,
-    Some,
-    All,
-}
-
-impl Share {
-    pub(crate) fn of(selected: u32, entries: usize) -> Self {
-        match usize::try_from(selected) {
-            Ok(0) => Self::None,
-            Ok(selected) if selected < entries => Self::Some,
-            _ => Self::All,
-        }
-    }
-
-    /// What the box at the head of the list does: all of them, unless all are chosen already.
-    pub(crate) fn press(self) -> Msg {
-        Msg::SelectAll {
-            on: self != Self::All,
-        }
+/// Whether all rows are chosen, or none, or nothing where it is only some of them.
+pub(super) fn share(selected: u32, entries: usize) -> Option<bool> {
+    match usize::try_from(selected) {
+        Ok(0) => Some(false),
+        Ok(selected) if selected < entries => None,
+        _ => Some(true),
     }
 }
 
@@ -36,21 +20,17 @@ impl Anchor {
     /// every row from there to here takes the state of the row where the range begins.
     pub(crate) fn press(&mut self, entries: &[Entry], index: u32, range: bool) -> Option<Msg> {
         let selected = |index: u32| {
-            entries
-                .iter()
-                .find(|entry| entry.index == index)
-                .map(|entry| entry.selected)
+            let mut entries = entries.iter();
+            let entry = entries.find(|entry| entry.index == index);
+            entry.map(|entry| entry.selected)
         };
         let here = selected(index)?;
         if range
             && let Some(from) = self.0
             && let Some(on) = selected(from)
         {
-            return Some(Msg::SelectRange {
-                from,
-                to: index,
-                on,
-            });
+            let to = index;
+            return Some(Msg::SelectRange { from, to, on });
         }
         self.0 = Some(index);
         Some(Msg::SelectEntry { index, on: !here })
@@ -143,11 +123,8 @@ mod tests {
     }
 
     #[test]
-    fn the_head_chooses_all_unless_all_are_chosen() {
-        assert_eq!(Share::of(0, 0), Share::None);
-        assert_eq!(Share::of(0, 3).press(), Msg::SelectAll { on: true });
-        assert_eq!(Share::of(2, 3), Share::Some);
-        assert_eq!(Share::of(2, 3).press(), Msg::SelectAll { on: true });
-        assert_eq!(Share::of(3, 3).press(), Msg::SelectAll { on: false });
+    fn the_box_at_the_head_says_whether_all_are_chosen() {
+        let shares = [(0, 0), (0, 3), (2, 3), (3, 3)].map(|(chosen, of)| share(chosen, of));
+        assert_eq!(shares, [Some(false), Some(false), None, Some(true)]);
     }
 }

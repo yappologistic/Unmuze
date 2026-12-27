@@ -6,15 +6,14 @@ use rusty_glass::Selection;
 use rusty_glass::components::Ground;
 use rusty_glass::material3::state as states;
 
-use crate::activity::NUMBERS;
 use crate::app::{Page, State};
 use crate::icons;
 use crate::theme::{BAR, LINE, Look, RIM, corner};
-use crate::type_scale;
-use crate::widgets::{EDGE, HEAD, RING, layer, line};
+use crate::type_scale::{self, figures};
+use crate::widgets::{EDGE, HEAD, layer, line, radio, radios, ring_inside};
 
 /// The places people come for. The ones they need now and then stand apart from them.
-const FIRST: usize = 3;
+const FIRST: f32 = 3.0;
 /// The height of a place at the side, and the points to the next one.
 const HIGH: f32 = 32.0;
 const GAP: f32 = 2.0;
@@ -26,7 +25,7 @@ const SIGN: f32 = 18.0;
 const AROUND: f32 = 6.0;
 const COUNT: f32 = 5.0;
 
-fn icon(page: Page) -> &'static Icon {
+pub(crate) fn icon(page: Page) -> &'static Icon {
     match page {
         Page::Download => &icons::DOWNLOAD,
         Page::Queue => &icons::LIST,
@@ -34,6 +33,16 @@ fn icon(page: Page) -> &'static Icon {
         Page::Settings => &icons::SETTINGS,
         Page::Help => &icons::CIRCLE_QUESTION_MARK,
     }
+}
+
+/// The key of a place, at the side and at the foot.
+pub(crate) fn place_key(page: Page) -> String {
+    format!("places/{}", page as usize)
+}
+
+/// How many places come before this one.
+fn before(page: Page) -> f32 {
+    f32::from(page as u8)
 }
 
 pub(crate) fn navigation(state: &State, look: &Look) -> El {
@@ -46,22 +55,19 @@ pub(crate) fn navigation(state: &State, look: &Look) -> El {
 
 /// Where a place stands in the side: `[x, y, width, height]`. The first is in line with the title
 /// of the page, and the last ends a little above the end of the sheet.
-fn spot(look: &Look, place: usize) -> [f32; 4] {
-    let along = |places: usize| f32::from(u8::try_from(places).unwrap_or(u8::MAX)) * (HIGH + GAP);
-    let y = if place < FIRST {
-        BAR + (HEAD - HIGH) * 0.5 + along(place)
+fn spot(look: &Look, page: Page) -> [f32; 4] {
+    let at = before(page);
+    let y = if at < FIRST {
+        BAR + (HEAD - HIGH) * 0.5 + at * (HIGH + GAP)
     } else {
-        look.height - LINE - RIM + GAP - along(Page::ALL.len() - place)
+        look.height - LINE - RIM + GAP - (COUNT - at) * (HIGH + GAP)
     };
     [RIM, y, look.rail() - 2.0 * RIM, HIGH]
 }
 
 /// The side of the window. It has no ground of its own: it is a part of what the page lies on.
 fn side(state: &State, look: &Look) -> El {
-    let places = Page::ALL
-        .into_iter()
-        .enumerate()
-        .map(|(at, page)| place(state, look, at, page));
+    let places = Page::ALL.map(|page| place(state, look, page));
     rune::el()
         .key("side")
         .pin(Some(0.0), Some(0.0), None, Some(0.0))
@@ -69,25 +75,22 @@ fn side(state: &State, look: &Look) -> El {
         .clip_x()
         .role("navigation")
         .child(
-            rune::el()
+            radios(rune::el(), "Pages")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .role("radiogroup")
-                .label("Pages")
-                .focus_group()
                 .children(places),
         )
 }
 
 /// A place at the side.
-fn place(state: &State, look: &Look, at: usize, page: Page) -> El {
+fn place(state: &State, look: &Look, page: Page) -> El {
     let scheme = &look.scheme;
     let on = page == state.page;
-    let [x, y, width, height] = spot(look, at);
+    let [x, y, width, height] = spot(look, page);
     let (fill, ink) = look.open_place();
     let desk = look.desk();
     let ink = if on { ink } else { scheme.on_surface_variant };
-    let place = rune::row()
-        .key(format!("places/{at}"))
+    let place = radio(ring_inside(rune::row(), look), &spoken(state, page), on)
+        .key(place_key(page))
         .pin(Some(x), Some(y), None, None)
         .size(width, height)
         .pl(PAD)
@@ -96,20 +99,9 @@ fn place(state: &State, look: &Look, at: usize, page: Page) -> El {
         .items_center()
         .radius(corner::CONTROL)
         .fill(if on { fill } else { desk })
-        .focus_ring(RING[0], -RING[0], scheme.primary)
-        .role("radio")
-        .label(spoken(state, page))
-        .checked(on)
-        .focus_selected(on)
-        .focusable(true)
-        .press_on_return()
         .on_press(move |state: &mut State| state.go(page))
         .on_hover_change(move |state: &mut State, over, tx| {
-            if over {
-                state.pointed = Some(page);
-            } else if state.pointed == Some(page) {
-                state.pointed = None;
-            }
+            state.pointed = over.then_some(page);
             // The name is there already.
             if state.look().labels {
                 tx.live_only();
@@ -128,8 +120,7 @@ fn place(state: &State, look: &Look, at: usize, page: Page) -> El {
     }
     let count = (page == Page::Queue && state.activity.count() > 0).then(|| {
         rune::text(state.activity.count().to_string())
-            .font(type_scale::META)
-            .font_features(NUMBERS)
+            .font(figures(type_scale::META))
             .color(scheme.on_surface_variant)
             .nowrap()
     });
@@ -169,8 +160,8 @@ fn foot(state: &State, look: &Look) -> El {
         .size(width, height)
         .radius(height * 0.5);
     let ground = Ground::new(&look.scheme, &state.glass, look.glass(), &piece.ink());
-    let chosen = Page::ALL.iter().position(|page| *page == state.page);
     let (fill, ink) = look.open_place();
+    let chosen = Some(state.page as usize);
     let mut marks = Selection::new(&state.glass, "places", chosen, ground.ink())
         .label("Pages")
         .thickness(thickness)
@@ -209,6 +200,7 @@ fn foot(state: &State, look: &Look) -> El {
         .child(rune::row().role("navigation").child(marks))
         .el();
     rune::row()
+        .key("foot")
         .pin(Some(x), Some(y), None, None)
         .size(width, height)
         .child(group.el(rune::row().child(places)))
@@ -217,6 +209,7 @@ fn foot(state: &State, look: &Look) -> El {
 /// Finds out which of the places in `marks` the pointer is on.
 fn pointed(length: f32, marks: El) -> El {
     rune::row()
+        .key("pointed")
         .on_pointer_move_local(move |state: &mut State, at, tx| {
             let now = under(at.x, length);
             if state.pointed == now {
@@ -246,19 +239,15 @@ fn stand(look: &Look) -> [f32; 4] {
 
 /// Which place is `along` points from the start of the first one at the foot.
 fn under(along: f32, length: f32) -> Option<Page> {
-    (0_u8..)
-        .zip(Page::ALL)
-        .find(|(at, _)| {
-            let start = f32::from(*at) * length;
-            (start..start + length).contains(&along)
-        })
-        .map(|(_, page)| page)
+    Page::ALL.into_iter().find(|page| {
+        let start = before(*page) * length;
+        (start..start + length).contains(&along)
+    })
 }
 
 /// The name of the place the pointer is on, where the places have only signs.
 pub(crate) fn hint(state: &State, look: &Look) -> Option<El> {
     let page = state.pointed.filter(|_| !look.labels)?;
-    let at = Page::ALL.iter().position(|one| *one == page)?;
     let scheme = &look.scheme;
     let chip = rune::row()
         .h(28.0)
@@ -275,12 +264,12 @@ pub(crate) fn hint(state: &State, look: &Look) -> Option<El> {
     // A box wider than any name, so that the chip can stand in its middle.
     let room = 128.0;
     let spot = if look.has_rail() {
-        let [_, y, _, height] = spot(look, at);
+        let [_, y, _, height] = spot(look, page);
         let middle = y + height * 0.5;
         rune::row().pin(Some(look.rail() + 4.0), Some(middle - 14.0), None, None)
     } else {
         let [x, y, ..] = stand(look);
-        let middle = (f32::from(u8::try_from(at).ok()?) + 0.5) * cell(look)[0];
+        let middle = (before(page) + 0.5) * cell(look)[0];
         rune::row()
             .pin(
                 Some(x + AROUND + middle - room * 0.5),

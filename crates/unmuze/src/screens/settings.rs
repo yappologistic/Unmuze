@@ -3,16 +3,16 @@
 //! One section is open at a time. Their names stand in a column beside it, or in a small window
 //! above it.
 
-use rune::{Cx, El, TextEdit, Tx};
+use rune::{El, TextEdit, Tx};
 use rusty_glass::material3::state as states;
-use unmuze_link::protocol::{Msg, Settings, SettingsPart, SettingsView};
+use unmuze_link::protocol::{Appearance, Msg, Settings, SettingsPart, SettingsView};
 
 use super::more::{Action, more};
-use crate::app::{Ask, State};
+use crate::app::State;
 use crate::icons;
 use crate::theme::{self, Look, MARGIN, corner};
 use crate::type_scale;
-use crate::widgets::{Frame, RING, Row, Segments, line, switch};
+use crate::widgets::{Frame, Row, below, line, radio, ring_inside, segments, switch};
 
 mod appearance;
 mod downloads;
@@ -51,8 +51,6 @@ impl Section {
 #[derive(Debug, Default)]
 pub(crate) struct Local {
     accent: TextEdit,
-    /// What stands in the accent field is no colour.
-    accent_wrong: bool,
     /// The defaults of each site are out.
     sites: bool,
     open: Section,
@@ -65,7 +63,6 @@ impl Local {
         let same = theme::accent(&self.accent.text).as_ref() == Some(saved);
         if !same && !self.accent.focused {
             self.accent = TextEdit::new(saved.clone());
-            self.accent_wrong = false;
         }
     }
 
@@ -100,70 +97,58 @@ fn form(look: &Look) -> f32 {
     room.min(FORM)
 }
 
-pub(crate) fn view(state: &State, _: &mut Cx<State>) -> El {
-    let look = &*state.look();
-    let frame = Frame::new(state, look, "settings", "Settings")
-        .detail("Changes are saved as you make them.")
-        .widest(FORM);
-    let Some(view) = state.core.settings.clone() else {
+pub(crate) fn view(state: &State, look: &Look) -> El {
+    let mut frame = Frame::new(state, look, "settings", FORM);
+    frame.title = "Settings";
+    frame.detail = "Changes are saved as you make them.";
+    let Some(view) = &state.core.settings else {
         return frame.el(rune::el());
     };
     let open = state.settings.open;
-    let beside = look.room(f32::INFINITY) >= PANES;
-    let sections = sections(look, open, beside);
-    let frame = frame.actions(menu(state, look, &view));
-    let frame = if beside {
-        frame.side(SIDE, sections)
+    let wide = look.room(f32::INFINITY) >= PANES;
+    let sections = sections(look, open, wide);
+    frame.actions = Some(menu(state, look, view));
+    if wide {
+        frame.side = Some((SIDE, sections));
     } else {
-        frame.bar(sections)
-    };
+        frame.bar = Some(sections);
+    }
+    // A copy, because the function that finds a setting can also change it.
+    let now = &mut view.settings.clone();
     let parts = match open {
-        Section::Appearance => appearance::view(state, look, &view.settings),
-        Section::Downloads => downloads::view(state, look, &view),
+        Section::Appearance => appearance::view(state, look, now),
+        Section::Downloads => downloads::view(state, look, view, now),
         Section::Tools => tools::view(state, look),
-        Section::Updates => tools::updates(state, look, &view.settings),
+        Section::Updates => tools::updates(state, look, now),
     };
-    frame.el(rune::col()
-        .key(open.name())
-        .w_full()
-        .gap(look.between())
-        .children(parts))
+    frame.el(below(look.between()).key(open.name()).children(parts))
 }
 
 /// The names of the sections, below each other or in a line.
-fn sections(look: &Look, open: Section, beside: bool) -> El {
-    let scheme = &look.scheme;
-    let names = Section::ALL
-        .into_iter()
-        .enumerate()
-        .map(|(index, section)| {
-            let on = section == open;
-            let share = |share| scheme.on_surface.alpha(share);
-            let (fill, over, ink) = if on {
-                (share(0.10), share(0.10), scheme.on_surface)
-            } else {
-                (share(0.0), share(states::HOVER), scheme.on_surface_variant)
-            };
-            let name = rune::row()
-                .key(format!("sections/{index}"))
-                .h(look.control())
-                .px(12.0)
-                .items_center()
-                .radius(corner::CONTROL)
-                .fill(fill)
-                .hover_fill(over)
-                .focus_ring(RING[0], -RING[0], scheme.primary)
-                .role("tab")
-                .label(section.name())
-                .checked(on)
-                .focus_selected(on)
-                .focusable(true)
-                .press_on_return()
-                .on_press(move |state: &mut State, tx: &mut Tx| state.settings.open(section, tx))
-                .child(line(section.name(), type_scale::LABEL, ink));
-            if beside { name.w_full() } else { name }
-        });
-    let all = if beside {
+fn sections(look: &Look, open: Section, wide: bool) -> El {
+    let (ink, quiet) = (look.scheme.on_surface, look.scheme.on_surface_variant);
+    let names = Section::ALL.into_iter().enumerate();
+    let names = names.map(|(index, section)| {
+        let on = section == open;
+        let (fill, over, ink) = if on {
+            (0.10, 0.10, ink)
+        } else {
+            (0.0, states::HOVER, quiet)
+        };
+        let name = radio(ring_inside(rune::row(), look), section.name(), on)
+            .key(format!("sections/{index}"))
+            .h(look.control())
+            .px(12.0)
+            .items_center()
+            .radius(corner::CONTROL)
+            .fill(look.scheme.on_surface.alpha(fill))
+            .hover_fill(look.scheme.on_surface.alpha(over))
+            .role("tab")
+            .on_press(move |state: &mut State, tx: &mut Tx| state.settings.open(section, tx))
+            .child(line(section.name(), type_scale::LABEL, ink));
+        if wide { name.w_full() } else { name }
+    });
+    let all = if wide {
         // Its words begin where the title does.
         rune::col().w_full().px(MARGIN - 12.0).pt(8.0)
     } else {
@@ -179,7 +164,7 @@ fn sections(look: &Look, open: Section, beside: bool) -> El {
 
 /// The ways back: for the open section where it was changed, and for everything.
 fn menu(state: &State, look: &Look, view: &SettingsView) -> El {
-    let back = match state.settings.open {
+    let part = match state.settings.open {
         Section::Appearance if view.appearance_changed => {
             Some(("Reset the appearance", SettingsPart::Appearance))
         }
@@ -189,105 +174,81 @@ fn menu(state: &State, look: &Look, view: &SettingsView) -> El {
         _ => None,
     };
     let mut actions = Vec::new();
-    if let Some((label, part)) = back {
+    if state.can_undo() {
         actions.push(Action::new(
             &icons::ROTATE_CCW,
-            label,
-            move |state: &mut State, tx: &mut Tx| state.reset(part, tx),
+            "Undo the reset",
+            State::undo,
         ));
+    }
+    if let Some((label, part)) = part {
+        let back = move |state: &mut State, tx: &mut Tx| state.reset(part, tx);
+        actions.push(Action::new(&icons::ROTATE_CCW, label, back));
     }
     actions.push(Action::new(&icons::ROTATE_CCW, "Reset all settings", ask_to_reset).danger());
     more(state, look, "settings/more", "the settings", 0, actions)
 }
 
 pub(crate) fn ask_to_reset(state: &mut State) {
-    let question = Ask {
-        title: "Reset all settings?".to_owned(),
-        body: "Everything here goes back to how it was at first. Your files, the library and the \
-               tools stay."
-            .to_owned(),
-        yes: "Reset".to_owned(),
-        then: Msg::ResetSettings,
-    };
-    state.ask("settings/more", question);
+    let body = "Everything here goes back to how it was at first. Your files, the library and the \
+                tools stay.";
+    let words = ["Reset all settings?", body, "Reset"];
+    state.ask("settings/more", words, Msg::ResetSettings);
 }
 
 /// From this width of the form on, a control stands at the end of its row, and else below its name.
 const BESIDE: f32 = 480.0;
 
 /// A row with something to set at its end, or under its words where the window is narrow.
-fn setting(look: &Look, key: &str, title: &str, detail: &str, control: El) -> El {
-    let row = Row::new(look, format!("setting/{key}"), title).detail(detail);
+fn setting(look: &Look, [key, title, detail]: [&str; 3], control: El) -> El {
+    let mut row = Row::new(look, &format!("setting/{key}"), [title, detail]);
     if form(look) >= BESIDE {
-        row.trail(control).el()
+        row.trail = Some(control);
     } else {
-        row.below(control).el()
+        row.below = Some(control);
     }
+    row.el()
 }
 
-/// A row that is on or off. The switch stays at its end.
+/// A row with something small to set, which stays at its end.
+fn setting_at_end(look: &Look, [key, title, detail]: [&str; 3], control: El) -> El {
+    let mut row = Row::new(look, &format!("setting/{key}"), [title, detail]);
+    row.trail = Some(control);
+    row.el()
+}
+
+/// A row that is on or off, as `value` of the settings says. `now` is a copy of them.
 fn toggle(
     look: &Look,
-    [key, title, detail]: [&str; 3],
-    on: bool,
-    set: fn(&mut Settings, bool),
+    now: &mut Settings,
+    words: [&str; 3],
+    value: fn(&mut Settings) -> &mut bool,
 ) -> El {
-    let switch = switch(look, key, title, on, move |state: &mut State| {
-        state.change(|settings| set(settings, !on));
-    });
-    Row::new(look, format!("setting/{key}"), title)
-        .detail(detail)
-        .trail(switch)
-        .el()
+    let on = *value(now);
+    let press = move |state: &mut State| state.change(|settings| *value(settings) = !on);
+    setting_at_end(look, words, switch(look, words[0], words[1], on, press))
 }
 
-/// Some values of a setting with the words for them.
-type Values = [(&'static str, &'static str)];
-
-/// Segments for a setting that is one of `values`.
+/// A row that is one of `values`, each with the words for it and what it does, as `value` of the
+/// settings says.
 fn one_of(
     look: &Look,
-    key: &str,
-    label: &str,
-    values: &'static Values,
-    now: &str,
-    set: fn(&mut Settings, String),
+    now: &mut Appearance,
+    [key, title]: [&str; 2],
+    values: &'static [[&str; 3]],
+    value: fn(&mut Appearance) -> &mut String,
 ) -> El {
-    let selected = values
-        .iter()
-        .position(|(value, _)| *value == now)
-        .unwrap_or_default();
-    let mut segments = Segments::new(look, key, label, selected);
-    for (_, name) in values {
-        segments = segments.item(*name);
-    }
-    segments.on_choose(move |state: &mut State, index, _| {
-        if let Some((value, _)) = values.get(index) {
-            state.change(|settings| set(settings, (*value).to_owned()));
+    let now = &*value(now);
+    let selected = values.iter().position(|[value, ..]| value == now);
+    let selected = selected.unwrap_or_default();
+    let detail = values.get(selected).map_or("", |[_, _, detail]| detail);
+    let names = values.iter().map(|[_, name, _]| *name);
+    let names: Vec<&str> = names.collect();
+    let choose = move |state: &mut State, index: usize, _: &mut Tx| {
+        if let Some([to, ..]) = values.get(index) {
+            state.change(|settings| (*to).clone_into(value(&mut settings.appearance)));
         }
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::scenes;
-
-    #[test]
-    fn a_colour_that_is_being_typed_is_not_replaced() {
-        let mut local = Local::default();
-        let mut view = scenes::settings();
-        local.on_settings(&view);
-        assert_eq!(local.accent.text, view.settings.appearance.accent);
-
-        "#12".clone_into(&mut local.accent.text);
-        local.accent.focused = true;
-        local.on_settings(&view);
-        assert_eq!(local.accent.text, "#12");
-
-        local.accent.focused = false;
-        view.settings.appearance.accent = "#123456".to_owned();
-        local.on_settings(&view);
-        assert_eq!(local.accent.text, "#123456");
-    }
+    };
+    let control = segments(look, [key, title], &names, selected, choose);
+    setting(look, [key, title, detail], control)
 }

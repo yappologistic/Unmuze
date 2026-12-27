@@ -25,7 +25,7 @@ fn start_sitter() -> Result<std.sys.IoChild, std.sys.IoError> needs { std.sys.Pr
 }
 
 /// Small tasks for the tests of the part that runs programs.
-fn play(part: str) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
+fn play(part: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
     match part {
         "talk" => {
             say("a\nb")
@@ -48,6 +48,12 @@ fn play(part: str) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Signals, 
             }
         }
         "bad" => return 3
+        "unpack" | "unpack and sit" => {
+            let dir = std.sys.temp_dir()
+            let _ = try std.sys.write_text(std.path.join(dir, "unpacked"), "a lot")
+            say(dir)
+            if part != "unpack" { sit() }
+        }
         _ => {}
     }
     0
@@ -66,6 +72,13 @@ fn after(link: str, mark: str) -> str {
     link[at + mark.len()..].clone()
 }
 
+/// The link of the item that `describe` has told about.
+fn link_in(info: str) -> str {
+    let id = after(info, "\"id\":\"")
+    let end = id.find("\"") catch { NotFound => return "" }
+    "v=${id[0..end]}"
+}
+
 fn kind_of(id: str) -> str {
     if id.len() < 4 { "" } else { id[0..4].clone() }
 }
@@ -74,9 +87,12 @@ fn describe(link: str) needs { std.sys.Stdio, std.sys.Clock } {
     let list = after(link, "list=PL")
     if !list.is_empty() {
         let entries: Vec<str> = []
-        for i in 1..=12u64 {
+        let many = kind_of(list) == "many"
+        // About a kilobyte for each, as sites send it.
+        let more = if many { "x".repeat(1_000) } else { "" }
+        for i in 1..=(if many { 5_000u64 } else { 12 }) {
             let id = "${kind_of(list)}_item${100 + i}"
-            entries.push("{\"_type\":\"url\",\"id\":\"$id\",\"url\":\"https://www.youtube.com/watch?v=$id\",\"title\":\"Song $i\",\"duration\":61}")
+            entries.push("{\"_type\":\"url\",\"description\":\"$more\",\"id\":\"$id\",\"url\":\"https://www.youtube.com/watch?v=$id\",\"title\":\"Song $i\",\"duration\":61}")
         }
         return say("{\"_type\":\"playlist\",\"id\":\"PL$list\",\"title\":\"A list\",\"uploader\":\"Somebody\",\"entries\":[${std.text.join(entries, ",")}]}")
     }
@@ -100,7 +116,19 @@ fn finish(ending: str) needs { std.sys.Fs, std.sys.Stdio } {
     say("unmuze-file \"media.$ending\"")
 }
 
-fn fetch(link: str, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
+/// What a download that broke has left: a file, a finished sound, and pieces of a stream.
+const PIECES: [str; 5] = ["media.mp3.part", "media.f140.m4a", "media.f137.mp4.part", "media.f137.mp4.part-Frag7", "media.f137.mp4.ytdl"]
+
+/// Leaves out what is missing. The real one fails now and then when it loads several pieces at once.
+fn leaves_out(args: Vec<str>) -> bool {
+    let at_once = ""
+    for i in 1..args.len() { if args[i - 1] == "--concurrent-fragments" { at_once = args[i].clone() } }
+    args.contains("--skip-unavailable-fragments") && at_once == "1"
+}
+
+/// `told` means that it knows the item from a look-up and has no link, `gaps` that pieces of a
+/// stream may be missing.
+fn fetch(link: str, told: bool, gaps: bool, ending: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Signals, std.sys.Process } {
     match kind_of(after(link, "v=")) {
         "slow" => {
             let _ = try std.sys.write_text("media.$ending.part", "half")
@@ -122,9 +150,85 @@ fn fetch(link: str, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
             let _ = try std.sys.Stdio.write_out(b"unmuze-load \xff\xfe {\n\xc3\n\x00\n")
             load(5, 1)
         }
+        "live" => return 101
+        "info" if !told => return 1
+        "link" if told => {
+            let _ = try std.sys.write_text("media.$ending.part", "half")
+            return 1
+        }
+        // The address stops working in the middle, and the link leads to another file by then.
+        "part" if told => {
+            load(5, 1)
+            for leaf in PIECES { let _ = try std.sys.write_text(leaf, "half") }
+            say("unmuze-work {\"status\":\"started\",\"postprocessor\":\"MetadataParser\"}")
+            std.sys.Stdio.eprintln("ERROR: unable to download video data: HTTP Error 403: Forbidden")
+            return 1
+        }
+        "part" => { for leaf in PIECES { if (try std.sys.Fs.stat(leaf)).is_ok() { return 1 } } }
+        // Sits until the test says so.
+        "wait" => { if (try std.sys.Fs.stat(std.path.join(std.sys.Env.var("UNMUZE_FAKE_PIDS") ?? "", "../go"))).is_err() { sit() } }
+        // A piece of the stream is gone at the source. With "torn" the connection breaks later on.
+        "hole" | "torn" => {
+            load(5, 1)
+            if gaps {
+                say("[download] Got error: HTTP Error 404: Not Found. Retrying fragment 5 (1/10)...")
+                say("[download] fragment not found; Skipping fragment 5 ...")
+                if kind_of(after(link, "v=")) == "torn" { say("[download] fragment not found; Skipping fragment 6 ...") }
+            } else {
+                std.sys.Stdio.eprintln("ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries")
+                return 1
+            }
+        }
+        // The same when FFmpeg loads the stream: only standard error tells.
+        "skip" => {
+            load(5, 1)
+            std.sys.Stdio.eprintln("[http @ 0x2] HTTP error 404 Not Found")
+            std.sys.Stdio.eprintln("[hls @ 0x1] Segment 4 of playlist 0 failed too many times, skipping")
+        }
+        "twin" => { for leaf in ["part 001 One.$ending", "part 001 One .$ending"] { let _ = try std.sys.write_text(leaf, "x") } }
+        "cuts" if told => {
+            std.sys.Stdio.eprintln("ERROR: [download] Got error: Downloaded 5 bytes, expected 10 bytes. Giving up after 10 retries")
+            return 1
+        }
+        // The connection breaks. Asking the link again would work, but takes as long once more.
+        "away" if told => {
+            load(5, 1)
+            std.sys.Stdio.eprintln("ERROR: [download] Got error: [Errno 104] Connection reset by peer. Giving up after 10 retries")
+            return 1
+        }
+        "none" => {
+            say("[download] Got error: HTTPSConnection(host='x', port=443): Failed to resolve 'x' ([Errno -2] Name or service not known). Retrying (1/10)...")
+            sit()
+        }
+        // The site sends less than it said, with "once" only for the first time.
+        "less" | "once" => {
+            let got: u64 = if told || kind_of(after(link, "v=")) == "less" { 700 } else { 1000 }
+            say("unmuze-load {\"id\":\"18\",\"size\":1000,\"at\":{\"status\":\"finished\",\"downloaded_bytes\":$got,\"total_bytes\":$got}}")
+        }
+        // The disk is pulled out.
+        "gone" => {
+            load(5, 1)
+            let _ = try std.sys.Fs.remove_tree(std.path.join(std.sys.Env.var("UNMUZE_FAKE_PIDS") ?? "", "../out"))
+            return 1
+        }
         "void" => {
             load(5, 1)
             return 0
+        }
+        // The picture did not fit, and the subtitles were refused.
+        "bare" => {
+            load(5, 1)
+            say("unmuze-work {\"status\":\"started\",\"postprocessor\":\"EmbedThumbnail\"}")
+            std.sys.Stdio.eprintln("ERROR: module mutagen was not found")
+            finish(ending)
+            return 1
+        }
+        // Nothing was converted, and yt-dlp went on.
+        "raw_" => {
+            load(5, 1)
+            say("unmuze-work {\"status\":\"started\",\"postprocessor\":\"Merger\"}")
+            finish(ending)
+            return 1
         }
         "subs" => {
             load(5, 1)
@@ -146,7 +250,9 @@ fn fetch(link: str, ending: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sy
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.contains("--version") || args.contains("-version") {
+        // Each of the two only knows its own word.
+        let asked = if (std.sys.Process.self_path() ?? "").contains("ffmpeg") { "-version" } else { "--version" }
+        if args.contains(asked) {
             say("2026.12.12")
             return 0
         }
@@ -156,13 +262,14 @@ pub fn main() -> u8 {
             return 0
         }
         if args.len() == 2 && args[0] == "--play" { return play(args[1]) }
-        let link = args.get_view(args.len().saturating_sub(1)) ?? ""
+        let link = args.get_cloned(args.len().saturating_sub(1)) ?? ""
         if args.contains("--dump-single-json") {
             describe(link)
             return 0
         }
         let ending = "mp4"
         for i in 1..args.len() { if args[i - 1] == "--audio-format" { ending = args[i].clone() } }
-        fetch(link, ending)
+        let told = args.contains("--load-info-json")
+        fetch(if told { link_in(std.sys.Fs.read_text(link) ?? "") } else { link }, told, leaves_out(args), ending)
     }
 }

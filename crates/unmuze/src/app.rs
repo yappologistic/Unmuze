@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rune::{ColorScheme, FileDialogOptions, Live, Tx, WakeKey};
+use rune::{ColorScheme, El, FileDialogOptions, Live, Pixels, Tx, WakeKey};
 use rusty_glass::Stage;
 use unmuze_link::State as Core;
 use unmuze_link::protocol::{
@@ -15,9 +15,10 @@ use unmuze_link::protocol::{
 use crate::activity::Activity;
 use crate::backdrop::Cover;
 use crate::bridge::{Bridge, Incoming};
+use crate::navigation::place_key;
 use crate::palette::Palette;
-use crate::screens::Pages;
 use crate::screens::settings::{self, Section};
+use crate::screens::{Pages, queue};
 use crate::theme::{self, Around, Look};
 
 /// Seconds a message stays. One that asks for something stays longer.
@@ -79,6 +80,8 @@ impl Page {
 /// A question that has to be answered before something is lost.
 #[derive(Clone, Debug)]
 pub(crate) struct Ask {
+    /// The key of what the question comes from, and grows out of.
+    pub(crate) from: String,
     pub(crate) title: String,
     pub(crate) body: String,
     /// The word on the button that does it.
@@ -87,8 +90,8 @@ pub(crate) struct Ask {
     pub(crate) then: Msg,
 }
 
-/// The core stopped, and what it said.
-#[derive(Clone, Debug)]
+/// The core stopped, and what it said, for a bug report.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Dead {
     pub(crate) message: String,
     pub(crate) detail: String,
@@ -116,18 +119,18 @@ pub(crate) struct State {
     pub(crate) menu: Option<String>,
     pub(crate) palette: Option<Palette>,
     pub(crate) ask: Option<Ask>,
-    /// The key of what the question comes from, and grows out of.
-    pub(crate) ask_from: String,
     pub(crate) dead: Option<Dead>,
     /// The last message. It stays here while it leaves, so that its words do not vanish first.
     pub(crate) notice: Notice,
     pub(crate) notice_shown: bool,
-    /// The settings from before a part of them was reset, as long as the message offers them.
-    undo: Option<Settings>,
-    /// The settings the core knows of.
-    saved: Option<Settings>,
     /// When it goes, on the window's clock.
     pub(crate) notice_until: f64,
+    /// The settings from before a part of them was reset, until something else is changed.
+    undo: Option<Settings>,
+    /// The last message is the one that offers them.
+    pub(crate) offers_undo: bool,
+    /// The settings the core knows of.
+    saved: Option<Settings>,
     /// The size the window still has while the person steps to another one, and until when.
     old_scale: Option<(u32, f64)>,
     /// The first settings have come, and the window has gone to its first page. It does not go
@@ -158,13 +161,13 @@ impl State {
             menu: None,
             palette: None,
             ask: None,
-            ask_from: String::new(),
             dead: None,
             notice: Notice::default(),
             notice_shown: false,
-            undo: None,
-            saved: None,
             notice_until: 0.0,
+            undo: None,
+            offers_undo: false,
+            saved: None,
             old_scale: None,
             arrived: false,
             edge: Live::new(0.0),
@@ -180,6 +183,16 @@ impl State {
         }
     }
 
+    /// The picture at `url`, no larger than `size` points at `scale`. `None` while it is not there.
+    pub(crate) fn picture(&self, url: &str, size: f32, scale: f32) -> Option<Pixels> {
+        #[cfg(any(test, feature = "snap"))]
+        if let Some(picture) = crate::scenes::picture(url) {
+            return Some(picture);
+        }
+        let image = self.bridge.as_ref()?.thumbnail(url, size, scale)?;
+        image.is_ready().then(|| image.pixels().clone())
+    }
+
     /// Colours, sizes and motion for this run of the view.
     pub(crate) fn look(&self) -> Rc<Look> {
         Rc::clone(&self.look.borrow())
@@ -192,26 +205,22 @@ impl State {
         look
     }
 
+    fn settled(&self) -> Option<&Settings> {
+        self.core.settings.as_ref().map(|view| &view.settings)
+    }
+
     pub(crate) fn appearance(&self) -> Appearance {
-        self.core
-            .settings
-            .as_ref()
-            .map_or_else(theme::appearance, |view| view.settings.appearance.clone())
+        self.settled()
+            .map_or_else(theme::appearance, |now| now.appearance.clone())
     }
 
     /// Whether a link is looked up as soon as it is there.
     pub(crate) fn auto_check(&self) -> bool {
-        self.core
-            .settings
-            .as_ref()
-            .is_none_or(|view| view.settings.auto_check)
+        self.settled().is_none_or(|now| now.auto_check)
     }
 
     fn theme(&self) -> &str {
-        self.core
-            .settings
-            .as_ref()
-            .map_or("system", |view| &view.settings.theme)
+        self.settled().map_or("system", |now| &now.theme)
     }
 
     pub(crate) fn go(&mut self, page: Page) {
@@ -222,19 +231,38 @@ impl State {
         }
         if page != self.page {
             self.settle_scale();
-            // It begins at its top.
-            self.edge.set(0.0);
         }
         self.page = page;
     }
 
+    /// Where the keyboard goes when what had it is gone.
+    fn focus_place(&self, tx: &mut Tx) {
+        tx.focus(place_key(self.page), tx.focus_visible());
+    }
+
     /// Opens the menu of `key`, or closes it.
     pub(crate) fn toggle_menu(&mut self, key: &str) {
-        self.menu = if self.menu.as_deref() == Some(key) {
-            None
-        } else {
-            Some(key.to_owned())
-        };
+        self.menu = (self.menu.as_deref() != Some(key)).then(|| key.to_owned());
+    }
+
+    /// Ties a menu to `key`: it is open as long as it is drawn. When nobody closed it, the row it
+    /// belongs to is gone, and what had the keyboard with it. One that is only drawn at another
+    /// place goes and comes in one frame.
+    pub(crate) fn tie_menu(menu: El, key: &str) -> El {
+        let (came, gone) = (key.to_owned(), key.to_owned());
+        menu.on_mount(move |state: &mut Self, tx: &mut Tx| {
+            if state.menu.as_deref() == Some(&*came) {
+                tx.live_only();
+            } else {
+                state.menu = Some(came.clone());
+            }
+        })
+        .on_unmount(move |state: &mut Self, tx: &mut Tx| {
+            if state.menu.as_deref() == Some(&*gone) {
+                state.menu = None;
+                state.focus_place(tx);
+            }
+        })
     }
 
     /// Changes the settings. What is seen changes at once, and the core puts it in order and
@@ -265,13 +293,13 @@ impl State {
 
     /// Changes the settings as something is dragged. They are saved when it is let go.
     pub(crate) fn try_out(&mut self, change: impl FnOnce(&mut Settings), done: bool) {
+        // It would take back this change too.
+        self.take_undo();
         let Some(view) = &mut self.core.settings else {
             return;
         };
         let view = Arc::make_mut(view);
         change(&mut view.settings);
-        // It would take back this change too.
-        self.undo = None;
         if done && self.saved.as_ref() != Some(&view.settings) {
             let settings = view.settings.clone();
             self.saved = Some(settings.clone());
@@ -280,20 +308,39 @@ impl State {
     }
 
     pub(crate) fn notify(&mut self, notice: Notice, tx: &mut Tx) {
-        self.undo = None;
-        self.show(notice, false, tx);
-    }
-
-    fn show(&mut self, notice: Notice, offers: bool, tx: &mut Tx) {
-        let stay = if offers || notice.action.is_some() || notice.tone == Tone::Error {
+        let stay = if notice.action.is_some() || notice.tone == Tone::Error {
             LONG
         } else {
             SHORT
         };
+        self.show(notice, stay, tx);
+    }
+
+    fn show(&mut self, notice: Notice, stay: Duration, tx: &mut Tx) {
+        self.offers_undo = false;
         self.notice = notice;
         self.notice_shown = true;
+        self.leave_after(stay, tx);
+        // Another one was there already, and nothing says again that it is held.
+        if tx.is_hovered("message") || tx.focus_within("message") {
+            self.notice_until = f64::INFINITY;
+        }
+    }
+
+    fn leave_after(&mut self, stay: Duration, tx: &mut Tx) {
         self.notice_until = tx.clock() + stay.as_secs_f64();
         tx.wake_at_key(NOTICE, self.notice_until);
+    }
+
+    /// The pointer or the keyboard comes to the message, or goes from it. It does not leave from
+    /// under them.
+    pub(crate) fn hold_notice(&mut self, held: bool, tx: &mut Tx) {
+        if held {
+            self.notice_until = f64::INFINITY;
+        } else if !tx.focus_within("message") {
+            self.leave_after(SHORT, tx);
+        }
+        tx.live_only();
     }
 
     /// Says that something the window itself tried did not work.
@@ -306,12 +353,12 @@ impl State {
         self.notify(notice, tx);
     }
 
-    /// Takes a part of the settings back to how it was at first. The message offers the way back.
+    /// Takes a part of the settings back to how it was at first. The message offers the way back,
+    /// and the menu of the settings when that is gone.
     pub(crate) fn reset(&mut self, part: SettingsPart, tx: &mut Tx) {
-        let Some(view) = &self.core.settings else {
+        let Some(before) = self.settled().cloned() else {
             return;
         };
-        self.undo = Some(view.settings.clone());
         self.send(Msg::ResetPart { part });
         let message = match part {
             SettingsPart::Appearance => "The appearance is as it was at first.",
@@ -321,7 +368,9 @@ impl State {
             message: message.to_owned(),
             ..Notice::default()
         };
-        self.show(notice, true, tx);
+        self.show(notice, LONG, tx);
+        self.undo = Some(before);
+        self.offers_undo = true;
     }
 
     pub(crate) fn can_undo(&self) -> bool {
@@ -329,10 +378,15 @@ impl State {
     }
 
     pub(crate) fn undo(&mut self) {
-        self.notice_shown = false;
-        if let Some(before) = self.undo.take() {
+        if let Some(before) = self.take_undo() {
             self.change(|settings| *settings = before);
         }
+    }
+
+    /// The message that offers it goes with it.
+    fn take_undo(&mut self) -> Option<Settings> {
+        self.notice_shown &= !self.offers_undo;
+        self.undo.take()
     }
 
     /// The button on a message.
@@ -349,17 +403,25 @@ impl State {
     }
 
     /// Asks before something is lost. `from` is the key of the button.
-    pub(crate) fn ask(&mut self, from: impl Into<String>, ask: Ask) {
+    pub(crate) fn ask(&mut self, from: &str, [title, body, yes]: [&str; 3], then: Msg) {
         self.menu = None;
         self.palette = None;
-        self.ask_from = from.into();
-        self.ask = Some(ask);
+        self.ask = Some(Ask {
+            from: from.to_owned(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+            yes: yes.to_owned(),
+            then,
+        });
     }
 
     pub(crate) fn answer(&mut self, yes: bool) {
         if let Some(ask) = self.ask.take()
             && yes
         {
+            if ask.then == Msg::ResetSettings {
+                self.take_undo();
+            }
             self.send(ask.then);
         }
     }
@@ -374,8 +436,10 @@ impl State {
 
     /// Starts the core again after it stopped. The settings stay until it has read them again, so
     /// that the window does not change its colours for a moment.
-    pub(crate) fn restart(&mut self) {
+    pub(crate) fn restart(&mut self, tx: &mut Tx) {
         self.dead = None;
+        // What had the keyboard may have gone with the downloads.
+        self.focus_place(tx);
         self.core = Core {
             settings: self.core.settings.take(),
             ..Core::default()
@@ -416,6 +480,15 @@ impl State {
         if let Some(Event::Notice(notice)) = self.core.apply(event) {
             self.notify(notice, tx);
         }
+        if (self.ask.as_ref()).is_some_and(|ask| matches!(ask.then, Msg::CancelAll)) {
+            // They go on meanwhile, and some may have ended.
+            if self.core.queue.active > 0 {
+                queue::ask_to_stop(self);
+            } else {
+                self.ask = None;
+                self.focus_place(tx);
+            }
+        }
         changed
     }
 
@@ -429,9 +502,9 @@ impl State {
         {
             match incoming {
                 Incoming::Event(event) => changed |= self.apply(event, tx),
-                Incoming::Died { message, detail } => {
+                Incoming::Died(dead) => {
                     changed = true;
-                    self.died(Dead { message, detail });
+                    self.died(dead);
                 }
                 Incoming::Quit => tx.quit(),
             }

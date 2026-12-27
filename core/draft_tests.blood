@@ -5,7 +5,7 @@ const LIST_URL: str = "https://www.youtube.com/playlist?list=PL1"
 priv fn media_item(title: str) -> MediaItem {
     let audio: Vec<Choice> = [Choice { value: "251", label: "a", detail: "" }]
     let video: Vec<Choice> = [Choice { value: "137", label: "v", detail: "" }]
-    MediaItem { title: title.clone(), creator: "Ana", duration: .Some(221), thumbnail: "https://i/a.jpg", formats: Formats { audio, video, audio_presets: presets(.Audio), video_presets: presets(.Video) } }
+    MediaItem { title: title.clone(), creator: "Ana", duration: .Some(221), thumbnail: "https://i/a.jpg", formats: Formats { audio, video, audio_presets: presets(.Audio), video_presets: presets(.Video) }, alone: true }
 }
 
 /// A list whose second and third place could not be loaded: 1, 4, 5, 6 and so on.
@@ -51,7 +51,7 @@ test "typing shows the platform before the link is whole, and why a link does no
     let d = DraftState.new(home())
     d.set_url(" soundcloud.com/artist")
     let v = d.view()
-    assert v.platform == .SoundCloud && v.options.modes == [.Audio] && !v.can_inspect && v.url == " soundcloud.com/artist"
+    assert v.platform_label == "SoundCloud" && v.options.modes == [.Audio] && !v.can_inspect && v.url == " soundcloud.com/artist"
     d.set_url("https://open.spotify.com/track/1")
     assert d.view().problem is .Some(_) && d.begin() is .None && d.view().stage == .Empty
     d.set_url("https://youtu.be/abc")
@@ -66,8 +66,8 @@ test "a look-up of one item fills the page, and starting empties it but keeps th
     assert v.media is .Some(m) && m.duration == "3:41" && m.title == "A/B"
     assert d.apply(.SetSplitChapters(true), s) && d.apply(.SetOutputDir(" /other "), s)
     let plans = d.take_plans(s)
-    assert plans.len() == 1 && plans[0].name == "A_B" && plans[0].title == "A/B" && plans[0].folder == "/other" && plans[0].subfolder == ""
-    assert plans[0].recipe.split_chapters && plans[0].recipe.embed_metadata && plans[0].recipe.url == "https://youtu.be/abc" && plans[0].format_label == "MP3 · Best"
+    assert plans.len() == 1 && or_empty(plans[0].saved.file_name) == "A_B" && plans[0].saved.title == "A/B" && plans[0].saved.output_dir == .Some("/other") && plans[0].subfolder == ""
+    assert plans[0].split_chapters && plans[0].embed_metadata && plans[0].saved.url == .Some("https://youtu.be/abc") && waiting_row("d", plans[0]).format_label == "MP3 · Best"
     let after = d.view()
     assert after.url == "" && after.stage == .Empty && after.media is .None && after.options.split_chapters && after.options.output_dir == " /other "
     assert d.take_plans(s).is_empty()
@@ -82,7 +82,7 @@ test "a look-up in progress can be stopped, and an answer for another link is dr
     assert !d.finish("https://youtu.be/other", "https://youtu.be/other", .Single(media_item("x")), s) && d.view().stage == .Checking
     d.cancel()
     assert d.view().stage == .Empty && d.view().url == "https://youtu.be/abc" && d.view().can_inspect
-    assert !d.finish(link.url, link.url, .Single(media_item("x")), s) && !d.fail(link.url, problem("a", "b"))
+    assert !d.finish(link.url, link.url, .Single(media_item("x")), s) && !d.finish(link.url, "", .Refused(problem("a", "b")), s)
     let _ = d.begin()
     d.set_url("https://youtu.be/new")
     assert d.view().stage == .Empty && !d.finish(link.url, link.url, .Single(media_item("x")), s) && d.view().stage == .Empty
@@ -93,7 +93,7 @@ test "a refusal blocks the page until the link changes" {
     let d = looked_up("https://youtu.be/abc", .Refused(problem("No", "Try")), s)
     assert d.view().stage == .Blocked && d.view().problem == .Some(problem("No", "Try")) && !d.view().can_start && d.view().can_inspect
     let _ = d.begin()
-    assert d.fail("https://youtu.be/abc", problem("Gone", "")) && d.view().problem == .Some(problem("Gone", ""))
+    assert d.finish("https://youtu.be/abc", "", .Refused(problem("Gone", "")), s) && d.view().problem == .Some(problem("Gone", ""))
     d.set_url(" https://youtu.be/abc ")
     assert d.view().stage == .Blocked
     d.set_url("https://youtu.be/abcd")
@@ -110,7 +110,7 @@ test "the platform decides what is on offer" {
     assert sound.view().options.preset == "audio-opus" && clip.view().options.preset == "best"
     // Subtitles that were switched on elsewhere are not asked for with sound.
     let _ = sound.apply(.SetSubtitles(true), s)
-    assert !sound.view().options.subtitles && !sound.take_plans(s)[0].recipe.subtitles
+    assert !sound.view().options.subtitles && !sound.take_plans(s)[0].subtitles
     let tube = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
     let _ = tube.apply(.SetSubtitles(true), s)
     let _ = tube.apply(.SetSubtitleLanguage("de; rm"), s)
@@ -118,7 +118,7 @@ test "the platform decides what is on offer" {
     let _ = tube.apply(.SetMode(.Video), s)
     assert tube.view().options.subtitles && tube.view().start_label == "Download MP4"
     let plans = tube.take_plans(s)
-    assert plans[0].recipe.subtitles && plans[0].recipe.subtitle_language == "derm"
+    assert plans[0].subtitles && plans[0].subtitle_language == "derm"
 }
 
 test "an exact format holds until the kind of file changes" {
@@ -151,12 +151,12 @@ test "a name is taken as typed and made safe at the start" {
     let again = home()
     again.file_name_pattern = "creatorTitle"
     d.settings_changed(s, again)
-    assert d.view().options.file_name == " ../a: " && d.take_plans(again)[0].name == "_a_"
+    assert d.view().options.file_name == " ../a: " && d.take_plans(again)[0].saved.file_name == .Some("_a_")
     let e = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
     e.settings_changed(s, again)
     assert e.view().options.file_name == "Ana - Talk"
     let _ = e.apply(.SetFileName("  "), s)
-    assert e.take_plans(s)[0].name == "Talk"
+    assert e.take_plans(s)[0].saved.file_name == .Some("Talk")
 }
 
 test "looking the same link up again starts from its own name and format" {
@@ -177,7 +177,7 @@ test "nothing starts without a folder, and the page says so" {
     let s = home()
     let d = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
     let _ = d.apply(.SetOutputDir("  "), s)
-    assert !d.view().can_start && d.view().problem is .Some(p) && p.message == "Choose an output folder before saving."
+    assert !d.view().can_start && d.view().problem is .Some(p) && p.message == "Choose a folder before saving."
     assert d.take_plans(s).is_empty() && d.view().stage == .Single
 }
 
@@ -186,7 +186,7 @@ test "a playlist starts with everything, ranges work both ways" {
     let d = looked_up(LIST_URL, .List(media_list(6)), s)
     assert indexes(d) == [1, 4, 5, 6, 7, 8] && d.view().start_label == "Download 6 items" && d.view().options.file_name == ""
     let _ = d.apply(.SelectAll(false), s)
-    assert indexes(d).is_empty() && !d.view().can_start && d.view().start_label == "Nothing selected" && d.take_plans(s).is_empty()
+    assert indexes(d).is_empty() && !d.view().can_start && d.view().start_label == "Nothing chosen" && d.take_plans(s).is_empty()
     let _ = d.apply(.SelectEntry { index: 5, on: true }, s)
     let _ = d.apply(.SelectEntry { index: 2, on: true }, s)
     assert indexes(d) == [5] && d.view().start_label == "Download 1 item"
@@ -203,14 +203,14 @@ test "the chosen items are numbered among themselves" {
     let _ = d.apply(.SetPlaylistFolder(true), s)
     let page = d.view().playlist
     let plans = d.take_plans(s)
-    assert page is .Some(p) && p.folder == plans[0].subfolder && p.duration == duration_label(.Some(4 * (plans[0].duration ?? 0)))
-    assert (plans.map { p => p.name.clone() }) == ["01 - Item 4", "02 - Item 5", "03 - Item 6"]
-    assert plans[1].playlist_label == "Road/trip · 2 of 3" && plans[1].playlist_index == 2 && plans[1].playlist_total == 3
-    assert plans[1].subfolder == "Road_trip" && plans[1].recipe.url == "https://www.youtube.com/watch?v=v5"
+    assert page is .Some(p) && p.folder == plans[0].subfolder && p.duration == duration_label(.Some(4 * (plans[0].saved.duration ?? 0)))
+    assert (plans.map { p => or_empty(p.saved.file_name) }) == ["01 - Item 4", "02 - Item 5", "03 - Item 6"]
+    assert playlist_label(plans[1].saved) == "Road/trip · 2 of 3" && plans[1].saved.playlist_index == .Some(2) && plans[1].saved.playlist_total == .Some(3)
+    assert plans[1].subfolder == "Road_trip" && plans[1].saved.url == .Some("https://www.youtube.com/watch?v=v5")
     s.playlist_numbers = false
     let plain = looked_up(LIST_URL, .List(media_list(1)), s)
     let one = plain.take_plans(s)
-    assert one[0].name == "Item 1" && one[0].subfolder == ""
+    assert one[0].saved.file_name == .Some("Item 1") && one[0].subfolder == ""
 }
 
 test "a link to a video inside a list means that video first" {
@@ -240,6 +240,10 @@ test "changed settings reach a page that still shows the old ones" {
     let _ = own.apply(.SetOutputDir("/mine"), s)
     own.settings_changed(s, new)
     assert own.view().options.output_dir == "/mine"
+    // A setting about something else does not undo a choice.
+    let _ = own.apply(.SetMode(.Audio), new)
+    own.settings_changed(new, Settings { theme: "dark", ..new.clone() })
+    assert own.view().options.mode == .Audio
     // What was found keeps its options.
     let found = looked_up("https://youtu.be/abc", .Single(media_item("Talk")), s)
     found.settings_changed(s, new)
@@ -297,8 +301,8 @@ test "in any order of messages the page keeps its word" (seed: u64) {
         assert v.stage != .Blocked || v.problem is .Some(_)
         if v.playlist is .Some(p) { assert p.selected.to_u64() == (p.entries.count { e => e.selected }) }
         for p in plans {
-            assert !(p.platform is .Spotify | .Unsupported) && !p.folder.is_empty() && clean_name(p.name) == p.name
-            assert p.platform != .SoundCloud || p.recipe.mode == .Audio
+            assert !(p.saved.platform is .Spotify | .Unsupported) && p.saved.output_dir is .Some(_) && p.saved.file_name is .Some(name) && clean_name(name) == name
+            assert p.saved.platform != .SoundCloud || p.saved.mode == .Audio
         }
     }
 }

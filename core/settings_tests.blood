@@ -7,8 +7,8 @@ test "a new installation has safe settings" {
     assert s.default_format == .Audio && s.default_quality == "best" && s.keep_history && s.auto_check && s.playlist_concurrency == 2
     assert s.default_output_folder == HOME && s.platform_defaults.sound_cloud.mode == .Audio
     assert s.platform_defaults.instagram.mode == .Video && s.platform_defaults.pinterest.mode == .Video
-    // The defaults are in order themselves, and an empty file means the same.
-    assert normal_settings(s.clone(), HOME) == s && read_settings("{}", HOME)? == s
+    // An empty file means the same, and so does the written file.
+    assert read_settings("{}", HOME)? == s && read_settings(write_settings(s), "/x")? == s
 }
 
 test "settings of 0.5 are all kept" {
@@ -64,15 +64,24 @@ test "a wrong field gets its default and leaves the others alone" {
         assert read_settings("{\"appearance\":{\"style\":\"$style\"}}", HOME)?.appearance.style == style
     }
     assert read_settings("{\"appearance\":{\"accent\":\"#12345g\"}}", HOME)?.appearance.accent == "#2f7fc8"
+    // The name of a mode that does not exist is no reason to give the whole file up.
+    let other = read_settings("{\"theme\":\"dark\",\"defaultFormat\":\"smell\",\"platformDefaults\":{\"youTube\":{\"mode\":\"\",\"quality\":\"audio-wav\"}}}", HOME)?
+    assert other.theme == "dark" && other.default_format == .Audio && other.platform_defaults.you_tube == PlatformDefault { mode: .Audio, quality: "audio-wav" }
+}
+
+test "each switch and each platform is read by its own name" {
+    let usual = std.json.encode(default_settings(HOME))
+    let other = usual.replace("true", "?").replace("false", "true").replace("?", "false").replace("\"video\"", "\"audio\"").replace("\"best\"", "\"balanced\"")
+    assert std.json.encode(read_settings(other, "/x")?) == other && other != usual
 }
 
 test "a damaged file is noticed" {
     for text in ["", "{ not valid json", "[]", "null", "{\"theme\":\"dark\""] {
         assert (try read_settings(text, HOME)).is_err()
     }
-    let p = damaged_problem("Settings", "/data/settings.json.invalid-1.bak")
-    assert p.message == "Settings could not be read." && p.suggestion.contains("Restore a valid file") && p.suggestion.contains("/data/settings.json.invalid-1.bak")
-    assert damaged_problem("Download history", "").suggestion.contains("Restore a valid file")
+    let p = damaged_problem("The settings", "/data/settings.json.invalid-1.bak")
+    assert p.message == "The settings could not be read." && p.suggestion.contains("start") && p.suggestion.contains("/data/settings.json.invalid-1.bak")
+    assert damaged_problem("The library", "").suggestion.contains("start")
 }
 
 test "any settings survive being put in order, saved and read" (seed: u64, mut t: std.Tape) {
@@ -88,8 +97,7 @@ test "any settings survive being put in order, saved and read" (seed: u64, mut t
     wild.appearance.accent = "#${t.utf8(6)}"
     wild.appearance.scale = t.uint_span(0, 400).to_u32()
     wild.appearance.glass = t.uint_span(0, 400).to_u32()
-    let s = normal_settings(wild, HOME)
-    assert normal_settings(s.clone(), HOME) == s
+    let s = read_settings(write_settings(wild), HOME)?
     let saved = write_settings(s)
     let back = read_settings(saved, "/elsewhere")?
     assert back == s

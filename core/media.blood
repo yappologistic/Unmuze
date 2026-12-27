@@ -10,6 +10,8 @@ pub struct MediaItem {
     /// An `https` address, or empty.
     pub thumbnail: str
     pub formats: Formats
+    /// It is all the look-up found, and not the first of several.
+    pub alone: bool
 }
 
 @derive(std.Eq, std.Show)
@@ -38,6 +40,11 @@ pub enum Inspection {
     Refused(Problem)
 }
 
+/// Its download would not end before it does.
+pub fn live_problem() -> Problem {
+    problem("This is a live stream that is still running.", "Try again when it has ended.")
+}
+
 priv const TITLE_CHARS: u64 = 300
 
 priv fn line_of(n: std.json.DocNode, key: str) -> str {
@@ -46,16 +53,12 @@ priv fn line_of(n: std.json.DocNode, key: str) -> str {
 
 /// The first of `keys` that says something.
 priv fn first_line(n: std.json.DocNode, keys: [str]) -> str {
-    for k in keys {
-        let text = line_of(n, k)
-        if !text.is_empty() { return text }
-    }
-    ""
+    first_of([line_of(n, k) for k in keys])
 }
 
 /// Seconds, whole or not. Longer than a year is a mistake.
 priv fn seconds_of(n: std.json.DocNode) -> Option<u64> {
-    let .Some(x) = number_of(n, "duration") else { return .None }
+    let x = number_of(n, "duration")?
     if x < 0.5 || x > 31536000.0 { return .None }
     .Some((x + 0.5).to_u64())
 }
@@ -132,8 +135,8 @@ priv fn read_list(n: std.json.DocNode, platform: Platform) -> Inspection {
     }
     if entries.is_empty() {
         return .Refused(problem(
-            "No downloadable public items were found in this playlist.",
-            "Check that the playlist is public and not empty.",
+            "This playlist has nothing to save.",
+            "Check that it is public and not empty.",
         ))
     }
     .List(MediaList { title: line_of(n, "title"), creator: first_line(n, ["uploader", "channel"]), entries })
@@ -141,7 +144,7 @@ priv fn read_list(n: std.json.DocNode, platform: Platform) -> Inspection {
 
 /// Reads the JSON that `inspect_args` asked for.
 pub fn read_inspection(text: str, link: Link) -> Inspection {
-    let unreadable = problem("The media metadata could not be understood.", "Update yt-dlp and try again.")
+    let unreadable = problem("The answer of the site could not be read.", "Update the tools in Settings, then try again.")
     let doc = std.json.Doc.parse(text) catch { std.json.Bad { .. } => return .Refused(unreadable) }
     let root = doc.root()
     if !root.is_object() { return .Refused(unreadable) }
@@ -150,16 +153,10 @@ pub fn read_inspection(text: str, link: Link) -> Inspection {
     // A post with several videos comes as a list. Its first one is what will be downloaded.
     let first = if is_list && root.get("entries") is .Some(list) { list.at(0) } else { Option<std.json.DocNode>.None }
     let item = first ?? root
-    let live = text_of(item, "live_status") == "is_live" || (item.get("is_live") is .Some(v) && v.as_bool() == .Some(true))
-    if live {
-        return .Refused(problem("This is a live stream that is still running.", "Try again when it has ended and the recording is public."))
-    }
+    if text_of(item, "live_status") == "is_live" || (bool_at(item, "is_live") ?? false) { return .Refused(live_problem()) }
     let formats = read_formats(item, seconds_of(item))
     if (link.platform is .Instagram | .Twitter | .Pinterest) && formats.video.is_empty() {
-        return .Refused(problem(
-            "No downloadable video was found at this URL.",
-            "Check that the URL points to a public video/media item and not an image-only post.",
-        ))
+        return .Refused(no_video_problem())
     }
     let title = first_line(item, ["title", "fulltitle"])
     .Single(MediaItem {
@@ -168,5 +165,6 @@ pub fn read_inspection(text: str, link: Link) -> Inspection {
         duration: seconds_of(item),
         thumbnail: picture(text_of(item, "thumbnail")),
         formats,
+        alone: !is_list,
     })
 }

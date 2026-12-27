@@ -26,7 +26,7 @@ cargo xtask <task>
   notices [--check]     write THIRD_PARTY_NOTICES.md from the real dependencies
   package               build the packages for this system into target/dist
   package windows-installers <dir>
-                        the setup and the MSI, from a folder with the two programs
+                        the setup, the MSI and the ZIP, from a folder with the programs
   release <dir>         sign the packages in a folder, write latest.json and SHA256SUMS.txt
   version               print the version
   notes                 print this version's part of CHANGELOG.md

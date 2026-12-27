@@ -10,6 +10,11 @@ pub fn is_finished(s: Status) -> bool {
     s is .Completed | .Failed | .Cancelled
 }
 
+/// How many wait or run.
+pub fn active_count(rows: Vec<Download>) -> u64 {
+    rows.count { r => !is_finished(r.status) }
+}
+
 /// What did not work can be put back in line.
 pub fn can_retry(s: Status) -> bool {
     s is .Failed | .Cancelled
@@ -28,17 +33,21 @@ pub fn status_message(s: Status) -> str {
     }
 }
 
+/// Why a row waits that could start, but for what is around it.
+pub const NO_TOOLS: str = "Waiting for the tools"
+pub const NO_FOLDER: str = "Waiting for the folder"
+
 /// The row of a download that has just been queued.
 pub fn waiting_row(id: str, plan: Plan) -> Download {
+    let s = plan.saved.clone()
     Download {
         id: id.clone(),
-        title: plan.title.clone(),
-        creator: plan.creator.clone(),
-        thumbnail: plan.thumbnail.clone(),
-        platform: plan.platform,
-        mode: plan.recipe.mode,
-        format_label: plan.format_label.clone(),
-        playlist_label: plan.playlist_label.clone(),
+        title: s.title.clone(),
+        creator: or_empty(s.creator),
+        thumbnail: or_empty(s.thumbnail),
+        mode: s.mode,
+        format_label: format_label(s.mode, or_empty(s.quality), s.selected_format_id),
+        playlist_label: playlist_label(s),
         status: .Waiting,
         message: status_message(.Waiting),
         suggestion: "",
@@ -49,10 +58,11 @@ pub fn waiting_row(id: str, plan: Plan) -> Download {
     }
 }
 
-/// How far everything is that is not finished, 0 to 1.
-pub fn queue_fraction(items: Vec<Download>) -> f64 {
-    let sum: f64 = 0.0
-    let count: f64 = 0.0
+/// How far everything is since the queue was last empty, 0 to 1. `ended` of those are saved or
+/// failed. Without them, the bar would go back with each file that is done.
+pub fn queue_fraction(items: Vec<Download>, ended: u64) -> f64 {
+    let sum = ended.to_f64()
+    let count = sum
     for d in items {
         if is_finished(d.status) { continue }
         sum += std.f64.clamp(d.fraction, 0.0, 1.0)
@@ -61,11 +71,11 @@ pub fn queue_fraction(items: Vec<Download>) -> f64 {
     if count == 0.0 { 0.0 } else { sum / count }
 }
 
-/// The queue page. `items` are newest first.
-pub fn queue_view(items: Vec<Download>) -> Queue {
+/// The queue page. `items` are newest first, `ended` is as for `queue_fraction`.
+pub fn queue_view(items: Vec<Download>, ended: u64) -> Queue {
     let done = items.count { d => d.status == .Completed }
     let failed = items.count { d => d.status == .Failed }
-    let active = items.count { d => !is_finished(d.status) }
+    let active = active_count(items)
     // Cancelled ones were taken out of the sum by the person who cancelled them.
     let total = done + failed + active
     let summary = if total == 0 { "" } else { "$done of $total done" }
@@ -74,6 +84,6 @@ pub fn queue_view(items: Vec<Download>) -> Queue {
         items: items.clone(),
         active: active.to_u32(),
         summary,
-        fraction: queue_fraction(items),
+        fraction: queue_fraction(items, ended),
     }
 }

@@ -39,7 +39,7 @@ pub fn clip(text: str, chars: u64, bytes: u64) -> str {
     let count: u64 = 0
     while end < text.len() {
         let next = std.text.next_grapheme(text, end)
-        for _ in text[end..next].chars() { count += 1 }
+        count += std.text.char_count(text[end..next])
         if count > chars || next > bytes { break }
         end = next
     }
@@ -81,25 +81,19 @@ pub fn chapter_name(stem: str, index: u64, title: str) -> str {
 /// Reads back the plain names that `download_args` gives to chapters. Anything else is no chapter.
 pub fn read_part(file: str) -> Option<Part> {
     let rest = std.text.strip_prefix(file, "part ") catch { NotFound => return .None }
-    let space = rest.find(" ") catch { NotFound => return .None }
-    let index = std.num.parse_u64(rest[0..space]) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
-    let dot = std.text.rfind(rest, ".") catch { NotFound => return .None }
-    if dot < space + 1 || dot + 1 == rest.len() { return .None }
-    let title = rest[space + 1..dot].clone()
-    let extension = rest[dot + 1..].clone()
-    .Some(Part { index, title, extension })
+    let number = std.text.split_once(rest, " ") catch { NotFound => return .None }
+    let index = std.num.parse_u64(number.before) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+    let title = std.text.rsplit_once(number.after, ".") catch { NotFound => return .None }
+    if title.after.is_empty() { return .None }
+    .Some(Part { index, title: title.before, extension: title.after })
 }
 
 /// "media.en.srt" becomes "stem.en.srt". Anything else is no subtitle file.
 pub fn subtitle_name(stem: str, file: str) -> Option<str> {
     let rest = std.text.strip_prefix(file, "media.") catch { NotFound => return .None }
-    if !rest.ends_with(".srt") { return .None }
-    let language = rest[0..rest.len() - 4]
-    if language.is_empty() || language.len() > 40 { return .None }
-    for i in 0..language.len() {
-        let b = language.byte(i)
-        if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' { return .None }
-    }
+    let language = std.text.strip_suffix(rest, ".srt") catch { NotFound => return .None }
+    let good = is_made_of(language) { b => std.text.is_ascii_alnum(b) || b == '-' || b == '_' }
+    if language.is_empty() || language.len() > 40 || !good { return .None }
     .Some("$stem.$language.srt")
 }
 

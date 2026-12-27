@@ -32,23 +32,8 @@ pub(crate) fn tidy(root: &Path) -> Result {
         let Ok(about) = fs::metadata(&full) else {
             continue;
         };
-        let shown = path.display();
-        if about.len() > MAX_BYTES {
-            found.push(format!(
-                "{shown}: {} KB, the limit is {}",
-                about.len() / 1024,
-                MAX_BYTES / 1024
-            ));
-        }
-        if path
-            .extension()
-            .is_some_and(|ext| BUILT.contains(&ext.to_ascii_lowercase().to_string_lossy().as_ref()))
-        {
-            found.push(format!(
-                "{shown}: something built does not belong in the repository"
-            ));
-        }
-        let bytes = fs::read(&full).map_err(|error| format!("{shown}: {error}"))?;
+        check_file(&path, about.len(), &mut found);
+        let bytes = fs::read(&full).map_err(|error| format!("{}: {error}", path.display()))?;
         if let Ok(text) = std::str::from_utf8(&bytes) {
             check_text(&path, text, &mut found);
         }
@@ -76,6 +61,25 @@ fn files(root: &Path) -> Result<Vec<PathBuf>> {
         "-z",
     ]))?;
     Ok(list.split_terminator('\0').map(PathBuf::from).collect())
+}
+
+fn check_file(path: &Path, bytes: u64, found: &mut Vec<String>) {
+    let shown = path.display();
+    if bytes > MAX_BYTES {
+        found.push(format!(
+            "{shown}: {} KB, the limit is {}",
+            bytes / 1024,
+            MAX_BYTES / 1024
+        ));
+    }
+    if path
+        .extension()
+        .is_some_and(|ext| BUILT.contains(&ext.to_ascii_lowercase().to_string_lossy().as_ref()))
+    {
+        found.push(format!(
+            "{shown}: something built does not belong in the repository"
+        ));
+    }
 }
 
 fn check_text(path: &Path, text: &str, found: &mut Vec<String>) {
@@ -123,24 +127,22 @@ fn has_word(line: &str, word: &str) -> bool {
 /// these files name it a second time.
 fn check_versions(root: &Path, found: &mut Vec<String>) -> Result {
     let version = version(root)?;
-    let core = read(&root.join("core/package.blood"))?;
-    if !core.contains(&format!("version: \"{version}\"")) {
-        found.push(format!("core/package.blood: its version is not {version}"));
-    }
-    let toolchain = read(&root.join(".github/actions/setup-blood/action.yml"))?;
-    if let Some(blood) = field(&core, "toolchain:")
-        && !toolchain.contains(&format!("BLOOD_VERSION: \"{blood}\""))
-    {
-        found.push(format!(
-            ".github/actions/setup-blood/action.yml: it does not install Blood {blood}"
-        ));
-    }
-    if !read(&root.join("packaging/linux/metainfo.xml"))?
-        .contains(&format!("<release version=\"{version}\""))
-    {
-        found.push(format!(
-            "packaging/linux/metainfo.xml: no release {version}"
-        ));
+    let core = "core/package.blood";
+    let blood = field(&read(&root.join(core))?, "toolchain:").unwrap_or_default();
+    for (file, words) in [
+        (core, format!("version: \"{version}\"")),
+        (
+            ".github/actions/setup-blood/action.yml",
+            format!("BLOOD_VERSION: \"{blood}\""),
+        ),
+        (
+            "packaging/linux/metainfo.xml",
+            format!("<release version=\"{version}\""),
+        ),
+    ] {
+        if !read(&root.join(file))?.contains(&words) {
+            found.push(format!("{file}: it does not say {words}"));
+        }
     }
     if crate::release::section(&read(&root.join("CHANGELOG.md"))?, &version).is_none() {
         found.push(format!(
@@ -185,6 +187,7 @@ pub(crate) fn version(root: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run::{Folder, write};
 
     const NOTHING: [&str; 0] = [];
 
@@ -218,8 +221,56 @@ mod tests {
             text("a.blood", &format!("// Long file: one table\n{long}")),
             NOTHING
         );
+        // Near the top, where a reader starts.
+        let late = format!("{}// Long file: one table\n{long}", "x\n".repeat(40));
+        assert_eq!(text("a.rs", &late).len(), 1);
         assert_eq!(text("a.md", &long), NOTHING);
         assert_eq!(text("a.rs", &"x\n".repeat(MAX_LINES)), NOTHING);
+    }
+
+    #[test]
+    fn big_and_built_files_stay_out() {
+        let file = |path: &str, bytes| {
+            let mut found = Vec::new();
+            check_file(Path::new(path), bytes, &mut found);
+            found.len()
+        };
+        assert_eq!(file("a.png", MAX_BYTES), 0);
+        assert_eq!(file("a.png", MAX_BYTES + 1), 1);
+        assert_eq!(file("a/unmuze.EXE", 1), 1);
+        assert_eq!(file("exe", 1), 0);
+    }
+
+    /// Each file that names a version is found out when it names another one.
+    #[test]
+    fn all_versions_are_the_same() {
+        let root = crate::root();
+        let folder = Folder::new("versions");
+        let version = version(&root).unwrap();
+        let core = read(&root.join("core/package.blood")).unwrap();
+        let blood = field(&core, "toolchain:").unwrap();
+        let files = [
+            ("core/package.blood", &version),
+            ("packaging/linux/metainfo.xml", &version),
+            ("CHANGELOG.md", &version),
+            (".github/actions/setup-blood/action.yml", &blood),
+        ];
+        let untidy = || {
+            let mut found = Vec::new();
+            check_versions(&folder.0, &mut found).unwrap();
+            found
+        };
+        for name in files.map(|(name, _)| name).iter().chain(&["Cargo.toml"]) {
+            write(&folder.0.join(name), read(&root.join(name)).unwrap()).unwrap();
+        }
+        assert_eq!(untidy(), NOTHING);
+        for (name, number) in files {
+            let text = read(&root.join(name)).unwrap();
+            write(&folder.0.join(name), text.replace(number.as_str(), "9.9.9")).unwrap();
+            let found = untidy();
+            assert!(found.len() == 1 && found[0].starts_with(name), "{found:?}");
+            write(&folder.0.join(name), text).unwrap();
+        }
     }
 
     #[test]

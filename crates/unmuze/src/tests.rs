@@ -1,5 +1,6 @@
 //! The whole window without a display: every scene is drawn, and what a person does is done to it.
 
+mod any;
 mod frame;
 mod palette;
 mod settings;
@@ -7,10 +8,11 @@ mod settings;
 use rune::render::cpu_boot::Scene;
 use rune::{A11yAuditRule, Env, Key, KeyEvent, Mods, Runtime};
 use unmuze_link::protocol::{
-    Event, Grouping, Msg, NoticeAction, Problem, Settings, SettingsPart, Status,
+    Event, Grouping, Msg, Notice, NoticeAction, Problem, Queue, Settings, SettingsPart, Status,
 };
 
 use crate::app::{Ask, Dead, Page, State};
+use crate::bridge::IN_USE;
 use crate::scenes;
 use crate::screens::fixtures;
 use crate::screens::settings::Section;
@@ -67,7 +69,7 @@ fn reset(window: &mut Runtime<State>, nth: usize) {
 #[test]
 fn every_scene_is_drawn_and_can_be_read_out() {
     let mut wrong = std::collections::BTreeSet::new();
-    for (name, scene) in scenes::ALL {
+    for (name, scene) in scenes::ALL.iter().copied() {
         for size in SIZES {
             for dark in [false, true] {
                 let mut window = window(size, dark, scene);
@@ -106,7 +108,7 @@ fn rest_or_spin(window: &mut Runtime<State>) {
 
 #[test]
 fn nothing_is_wider_than_the_window() {
-    for (name, scene) in scenes::ALL {
+    for (name, scene) in scenes::ALL.iter().copied() {
         for size in SIZES {
             let mut window = window(size, false, scene);
             rest_or_spin(&mut window);
@@ -194,6 +196,22 @@ fn a_link_is_looked_up_wherever_it_is_pasted() {
     );
 }
 
+/// After a link that did not work the keyboard is still in the field.
+#[test]
+fn a_second_link_takes_the_place_of_the_first() {
+    let mut window = window(SIZES[0], false, settings);
+    press(&mut window, Key::Command('l'), true);
+    rest(&mut window);
+    let links = ["https://youtu.be/one", "https://youtu.be/two"];
+    for link in links {
+        window.paste(link);
+        window.frame(FRAME);
+        assert_eq!(window.state.pages.link.text(), link);
+    }
+    let asked = links.map(|url| [Msg::SetUrl { url: url.into() }, Msg::Inspect]);
+    assert_eq!(sent(&window), asked.concat());
+}
+
 #[test]
 fn a_pasted_link_waits_when_the_settings_say_so() {
     let mut window = window(SIZES[0], false, |state| {
@@ -207,6 +225,33 @@ fn a_pasted_link_waits_when_the_settings_say_so() {
 }
 
 #[test]
+fn a_link_is_looked_up_before_the_settings_are_there() {
+    let mut window = window(SIZES[0], false, |_| ());
+    assert!(window.state.core.settings.is_none());
+    window.paste("https://youtu.be/x");
+    window.frame(FRAME);
+    assert!(sent(&window).contains(&Msg::Inspect));
+}
+
+/// Whoever wants to press the button on it has to come to it first.
+#[test]
+fn a_message_with_a_button_stays_longer() {
+    for (action, stays) in [(None, false), (Some(NoticeAction::ShowQueue), true)] {
+        let mut window = window(SIZES[0], false, settings);
+        let notice = Notice {
+            message: "Saved.".to_owned(),
+            action,
+            ..Notice::default()
+        };
+        window.update(|state, tx| state.notify(notice, tx));
+        for _ in 0..60 {
+            window.frame(0.1);
+        }
+        assert_eq!(window.state.notice_shown, stays);
+    }
+}
+
+#[test]
 fn text_without_a_link_changes_nothing_and_says_so() {
     let mut window = window(SIZES[0], false, settings);
     window.paste("just words");
@@ -214,6 +259,49 @@ fn text_without_a_link_changes_nothing_and_says_so() {
     assert_eq!(window.state.page, Page::Settings);
     assert_eq!(sent(&window), []);
     assert!(window.state.notice_shown);
+}
+
+/// A whole book on the clipboard is cut, whichever field it goes into.
+#[test]
+fn a_field_takes_no_more_than_it_can_use() {
+    use crate::widgets::LONGEST;
+    let book = "word ".repeat(LONGEST);
+    for (key, field) in [
+        ('l', crate::screens::download::LINK),
+        ('f', crate::screens::library::SEARCH),
+        ('k', crate::palette::FIELD),
+    ] {
+        let mut window = window(SIZES[0], false, |state| {
+            fixtures::get("library").unwrap()(state);
+        });
+        press(&mut window, Key::Command(key), true);
+        rest(&mut window);
+        window.paste(book.as_str());
+        window.frame(FRAME);
+        let state = &window.state;
+        let text = match key {
+            'l' => state.pages.link.text(),
+            'f' => state.pages.search.text(),
+            _ => &state.palette.as_ref().unwrap().edit.text,
+        };
+        assert_eq!(text.len(), LONGEST, "{field}");
+    }
+}
+
+/// The name of the folder gives way, not the word that says what a press does.
+#[test]
+fn the_folder_can_be_changed_in_a_narrow_list() {
+    let width = |width| {
+        let window = window((width, 560.0), false, |state| {
+            fixtures::get("playlist").unwrap()(state);
+        });
+        let elements = window.elements();
+        let change = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some("Change"));
+        change.unwrap().rect[2]
+    };
+    assert_eq!(width(900.0), width(1120.0));
 }
 
 #[test]
@@ -282,6 +370,14 @@ fn the_ground_has_a_light_only_from_a_cover_or_when_that_is_wanted() {
         rest(&mut window);
         assert_eq!(light(&window).is_some(), seen, "{wanted}");
     }
+    window.update(|state, tx| {
+        let mut view = scenes::settings();
+        "accent".clone_into(&mut view.settings.appearance.backdrop);
+        "high".clone_into(&mut view.settings.appearance.contrast);
+        state.apply(Event::Settings(view), tx);
+    });
+    rest(&mut window);
+    assert_eq!(light(&window), None, "contrast counts more");
     let (_, scene) = *scenes::ALL
         .iter()
         .find(|(name, _)| *name == "download-video")
@@ -306,6 +402,7 @@ fn nothing_stays_open_beside_a_core_that_stopped() {
     window.update(|state, _| {
         state.toggle_menu("quality/default");
         state.ask = Some(Ask {
+            from: String::new(),
             title: "Reset all settings?".to_owned(),
             body: String::new(),
             yes: "Reset".to_owned(),
@@ -318,6 +415,32 @@ fn nothing_stays_open_beside_a_core_that_stopped() {
     });
     assert!(window.state.ask.is_none() && window.state.menu.is_none());
     assert!(window.state.dead.is_some());
+}
+
+#[test]
+fn the_question_to_stop_goes_with_what_it_would_stop() {
+    let mut window = window(SIZES[0], false, fixtures::get("queue").unwrap());
+    window.click("cancel-all");
+    rest(&mut window);
+    assert!(says(&window, "Stop all 5 downloads?"));
+    let mut hear = |active, words| {
+        window.update(|state, tx| {
+            let mut queue = Queue::clone(&state.core.queue);
+            queue.active = active;
+            state.apply(Event::Queue(queue), tx);
+        });
+        rest(&mut window);
+        assert_eq!(says(&window, words), active > 0, "{active} run");
+    };
+    hear(2, "Stop all 2 downloads?");
+    hear(1, "Stop the download?");
+    hear(0, "Stop the download?");
+    assert!(window.state.ask.is_none());
+    let place = window
+        .elements()
+        .into_iter()
+        .find(|element| element.focused);
+    assert_eq!(place.unwrap().key.as_deref(), Some("places/1"));
 }
 
 /// Why Rune would leave the picture that the window shows now to the graphics driver. It paints the
@@ -377,4 +500,95 @@ fn the_window_starts_without_waiting_for_the_graphics_driver() {
     window.frame(FRAME);
     let why = needs_the_driver(&window);
     assert_eq!(why.as_deref(), Some("LayerMask"));
+}
+
+/// Rune ends the process right after, so whatever the core still had to write would be lost, and a
+/// restart would read the files before they are complete.
+#[test]
+fn quitting_lets_go_of_the_core_first() {
+    let mut window = window(SIZES[0], false, settings);
+    assert!(window.state.bridge.is_some());
+    window.request_quit(rune::QuitReason::User);
+    window.frame(FRAME);
+    assert!(window.state.bridge.is_none());
+}
+
+#[test]
+fn the_window_opens_with_the_page_of_the_settings() {
+    for (name, page) in [
+        ("download", Page::Download),
+        ("queue", Page::Queue),
+        ("library", Page::Library),
+    ] {
+        let mut window = window(SIZES[0], false, |_| ());
+        window.update(|state, tx| {
+            let mut view = scenes::settings();
+            name.clone_into(&mut view.settings.appearance.start_page);
+            state.apply(Event::Settings(view), tx);
+        });
+        assert_eq!(window.state.page, page);
+    }
+}
+
+/// What is covered does not answer, or a person would not see what a key or a paste has done.
+#[test]
+fn a_question_and_a_core_that_stopped_cover_the_window() {
+    let asks: fn(&mut State) = |state| {
+        settings(state);
+        crate::screens::settings::ask_to_reset(state);
+    };
+    let stopped: fn(&mut State) = |state| {
+        settings(state);
+        state.died(Dead {
+            message: "It ended.".to_owned(),
+            detail: String::new(),
+        });
+    };
+    for covered in [asks, stopped] {
+        let mut window = window(SIZES[0], false, covered);
+        press(&mut window, Key::Command('2'), true);
+        window.paste("https://youtu.be/x");
+        window.frame(FRAME);
+        window.drop_text("https://youtu.be/x", Some((600.0, 300.0)));
+        window.frame(FRAME);
+        press(&mut window, Key::Command('k'), true);
+        assert!(window.state.palette.is_none());
+        assert_eq!(window.state.page, Page::Settings);
+        assert_eq!(sent(&window), []);
+    }
+}
+
+#[test]
+fn the_way_on_is_in_sight_in_the_smallest_window_with_the_largest_text() {
+    let mut window = window(SIZES[2], false, |state| {
+        settings(state);
+        state.died(Dead {
+            message: IN_USE.to_owned(),
+            detail: "The core said a long line before it ended.\n".repeat(9),
+        });
+    });
+    rest(&mut window);
+    let [_, y, _, high] = rect(&window, "stopped");
+    assert!(y >= 0.0 && y + high <= SIZES[2].1, "{y} {high}");
+}
+
+/// The field to search in comes with the first file, and does not take the keyboard then.
+#[test]
+fn an_empty_library_has_nothing_to_search() {
+    let mut window = window(SIZES[0], false, settings);
+    press(&mut window, Key::Command('f'), true);
+    rest(&mut window);
+    window.update(|state, tx| {
+        state.apply(Event::Library(fixtures::library(3, Grouping::None)), tx);
+    });
+    rest(&mut window);
+    assert_eq!(window.state.page, Page::Library);
+    let elements = window.elements();
+    let search = Some(crate::screens::library::SEARCH);
+    assert!(elements.iter().any(|el| el.key.as_deref() == search));
+    assert!(
+        !elements
+            .iter()
+            .any(|el| el.focused && el.key.as_deref() == search)
+    );
 }

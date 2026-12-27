@@ -66,10 +66,10 @@ test "a saved file never keeps more than the limit" {
 
 test "any record survives the file" (seed: u64, mut t: std.Tape) {
     let plan = test_plan(t.utf8(20), "")
-    plan.creator = t.utf8(10)
-    plan.playlist_title = t.utf8(4)
-    plan.playlist_index = 1
-    plan.playlist_total = 2
+    plan.saved.creator = some_text(t.utf8(10))
+    plan.saved.playlist_title = some_text(t.utf8(4))
+    plan.saved.playlist_index = .Some(1)
+    plan.saved.playlist_total = .Some(2)
     let r = saved_from(plan, "x", "/${t.utf8(30)}", t.uint_span(0, 4_000_000_000_000).to_i64())
     if r.title.is_empty() { r.title = "Untitled media" }
     let text = write_history([r.clone()])
@@ -113,6 +113,17 @@ test "a record without a date is shown last and only without a range" {
     let l = library_view(records, Filter { grouping: .Date, ..everything() }, Set.new<str>(), NOW, 0)
     assert titles(l) == ["known", "lost"] && l.groups[1].title == "Unknown date" && l.groups[1].records[0].saved_label == ""
     assert library_view(records, Filter { dates: .Month, ..everything() }, Set.new<str>(), NOW, 0).shown == 1
+}
+
+test "a date nobody could mean stops nothing" {
+    for text in ["9999-12-31T23:59:59Z", "0001-01-01T00:00:00Z", "0000-00-00T00:00:00Z", "2262-04-12T00:00:00Z", "1677-09-20T00:00:00Z", "2026-06-18T06:41:60+23:59", "-1"] {
+        let r = saved("a", "x", 0)
+        r.completed_at = text.clone()
+        for offset in [0i32, 840, -720] {
+            let l = library_view([r.clone()], Filter { grouping: .Date, ..everything() }, Set.new<str>(), NOW, offset)
+            assert l.shown == 1
+        }
+    }
 }
 
 test "search finds every word, wherever it is" {

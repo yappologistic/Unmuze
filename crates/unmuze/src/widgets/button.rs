@@ -1,19 +1,20 @@
 //! Buttons in a page (<https://m3.material.io/components/buttons>).
 
-use rune::{Color, El, Icon, IntoPressHandler, TxHandler};
+use rune::{Color, El, Icon, IntoPressHandler};
 use rusty_glass::material3::{Role, state};
+use unmuze_link::protocol::Msg;
 
-use super::{show, states};
+use super::{show, states, uncut};
+use crate::app::State;
 use crate::theme::{Look, corner};
 use crate::type_scale;
 
 /// How much a button asks for attention.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// The one thing to do.
     Filled,
-    /// Something that is often done.
-    #[default]
+    /// Something that is often done, and what lies on a picture.
     Tonal,
     Outlined,
     /// In a row of its own kind, or beside a stronger one.
@@ -23,20 +24,28 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// Its fill on `ground`, its ink and its outline.
-    fn paint(self, look: &Look, ground: Color) -> (Color, Color, Option<Color>) {
+    /// Its fill and its ink. Without a fill of its own it shows what it lies on.
+    fn paint(self, look: &Look) -> (Color, Color) {
         let scheme = &look.scheme;
-        let of = |role| {
-            let fill = scheme.fill(role);
-            (fill.color, fill.ink, None)
-        };
         match self {
-            Self::Filled => (look.main.0, look.main.1, None),
-            Self::Tonal => (scheme.surface_container_highest, scheme.on_surface, None),
-            Self::Outlined => (ground, scheme.on_surface, Some(scheme.outline_variant)),
-            Self::Text => (ground, scheme.on_surface, None),
-            Self::Danger => of(Role::Error),
+            Self::Filled => look.main,
+            Self::Tonal => (scheme.surface_container_highest, scheme.on_surface),
+            Self::Outlined | Self::Text => (scheme.on_surface.alpha(0.0), scheme.on_surface),
+            Self::Danger => {
+                let fill = scheme.fill(Role::Error);
+                (fill.color, fill.ink)
+            }
         }
+    }
+
+    /// A button of this kind that says `label`. `key` is its own in the window.
+    pub(crate) fn button(
+        self,
+        look: &Look,
+        key: impl Into<String>,
+        label: impl Into<String>,
+    ) -> Button<'_> {
+        Button::new(look, key, label).kind(self)
     }
 }
 
@@ -45,26 +54,41 @@ pub(crate) struct Button<'a> {
     key: String,
     label: String,
     kind: Kind,
-    ground: Color,
     icon: Option<&'static Icon>,
+    /// Nothing but the symbol is seen.
+    bare: bool,
+    on: bool,
     disabled: bool,
     busy: bool,
-    press: Option<TxHandler>,
 }
 
 impl<'a> Button<'a> {
-    /// A button that says `label`. `key` is its own in the window.
     pub(crate) fn new(look: &'a Look, key: impl Into<String>, label: impl Into<String>) -> Self {
         Self {
             look,
             key: key.into(),
             label: label.into(),
-            kind: Kind::default(),
-            ground: look.sheet(),
+            kind: Kind::Tonal,
             icon: None,
+            bare: false,
+            on: false,
             disabled: false,
             busy: false,
-            press: None,
+        }
+    }
+
+    /// A button with a symbol alone. Its label is what a screen reader and the tooltip say.
+    pub(crate) fn sign(
+        look: &'a Look,
+        key: impl Into<String>,
+        icon: &'static Icon,
+        label: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind: Kind::Text,
+            icon: Some(icon),
+            bare: true,
+            ..Self::new(look, key, label)
         }
     }
 
@@ -73,14 +97,14 @@ impl<'a> Button<'a> {
         self
     }
 
-    /// The surface below, for the kinds that have none of their own. A card without this.
-    pub(crate) fn ground(mut self, ground: Color) -> Self {
-        self.ground = ground;
+    pub(crate) fn icon(mut self, icon: &'static Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
-    pub(crate) fn icon(mut self, icon: &'static Icon) -> Self {
-        self.icon = Some(icon);
+    /// It holds, or what it opens is open.
+    pub(crate) fn on(mut self, on: bool) -> Self {
+        self.on = on;
         self
     }
 
@@ -95,185 +119,67 @@ impl<'a> Button<'a> {
         self
     }
 
-    pub(crate) fn on_press<M>(mut self, press: impl IntoPressHandler<M>) -> Self {
-        self.press = Some(press.into_tx_handler());
-        self
+    /// The button, and that a press of it sends `msg`.
+    pub(crate) fn sends(self, msg: Msg) -> El {
+        self.on_press(move |state: &mut State| state.send(msg.clone()))
     }
 
-    pub(crate) fn el(self) -> El {
+    /// The button, and what a press of it does.
+    pub(crate) fn on_press<M>(self, press: impl IntoPressHandler<M>) -> El {
         let look = self.look;
-        let height = look.control();
-        let (fill, mut ink, outline) = self.kind.paint(look, self.ground);
-        if self.disabled {
-            ink = look.scheme.on_surface;
+        let scheme = &look.scheme;
+        let (mut fill, mut ink) = self.kind.paint(look);
+        if self.on {
+            (fill, ink) = look.marked();
+        } else if self.bare && self.kind == Kind::Text {
+            ink = scheme.on_surface_variant;
         }
-        let still = self.disabled || self.busy;
-        let pad = if self.kind == Kind::Text { 10.0 } else { 14.0 };
+        if self.disabled {
+            ink = scheme.on_surface;
+            if fill.a > 0.0 {
+                fill = ink.alpha(state::DISABLED_CONTAINER);
+            }
+        }
+        let side = if self.bare { 18.0 } else { 16.0 };
         let sign = if self.busy {
-            Some(show::spinner(look, 16.0, ink))
+            Some(show::spinner(side, ink))
         } else {
-            self.icon.map(|icon| rune::icon(icon, 16.0).color(ink))
+            self.icon.map(|icon| rune::icon(icon, side).color(ink))
         };
-        let lead = if sign.is_some() { 2.0 } else { 0.0 };
-        let mut content = rune::row()
-            .items_center()
-            .justify_center()
-            .gap(6.0)
-            .children(sign)
-            .child(
-                rune::text(self.label.clone())
-                    .font(type_scale::LABEL_LARGE)
-                    .color(ink)
-                    .nowrap(),
-            );
+        let still = self.disabled || self.busy;
+        let button = states(rune::row(), look, fill, ink);
+        let mut button = if still {
+            button.hover_fill(fill)
+        } else {
+            button.on_press(press)
+        };
+        let mut content = rune::row().center().gap(6.0);
+        if self.bare {
+            button = button.w(look.control()).help(&*self.label);
+            content = content.children(sign);
+        } else {
+            let pad = if self.kind == Kind::Text { 10.0 } else { 14.0 };
+            let lead = if sign.is_some() { pad - 2.0 } else { pad };
+            button = button.pl(lead).pr(pad);
+            let words = uncut(&*self.label, type_scale::LABEL_LARGE, ink);
+            content = content.children(sign).child(words);
+        }
         if self.disabled {
             content = content.opacity(state::DISABLED);
         }
-        let mut button = states(rune::row(), look, fill, ink)
+        if self.kind == Kind::Outlined && !self.on {
+            button = button.border(1.0, scheme.outline_variant);
+        }
+        button
             .key(self.key)
-            .h(height)
-            .pl(pad - lead)
-            .pr(pad)
-            .items_center()
-            .justify_center()
+            .h(look.control())
+            .center()
             .radius(corner::CONTROL)
             .role("button")
             .label(self.label)
             .busy(self.busy)
             .disabled(still)
             .focusable(!still)
-            .press_on_return()
-            .child(content);
-        if let Some(color) = outline {
-            button = button.border(1.0, color);
-        }
-        if self.disabled && fill != self.ground {
-            button = button.fill(state::layer(
-                self.ground,
-                look.scheme.on_surface,
-                state::DISABLED_CONTAINER,
-            ));
-        }
-        match self.press {
-            Some(press) if !still => button.on_press(press),
-            _ => button.hover_fill(if self.disabled { self.ground } else { fill }),
-        }
-    }
-}
-
-/// A button with a symbol alone. Its label is what a screen reader and the tooltip say.
-pub(crate) struct IconButton<'a> {
-    look: &'a Look,
-    key: String,
-    icon: &'static Icon,
-    label: String,
-    kind: Kind,
-    ground: Color,
-    checked: Option<bool>,
-    expanded: Option<bool>,
-    disabled: bool,
-    press: Option<TxHandler>,
-}
-
-impl<'a> IconButton<'a> {
-    pub(crate) fn new(
-        look: &'a Look,
-        key: impl Into<String>,
-        icon: &'static Icon,
-        label: impl Into<String>,
-    ) -> Self {
-        Self {
-            look,
-            key: key.into(),
-            icon,
-            label: label.into(),
-            kind: Kind::Text,
-            ground: look.sheet(),
-            checked: None,
-            expanded: None,
-            disabled: false,
-            press: None,
-        }
-    }
-
-    pub(crate) fn kind(mut self, kind: Kind) -> Self {
-        self.kind = kind;
-        self
-    }
-
-    pub(crate) fn ground(mut self, ground: Color) -> Self {
-        self.ground = ground;
-        self
-    }
-
-    /// It stays on or off.
-    pub(crate) fn checked(mut self, checked: bool) -> Self {
-        self.checked = Some(checked);
-        self
-    }
-
-    /// It opens something, which is open or not.
-    pub(crate) fn expanded(mut self, open: bool) -> Self {
-        self.expanded = Some(open);
-        self
-    }
-
-    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    pub(crate) fn on_press<M>(mut self, press: impl IntoPressHandler<M>) -> Self {
-        self.press = Some(press.into_tx_handler());
-        self
-    }
-
-    pub(crate) fn el(self) -> El {
-        let look = self.look;
-        let scheme = &look.scheme;
-        let on = self.checked == Some(true) || self.expanded == Some(true);
-        let (fill, ink, outline) = match self.kind {
-            _ if on => {
-                let (fill, ink) = look.marked();
-                (fill, ink, None)
-            }
-            Kind::Text => (self.ground, scheme.on_surface_variant, None),
-            kind => kind.paint(look, self.ground),
-        };
-        let ink = if self.disabled {
-            scheme.on_surface
-        } else {
-            ink
-        };
-        let side = look.control();
-        let mut sign = rune::icon(self.icon, 18.0).color(ink);
-        if self.disabled {
-            sign = sign.opacity(state::DISABLED);
-        }
-        let mut button = states(rune::row(), look, fill, ink)
-            .key(self.key)
-            .size(side, side)
-            .center()
-            .radius(corner::CONTROL)
-            .role("button")
-            .label(self.label.clone())
-            .help(self.label)
-            .disabled(self.disabled)
-            .focusable(!self.disabled)
-            .press_on_return()
-            .child(sign);
-        if let Some(color) = outline {
-            button = button.border(1.0, color);
-        }
-        if let Some(checked) = self.checked {
-            button = button.checked(checked);
-        }
-        if let Some(open) = self.expanded {
-            button = button.expanded(open);
-        }
-        match self.press {
-            Some(press) if !self.disabled => button.on_press(press),
-            _ => button.hover_fill(fill),
-        }
+            .child(content)
     }
 }

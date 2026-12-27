@@ -29,11 +29,21 @@ impl Field {
         &self.edit.text
     }
 
+    /// The text before the last change.
+    fn told(&self) -> &str {
+        self.open.back().unwrap_or(&self.known)
+    }
+
+    /// What the last change put behind the text that was there.
+    pub(crate) fn added(&self) -> Option<&str> {
+        self.text().strip_prefix(self.told())
+    }
+
     /// The person changed the text. Returns what the core has to be told, if anything.
     pub(crate) fn typed(&mut self) -> Option<String> {
         let text = self.edit.text.clone();
-        let told = self.open.back().unwrap_or(&self.known);
-        if *told == text {
+        let told = self.told();
+        if told == text {
             return None;
         }
         self.remember(text.clone());
@@ -84,7 +94,7 @@ impl Field {
         self.open.push_back(text);
     }
 
-    fn show(&mut self, text: &str) {
+    pub(crate) fn show(&mut self, text: &str) {
         if self.edit.text != text {
             self.edit.replace_text(text);
             self.edit.set_caret(text.len());

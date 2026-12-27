@@ -1,5 +1,6 @@
 //! The pages of the window.
 
+mod deeds;
 pub(crate) mod download;
 pub(crate) mod field;
 #[cfg(any(test, feature = "snap"))]
@@ -26,6 +27,7 @@ use self::field::Field;
 use self::library::pick::Picked;
 use self::pick::Anchor;
 use self::running::Runs;
+use crate::activity::is_active;
 
 /// How many files the Download page shows again.
 const RECENT: usize = 5;
@@ -37,7 +39,7 @@ pub(crate) struct Sent {
     /// Items of a playlist, or 0 for one thing alone.
     items: u32,
     /// Its downloads, as soon as the queue has them.
-    ids: Vec<String>,
+    ids: BTreeSet<String>,
 }
 
 /// What the Download, Queue and Library pages keep for themselves.
@@ -55,6 +57,8 @@ pub(crate) struct Pages {
     recent: Vec<Record>,
     /// "More options" is open.
     further: bool,
+    /// The choices about a playlist are open where they stand over its items.
+    choices: bool,
     picked: Picked,
     /// The library shows tiles in place of rows.
     tiles: bool,
@@ -87,17 +91,11 @@ impl Pages {
     /// date does not begin with them, and says nothing here but which of them are gone.
     fn lately(&mut self, library: &Library) {
         let by_date = matches!(library.filter.grouping, Grouping::None | Grouping::Date);
-        if library.total == 0 {
-            self.recent.clear();
-        } else if by_date && library.shown == library.total {
-            let records = library.groups.iter().flat_map(|group| &group.records);
-            self.recent = records
-                .filter(|record| !record.missing)
-                .take(RECENT)
-                .cloned()
-                .collect();
+        let shown = library.groups.iter().flat_map(|group| &group.records);
+        if by_date && library.shown == library.total {
+            let there = shown.filter(|record| !record.missing);
+            self.recent = there.take(RECENT).cloned().collect();
         } else {
-            let shown = library.groups.iter().flat_map(|group| &group.records);
             let there: BTreeSet<_> = shown
                 .chain(&library.hidden)
                 .filter(|record| !record.missing)
@@ -108,7 +106,7 @@ impl Pages {
     }
 
     fn queue(&mut self, queue: &Queue) {
-        let active = |item: &&Download| running::is_active(item.status);
+        let active = |item: &&Download| is_active(item.status);
         if let Some(sent) = self.starting.as_mut().or(self.sent.as_mut())
             && sent.ids.is_empty()
         {
@@ -117,13 +115,12 @@ impl Pages {
             sent.ids = items.map(|item| item.id.clone()).collect();
         }
         // It is told of only while it waits or runs. Then it is among the newest files.
-        self.sent = self.sent.take().filter(|sent| {
-            queue
-                .items
-                .iter()
-                .filter(active)
-                .any(|item| sent.ids.is_empty() || sent.ids.contains(&item.id))
-        });
+        let mut there = queue.items.iter().filter(active);
+        let ours = |sent: &Sent, id| sent.ids.is_empty() || sent.ids.contains(id);
+        self.sent = self
+            .sent
+            .take()
+            .filter(|sent| there.any(|item| ours(sent, &item.id)));
         self.runs.queue(queue);
     }
 
@@ -155,19 +152,15 @@ impl Pages {
 
     /// Start is pressed with this on the page.
     fn start(&mut self, draft: &Draft) {
-        self.starting = match (&draft.playlist, &draft.media) {
-            (Some(playlist), _) => Some(Sent {
-                title: playlist.title.clone(),
-                items: playlist.selected,
-                ids: Vec::new(),
-            }),
-            (None, Some(media)) => Some(Sent {
-                title: media.title.clone(),
-                items: 0,
-                ids: Vec::new(),
-            }),
-            (None, None) => None,
+        let what = match (&draft.playlist, &draft.media) {
+            (Some(playlist), _) => Some((&playlist.title, playlist.selected)),
+            (None, media) => media.as_ref().map(|media| (&media.title, 0)),
         };
+        self.starting = what.map(|(title, items)| Sent {
+            title: title.clone(),
+            items,
+            ids: BTreeSet::new(),
+        });
     }
 }
 
@@ -199,6 +192,7 @@ mod keeping {
         pages.on_event(&Event::Library(all.clone()));
         let first = newest(&pages);
         assert!(first.is_some());
+        assert_eq!(pages.recent.len(), RECENT);
 
         let mut part = all.clone();
         part.hidden = part.groups[0].records.drain(..6).collect();
@@ -255,6 +249,10 @@ mod keeping {
             let mut all = start.to_vec();
             all.push(queue(Status::Completed));
             assert_eq!(after_start(&all), None, "the other one still runs");
+            let version = String::new();
+            let mut anew = start.to_vec();
+            anew.push(Event::Ready { version });
+            assert_eq!(after_start(&anew), None, "a new core has no download");
         }
     }
 

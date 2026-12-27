@@ -4,27 +4,14 @@ const INDEX_LIMIT: u64 = 1_048_576
 const UPDATE_LIMIT: u64 = 536_870_912
 
 pub struct UpdateState {
-    view: Update
-    release: Option<Release>
+    view: Update = Update { stage: .Idle, current: "", version: "", notes: "", fraction: 0.0, message: "", can_install: false }
+    release: Option<Release> = .None
     /// Nobody asked for this look: a failure is not worth a word.
-    quiet: bool
-    file: str
-    sent_ns: u64
-    unsent: bool
+    quiet: bool = false
+    file: str = ""
 }
 
-pub fn UpdateState.new() -> UpdateState {
-    UpdateState {
-        view: Update { stage: .Idle, current: "", version: "", notes: "", fraction: 0.0, message: "", can_install: false }
-        release: .None
-        quiet: false
-        file: ""
-        sent_ns: 0
-        unsent: false
-    }
-}
-
-/// Copies that never replace themselves do not look at the start either.
+/// Copies that are replaced by hand do not look at the start either.
 fn updates_itself(install: str) -> bool {
     install != "portable" && install != "dev"
 }
@@ -46,41 +33,43 @@ fn Engine.update_stage(mut e: Engine, stage: UpdateStage, message: str) {
     e.dirty.update = true
 }
 
-fn Engine.no_release(mut e: Engine) {
+fn Engine.no_release(mut e: Engine, why: str) {
     if e.update.quiet { return e.update_stage(.Idle, "") }
-    e.update_stage(.Failed, "The new version could not be looked up. Check your internet connection and try again.")
+    e.update_stage(.Failed, "The new version could not be looked up. $why")
 }
 
 fn Engine.release_reply(mut e: Engine, reply: HostReply) {
     let .Text { status, body } = reply else {
-        if !(reply is .Progress { .. }) { e.no_release() }
+        if !(reply is .Progress { .. }) { e.no_release(reason_of(reply)) }
         return
     }
-    if status != 200 { return e.no_release() }
-    let release = read_release(body) catch { Damaged { .. } => return e.no_release() }
+    if status != 200 { return e.no_release("The server answered $status. Try again later.") }
+    let release = read_release(body) catch { Damaged { .. } => return e.no_release("The answer could not be read. Try again later.") }
     if !is_newer(release.version, e.hello.app_version) {
+        // One that was found before is not offered any more.
         e.update.view.version = ""
+        e.update.view.notes = ""
+        e.update.view.can_install = false
         return e.update_stage(.Current, "You have the newest version.")
     }
     e.update.view.version = release.version.clone()
     e.update.view.notes = release.notes.clone()
-    e.update.view.can_install = updates_itself(e.hello.install)
-        && release_file(release, e.hello.os, e.hello.arch, e.hello.install) is .Some(_)
     e.update.release = .Some(move release)
-    let version = e.update.view.version.clone()
-    e.update_stage(.Available, "Version $version is ready.")
+    e.update.view.can_install = e.wanted_file() is .Some(_)
+    e.update_stage(.Available, "Version ${e.update.view.version} is ready.")
+    if e.update.quiet { e.notice(.Success, "Unmuze ${e.update.view.version} is ready.", "Install it in Settings, Updates.", .None) }
 }
 
 fn Engine.install_update(mut e: Engine) {
     if e.update.view.stage is .Checking | .Downloading | .Installed { return }
-    if !e.update.view.can_install || e.update.release is .None {
+    if !e.update.view.can_install {
         let _ = e.ask(.Open, 30 * SECOND, .Open { target: RELEASE_PAGE })
         return
     }
     e.update.view.fraction = 0.0
     e.update_stage(.Downloading, "Getting the new version")
     let dir = e.update_dir()
-    e.run(.UpdateFolder { dir })
+    e.run(.Folder { dir, owner: .UpdateFile })
 }
 
 fn Engine.update_failed(mut e: Engine, message: str) {
@@ -92,9 +81,9 @@ fn Engine.update_failed(mut e: Engine, message: str) {
     e.update_stage(.Failed, message)
 }
 
+/// The file that replaces this copy, if there is one.
 fn Engine.wanted_file(e: Engine) -> Option<ReleaseFile> {
-    if e.update.release is .Some(r) { return release_file(r, e.hello.os, e.hello.arch, e.hello.install) }
-    .None
+    release_file(e.update.release?, e.hello.os, e.hello.arch, e.hello.install)
 }
 
 fn Engine.update_folder_made(mut e: Engine, ok: bool) {
@@ -112,7 +101,7 @@ fn Engine.update_file_reply(mut e: Engine, reply: HostReply) {
     match reply {
         .Progress { received, total } => {
             if total > 0 { e.update.view.fraction = std.num.clamp(received.to_f64() / total.to_f64(), 0.0, 1.0) }
-            if e.now.ns < e.update.sent_ns + STEP_NS { e.update.unsent = true } else { e.dirty.update = true }
+            e.held.update = true
         }
         .File { .. } => {
             let .Some(file) = e.wanted_file() else { return }
@@ -121,12 +110,12 @@ fn Engine.update_file_reply(mut e: Engine, reply: HostReply) {
             let path = e.update.file.clone()
             let _ = e.ask(.UpdateCheck, 120 * SECOND, .Verify { path, signature: file.signature.clone() })
         }
-        _ => e.update_failed("The new version could not be downloaded. Check your internet connection and try again.")
+        _ => e.update_failed("The new version could not be downloaded. ${reason_of(reply)}")
     }
 }
 
 fn Engine.update_check_reply(mut e: Engine, reply: HostReply) {
-    if !(reply is .Done) { return e.update_failed("The new version failed verification, so it was not installed.") }
+    if !(reply is .Done) { return e.update_failed("The new version failed its check. ${reason_of(reply)}") }
     e.update_stage(.Downloading, "Installing the new version")
     let path = e.update.file.clone()
     // A package manager may ask for a password first.

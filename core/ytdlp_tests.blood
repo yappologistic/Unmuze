@@ -1,17 +1,17 @@
 namespace unmuze_core
 
-priv fn recipe(mode: Mode, preset: str) -> Recipe {
-    Recipe {
-        url: "https://youtu.be/abc",
-        mode,
-        preset: preset.clone(),
-        format: .None,
-        split_chapters: false,
-        subtitles: false,
-        subtitle_language: "en",
-        embed_metadata: false,
-        embed_thumbnail: false,
-    }
+priv fn recipe(mode: Mode, preset: str) -> Plan {
+    let p = Plan { embed_metadata: false, embed_thumbnail: false, ..test_plan("Song", "") }
+    p.saved.mode = mode
+    p.saved.quality = .Some(preset.clone())
+    p
+}
+
+/// The same with one exact format.
+priv fn exact(mode: Mode, preset: str, format: str) -> Plan {
+    let p = recipe(mode, preset)
+    p.saved.selected_format_id = .Some(format.clone())
+    p
 }
 
 /// `flag` is there and `value` follows it.
@@ -30,26 +30,69 @@ test "each audio preset has its format and quality" {
     for r in rows {
         let args = download_args(recipe(.Audio, r.0), "", "2026.12.12")
         assert args.contains("-x") && has_pair(args, "--audio-format", r.1) && has_pair(args, "--audio-quality", r.2)
-        assert has_pair(args, "-f", "bestaudio/best") && !args.contains("--ffmpeg-location")
+        assert has_pair(args, "-f", if r.0 == "balanced" { "ba[acodec^=aac]/ba[acodec^=mp4a.40.]/bestaudio/best" } else { "bestaudio/best" }) && !args.contains("--ffmpeg-location")
     }
 }
 
-test "each video preset has its height and ends up as MP4" {
-    for r in [("best", ""), ("video-mp4-best", ""), ("video-mp4-1080", "[height<=1080]"), ("video-mp4-720", "[height<=720]"), ("balanced", "[height<=720]")] {
+test "each video preset has its size and ends up as MP4" {
+    for r in [("best", ""), ("video-mp4-best", ""), ("video-mp4-1080", "res:1080"), ("video-mp4-720", "res:720"), ("balanced", "res:720")] {
         let args = download_args(recipe(.Video, r.0), "/tools/ffmpeg", "2026.12.12")
-        let at = args.index_of("-f")?
-        assert args[at + 1].contains("[ext=mp4]") && args[at + 1].contains(r.1) && args[at + 1].contains("height") == !r.1.is_empty()
+        assert args.contains("-S") == !r.1.is_empty() && (r.1.is_empty() || has_pair(args, "-S", r.1))
+        assert args[args.index_of("-f")? + 1].starts_with("bv*[ext=mp4]")
         assert has_pair(args, "--merge-output-format", "mp4") && has_pair(args, "--ffmpeg-location", "/tools/ffmpeg")
         assert !args.contains("-x")
     }
 }
 
+test "a download without a connection says so, and gives up where nothing has a chance" {
+    let gone = "[download] Got error: HTTPSConnection(host='x', port=443): Failed to establish a new connection: [Errno 111] Connection refused. Retrying (1/10)..."
+    let cut = "[download] Got error: 1048576 bytes read, 9437184 more expected. Retrying (1/10)..."
+    for r in [(gone, true), (cut, false)] {
+        let new = Meter {}
+        assert new.read(r.0) is .Some(s) && s.message == WAITING && s.speed.is_empty()
+        assert new.offline == r.1
+        // One that has begun may get its connection back.
+        let begun = Meter {}
+        let _ = begun.read("unmuze-load {\"id\":\"1\",\"at\":{\"status\":\"downloading\",\"downloaded_bytes\":5,\"total_bytes\":10}}")
+        assert begun.read(r.0) is .Some(s) && s.message == WAITING && s.fraction > 0.4 && !begun.offline
+    }
+    let other = Meter {}
+    assert !other.gaps && other.read("[download] fragment not found; Skipping fragment 41 ...") is .None && other.gaps
+    assert other.read("[download] Got error: HTTP Error 404: Not Found. Retrying fragment 3 (1/10)...") is .None && !other.offline
+}
+
+test "a piece is only missing at the source when the source says so" {
+    let said = "[download] Got error: HTTP Error 404: Not Found. Retrying fragment 4 (1/10)..."
+    let left = "[download] fragment not found; Skipping fragment 4 ..."
+    let next = "[download] fragment not found; Skipping fragment 41 ..."
+    let new = Meter {}
+    let _ = new.read(said)
+    let _ = new.read(left)
+    assert new.gaps && !new.torn
+    let _ = new.read(next)
+    assert new.torn
+}
+
+test "a piece that FFmpeg leaves out is read off its last word" {
+    let failed = "[hls @ 0x1] Failed to open segment 4 of playlist 0\n"
+    let skipped = "[hls @ 0x1] Segment 4 of playlist 0 failed too many times, skipping\n"
+    let gone = "[http @ 0x2] HTTP error 404 Not Found\n"
+    let busy = "[http @ 0x2] HTTP error 500 Internal Server Error\n"
+    // Without the last line another try has brought the piece.
+    for r in [("", false, false), ("$busy$failed", false, false), ("$gone$failed$skipped", true, false),
+        ("$busy$failed$skipped", true, true), ("$gone$busy$failed$skipped", true, true), ("$failed$skipped", true, true)] {
+        let m = Meter {}
+        m.read_skips(r.0)
+        assert m.gaps == r.1 && m.torn == r.2
+    }
+}
+
 test "an exact format is asked for by its name, if it is a name" {
-    let r = Recipe { format: .Some("251"), ..recipe(.Audio, "audio-mp3") }
+    let r = exact(.Audio, "audio-mp3", "251")
     assert has_pair(download_args(r, "", "2026.12.12"), "-f", "251/bestaudio/best")
-    let v = Recipe { format: .Some("137"), ..recipe(.Video, "best") }
+    let v = exact(.Video, "best", "137")
     assert has_pair(download_args(v, "", "2026.12.12"), "-f", "137+bestaudio/137/best")
-    let bad = Recipe { format: .Some("137+bestaudio"), ..recipe(.Audio, "best") }
+    let bad = exact(.Audio, "best", "137+bestaudio")
     assert has_pair(download_args(bad, "", "2026.12.12"), "-f", "bestaudio/best")
     assert clean_format_id(" ba-1.2_audio ") == .Some("ba-1.2_audio")
     for id in ["", "a b", "137+1", "best[height>1]", "a/b", "é", "a".repeat(81)] { assert clean_format_id(id) is .None }
@@ -58,21 +101,27 @@ test "an exact format is asked for by its name, if it is a name" {
 test "the switches of a download follow its recipe" {
     let none = download_args(recipe(.Video, "best"), "", "2026.12.12")
     for flag in ["--embed-metadata", "--embed-thumbnail", "--split-chapters", "--write-subs"] { assert !none.contains(flag) }
-    let all = Recipe { split_chapters: true, subtitles: true, subtitle_language: "en.*", embed_metadata: true, embed_thumbnail: true, ..recipe(.Video, "best") }
+    let all = Plan { split_chapters: true, subtitles: true, subtitle_language: "en.*", embed_metadata: true, embed_thumbnail: true, ..recipe(.Video, "best") }
     let args = download_args(all, "", "2026.12.12")
     for flag in ["--embed-metadata", "--embed-thumbnail", "--split-chapters", "--write-subs", "--write-auto-subs"] { assert args.contains(flag) }
     assert has_pair(args, "--sub-langs", "en.*") && has_pair(args, "--convert-subs", "srt")
     assert has_pair(args, "--parse-metadata", "%(uploader|)s:%(meta_artist)s")
     // Sound has no subtitles, and WAV has no picture.
-    let sound = download_args(Recipe { mode: .Audio, preset: "audio-wav", ..all }, "", "2026.12.12")
+    let sound = download_args(Plan { saved: recipe(.Audio, "audio-wav").saved, ..all }, "", "2026.12.12")
     assert !sound.contains("--write-subs") && !sound.contains("--embed-thumbnail") && sound.contains("--embed-metadata")
+    // An Opus file with a picture cannot be split.
+    for r in [("audio-opus", true, false), ("audio-opus", false, true), ("audio-m4a", true, true)] {
+        let one = Plan { embed_thumbnail: true, split_chapters: r.1, ..recipe(.Audio, r.0) }
+        assert download_args(one, "", "2026.12.12").contains("--embed-thumbnail") == r.2
+    }
 }
 
 test "every download reports on one stream and stays in its folder" {
     for mode in [Mode.Audio, Mode.Video] {
         let args = download_args(recipe(mode, "best"), "", "2026.12.12")
         // Without the second one, the lines about converting go to standard error and are lost.
-        for flag in ["--ignore-config", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
+        for flag in ["--ignore-config", "--ignore-errors", "--abort-on-unavailable-fragments", "--no-quiet", "--newline", "--progress", "--no-playlist", "--no-overwrites"] { assert args.contains(flag) }
+        assert has_pair(args, "--retry-sleep", "exp=1:5") && has_pair(args, "--concurrent-fragments", "4") && has_pair(args, "--break-match-filters", "!is_live")
         assert has_pair(args, "-o", "media.%(ext)s") && has_pair(args, "--playlist-items", "1")
         for word in ["before_dl:unmuze-plan ", "download:unmuze-load ", "postprocess:unmuze-work ", "after_move:unmuze-file "] {
             assert (args.count { a => a.starts_with(word) }) == 1
@@ -91,14 +140,12 @@ test "languages keep only what yt-dlp takes" {
 test "a link is never an option, and nothing typed reaches a template" (seed: u64, mut t: std.Tape) {
     let url = t.utf8(40)
     let typed = t.utf8(40)
-    let r = Recipe { url: url.clone(), format: .Some(typed.clone()), subtitles: true, subtitle_language: typed, ..recipe(if t.bool() { .Audio } else { .Video }, t.utf8(10)) }
+    let r = Plan { subtitles: true, subtitle_language: typed.clone(), ..exact(if t.bool() { .Audio } else { .Video }, t.utf8(10), typed) }
+    r.saved.url = .Some(url.clone())
+    assert link_args(url) == ["--", url]
     let args = download_args(r, "", "2026.12.12")
-    assert args[args.len() - 1] == url && args[args.len() - 2] == "--"
-    let first = args.index_of("--")?
-    assert first <= args.len() - 2
-    for a in args[0..args.len() - 1] {
-        for i in 0..a.len() { assert a.byte(i) < 127 }
-    }
+    assert !args.contains("--")
+    for a in args { for i in 0..a.len() { assert a.byte(i) < 127 } }
 }
 
 test "a look-up asks for the whole list or for one item" {
@@ -140,7 +187,7 @@ priv const VIDEO_RUN: [str; 25] = [
 ]
 
 test "a download in two streams is one bar and names its steps" {
-    let m = Meter.new()
+    let m = Meter {}
     let seen: Vec<str> = []
     let last: f64 = 0.0
     for line in VIDEO_RUN {
@@ -158,28 +205,28 @@ test "a download in two streams is one bar and names its steps" {
         if messages.is_empty() || messages[messages.len() - 1] != message { messages.push(message) }
     }
     assert messages == ["Downloading", "Joining picture and sound", "Adding title and creator", "Adding artwork", "Splitting chapters"]
-    assert m.file == "media.mp4"
+    assert m.file == "media.mp4" && m.has_file()
 }
 
 test "streams weigh as much as they are big" {
-    let m = Meter.new()
+    let m = Meter {}
     let _ = m.read(VIDEO_RUN[5])
     let .Some(half) = m.read(VIDEO_RUN[9]) else { assert false; return }
     assert std.f64.abs(half.fraction - 0.375 * 0.95) < 0.0001
     assert half.status == .Downloading
     // Without sizes the bit rates decide, and without those every stream counts the same.
-    let rated = Meter.new()
+    let rated = Meter {}
     let _ = rated.read("unmuze-plan [{\"format_id\": \"137\", \"tbr\": 900}, {\"format_id\": \"140\", \"tbr\": 100}]")
     let .Some(all) = rated.read(VIDEO_RUN[10]) else { assert false; return }
     assert std.f64.abs(all.fraction - 0.9 * 0.95) < 0.0001
-    let blind = Meter.new()
+    let blind = Meter {}
     let _ = blind.read("unmuze-plan [{\"format_id\": \"137\"}, {\"format_id\": \"140\", \"tbr\": 128}]")
     let .Some(part) = blind.read(VIDEO_RUN[10]) else { assert false; return }
     assert std.f64.abs(part.fraction - 0.5 * 0.95) < 0.0001
 }
 
 test "a download without a known size says how much there is" {
-    let m = Meter.new()
+    let m = Meter {}
     let _ = m.read("unmuze-plan []")
     let .Some(step) = m.read("unmuze-load {\"id\":\"0\",\"at\":{\"status\": \"downloading\", \"downloaded_bytes\": 2097152}}") else { assert false; return }
     assert step.message == "Downloading, 2.0 MB so far" && step.fraction == 0.0 && step.eta == ""
@@ -190,14 +237,30 @@ test "a download without a known size says how much there is" {
 }
 
 test "a report after converting began does not turn the state back" {
-    let m = Meter.new()
+    let m = Meter {}
     let _ = m.read("unmuze-work {\"status\": \"started\", \"postprocessor\": \"ExtractAudio\"}")
     assert m.read(VIDEO_RUN[9]) is .None
 }
 
+test "a picture or a title that failed leaves the file good, a conversion does not" {
+    // The step that fails, and whether what is left is what was asked for.
+    for r in [("EmbedThumbnail", true), ("ThumbnailsConvertor", true), ("Metadata", true), ("SubtitlesConvertor", true), ("Merger", false), ("ExtractAudio", false), ("SplitChapters", false)] {
+        let m = Meter {}
+        for name in ["ThumbnailsConvertor", "SubtitlesConvertor", "Merger", "ExtractAudio", "Metadata", "EmbedThumbnail", "SplitChapters", "MoveFiles"] {
+            for status in ["started", "finished"] {
+                if name == r.0 && status == "finished" { continue }
+                let _ = m.read("unmuze-work {\"status\": \"$status\", \"postprocessor\": \"$name\"}")
+            }
+        }
+        assert !m.has_file()
+        let _ = m.read("unmuze-file \"media.mp4\"")
+        assert m.has_file() == r.1 && m.broken != r.1
+    }
+}
+
 test "only the name of the finished file counts" {
     for line in ["unmuze-file \"/a/b/media.mp3\"", "unmuze-file \"C:\\\\a b\\\\media.mp3\"", "unmuze-file \"media.mp3\""] {
-        let m = Meter.new()
+        let m = Meter {}
         let _ = m.read(line)
         assert m.file == "media.mp3"
     }
@@ -205,7 +268,7 @@ test "only the name of the finished file counts" {
 
 test "no line can break the meter or move it out of range" (seed: u64, mut t: std.Tape) {
     let numbers: [str; 8] = ["0", "-1", "1e400", "null", "\"x\"", "0.4", "1000", "1e18"]
-    let m = Meter.new()
+    let m = Meter {}
     let last: f64 = 0.0
     for _ in 0..12 {
         let line = match t.pick(5) {
@@ -226,10 +289,11 @@ test "no line can break the meter or move it out of range" (seed: u64, mut t: st
 }
 
 test "errors of yt-dlp become words a person can use" {
-    let access = "This URL requires login, protected access, or has been rate-limited. Unmuze will not bypass platform access limits."
-    let missing = "No downloadable video was found at this URL."
-    let unknown = "yt-dlp could not read this URL. Update managed tools and try again."
-    let rows: [(str, str); 15] = [
+    let access = "The site asks to sign in, or to wait."
+    let missing = "There is nothing to save at this link."
+    let unknown = "yt-dlp could not read this link."
+    let gone = "This is not available. It may have been removed."
+    let rows: [(str, str); 38] = [
         ("ERROR: HTTP Error 429: Too Many Requests", access.clone()),
         ("ERROR: Sign in to confirm you are not a bot", access.clone()),
         ("ERROR: [youtube] x: Private video. Sign in if you've been granted access", access.clone()),
@@ -239,14 +303,54 @@ test "errors of yt-dlp become words a person can use" {
         ("", unknown.clone()),
         ("WARNING: login may be needed\nERROR: Unsupported URL: x", unknown.clone()),
         ("ERROR: unable to write data: [Errno 28] No space left on device", "The disk is full."),
-        ("ERROR: Postprocessing: ffprobe and ffmpeg not found. Please install", "FFmpeg is missing or unavailable."),
-        ("ERROR: Postprocessing: Conversion failed!", "The file was downloaded but could not be converted."),
+        ("ERROR: ffprobe and ffmpeg not found. Please install", "FFmpeg is missing."),
+        ("ERROR: Conversion failed!", "The file was downloaded but could not be converted."),
         ("ERROR: Unable to download webpage: <urlopen error [Errno -3] Temporary failure in name resolution>", "The site could not be reached."),
-        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This media is not available. It may have been removed."),
-        ("ERROR: [youtube] x: Video unavailable", "This media is not available. It may have been removed."),
+        ("ERROR: unable to download video data: HTTP Error 404: Not Found", "This is not available. It may have been removed."),
+        ("ERROR: [youtube] x: Video unavailable", "This is not available. It may have been removed."),
         ("Traceback: login", access.clone()),
+        // A name is no reason.
+        ("ERROR: [soundcloud] tina/private-dancer: Unable to download JSON metadata: HTTP Error 404: Not Found (caused by <HTTPError 404: Not Found>)", gone.clone()),
+        ("ERROR: [youtube] forbidden_x: Video unavailable. This video has been removed by the uploader", gone.clone()),
+        ("ERROR: [TikTok] 7: Video not available, status code 10204", gone.clone()),
+        ("ERROR: [generic] Unable to download webpage: HTTP Error 403: Forbidden", access.clone()),
+        ("ERROR: [youtube] x: Join this channel to get access to members-only content like this video.", access.clone()),
+        ("ERROR: [TikTok] 7: Your IP address is blocked from accessing this post", access.clone()),
+        ("ERROR: [Instagram] C0: There is no video in this post", missing.clone()),
+        ("ERROR: [youtube] x: Video unavailable. The uploader has not made this video available in your country", "This is not available in your country."),
+        ("ERROR: [soundcloud] 1: This video is not available from your location due to geo restriction", "This is not available in your country."),
+        ("ERROR: [soundcloud] 1: This video is DRM protected", "This is protected against copying."),
+        ("ERROR: [youtube] x: Premieres in 3 hours", "This is not out yet."),
+        ("ERROR: [youtube] x: This live event will begin in a few moments.", "This is not out yet."),
+        ("ERROR: [download] Got error: 1048576 bytes read, 9437184 more expected. Giving up after 10 retries", "The site could not be reached."),
+        ("ERROR: [download] Got error: 13088 bytes read. Giving up after 10 retries", "The site could not be reached."),
+        ("ERROR: [youtube] x: Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate is not yet valid", "The site could not be reached."),
+        ("ERROR: fragment 5 not found, unable to continue", "A part could not be downloaded."),
+        ("ERROR: [download] Got error: [Errno 104] Connection reset by peer. Giving up after 10 retries\nERROR: fragment 5 not found, unable to continue", "The site could not be reached."),
+        // The address has expired, which the link gets over.
+        ("ERROR: [download] Got error: HTTP Error 403: Forbidden. Giving up after 10 retries\nERROR: fragment 5 not found, unable to continue", "The site asks to sign in, or to wait."),
+        // This is how it ends when more than one is loaded at once.
+        ("ERROR: [download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: Unable to download video: [Errno 2] No such file or directory: 'media.mp4.part-Frag33'", "A part is missing at the source."),
+        ("ERROR: [twitter] 1: Requested tweet is unavailable", gone.clone()),
+        ("ERROR: [twitter] 1: Media #1 is not a video", missing.clone()),
+        ("ERROR: [soundcloud] a/b: Unable to download webpage: HTTP Error 503: Service Unavailable", "The site could not be reached."),
+        ("ERROR: Unable to download webpage: HTTPSConnection(host='x'): Failed to establish a new connection: [WinError 10061] No connection could be made", "The site could not be reached."),
     ]
-    for r in rows { assert failure_from(r.0).message == r.1 && !failure_from(r.0).suggestion.is_empty() }
+    for r in rows { assert failure_from(r.0, r.0.contains("Conversion")).message == r.1 && !failure_from(r.0, false).suggestion.is_empty() }
+}
+
+test "a file with a part missing is not a finished one" {
+    let lost = failure_from("ERROR: \r[download] Got error: HTTP Error 404: Not Found. Giving up after 10 retries\nERROR: fragment 4 not found, unable to continue", false)
+    assert lost == missing_part_problem()
+    let short = failure_from("ERROR: \r[download] Got error: Downloaded 65536 bytes, expected 309364 bytes. Giving up after 10 retries", false)
+    assert short.message == "A part could not be downloaded."
+    let away = failure_from("ERROR: \r[download] Got error: [Errno 111] Connection refused. Giving up after 10 retries", false)
+    assert away.message == "The site could not be reached."
+}
+
+test "a failed conversion points at the free space" {
+    let p = failure_from("ERROR: Postprocessing: audio conversion failed: Conversion failed!", true)
+    assert p.message == "The file was downloaded but could not be converted." && p.suggestion.contains("free space")
 }
 
 test "every JavaScript program is offered to a yt-dlp that knows how" {
@@ -258,5 +362,22 @@ test "every JavaScript program is offered to a yt-dlp that knows how" {
     }
     for version in ["", "2024.04.09", "2025.10.22"] {
         assert !inspect_args(link, "", version).contains("--js-runtimes") && !download_args(recipe(.Audio, "best"), "", version).contains("--js-runtimes")
+    }
+}
+
+test "a stream that ends before its exact size is cut" {
+    let rows: [(str, str, u64, bool); 6] = [
+        ("finished", "1000", 700, true), ("finished", "1000", 1000, false), ("finished", "1000", 995, false),
+        // It is on its way, it may be of any size, or nobody told how much has arrived.
+        ("downloading", "1000", 700, false), ("finished", "0", 700, false), ("finished", "1000", 0, false),
+    ]
+    for r in rows {
+        let m = Meter {}
+        // An estimate says nothing.
+        let _ = m.read("unmuze-plan [{\"format_id\":\"1\",\"filesize_approx\":5000}]")
+        let _ = m.read("unmuze-load {\"id\":\"1\",\"size\":${r.1},\"at\":{\"status\":\"${r.0}\",\"downloaded_bytes\":${r.2},\"total_bytes\":${r.2}}}")
+        assert m.cut == r.3
+        m.begin_again()
+        assert !m.cut
     }
 }

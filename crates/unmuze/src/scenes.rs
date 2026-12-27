@@ -1,7 +1,7 @@
 //! Every state of the window with made-up content, for pictures and tests.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use rune::Pixels;
 use unmuze_link::protocol::{
@@ -11,22 +11,21 @@ use unmuze_link::protocol::{
 };
 
 use crate::app::{Dead, Page, State};
-use crate::palette::Palette;
 use crate::screens::fixtures;
 use crate::screens::settings::{self, Section};
 use crate::theme;
 
-type Scene = (&'static str, fn(&mut State));
+pub(crate) type Scene = (&'static str, fn(&mut State));
 
 /// The scenes of the window itself, and of Settings and Help.
-const OWN: [Scene; 34] = [
+const OWN: &[Scene] = &[
     ("palette", |state| {
         fixtures::get("library").unwrap_or(|_| ())(state);
-        state.palette = Some(Palette::default());
+        state.search("");
     }),
     ("palette-found", |state| {
         fixtures::get("library").unwrap_or(|_| ())(state);
-        state.palette = Some(Palette::typed("li"));
+        state.search("li");
     }),
     ("accent", |state| {
         look(state, |look| "accent".clone_into(&mut look.backdrop));
@@ -36,8 +35,7 @@ const OWN: [Scene; 34] = [
         look(state, |look| "bottom".clone_into(&mut look.navigation));
     }),
     ("foot-settings", |state| {
-        page(state, Page::Settings);
-        look(state, |look| "bottom".clone_into(&mut look.navigation));
+        styled(state, |look| "bottom".clone_into(&mut look.navigation));
         put(state, Event::Queue(running(3)));
     }),
     ("foot-download", |state| {
@@ -93,11 +91,7 @@ const OWN: [Scene; 34] = [
         section(state, Section::Tools);
         put(state, Event::Tools(tools_missing()));
     }),
-    ("tools-old", |state| {
-        page(state, Page::Download);
-        put(state, Event::Draft(fixtures::draft_empty()));
-        put(state, Event::Tools(tools_old()));
-    }),
+    ("tools-old", |state| begin(state, tools_old())),
     ("settings-tools-old", |state| {
         section(state, Section::Tools);
         put(state, Event::Tools(tools_old()));
@@ -115,20 +109,16 @@ const OWN: [Scene; 34] = [
         put(state, Event::Update(update()));
     }),
     ("settings-compact", |state| {
-        page(state, Page::Settings);
-        look(state, |look| "compact".clone_into(&mut look.density));
+        styled(state, |look| "compact".clone_into(&mut look.density));
     }),
     ("settings-large", |state| {
-        page(state, Page::Settings);
-        look(state, |look| look.scale = 150);
+        styled(state, |look| look.scale = 150);
     }),
     ("settings-contrast", |state| {
-        page(state, Page::Settings);
-        look(state, |look| "high".clone_into(&mut look.contrast));
+        styled(state, |look| "high".clone_into(&mut look.contrast));
     }),
     ("settings-green", |state| {
-        page(state, Page::Settings);
-        look(state, |look| {
+        styled(state, |look| {
             "#00695c".clone_into(&mut look.accent);
             "vibrant".clone_into(&mut look.style);
             look.glass = 100;
@@ -139,7 +129,7 @@ const OWN: [Scene; 34] = [
         page(state, Page::Help);
         state.notice = Notice {
             tone: Tone::Success,
-            message: "Saved \"The Long Way Down to the Sea, Recorded Live at the Old Ropeworks\"."
+            message: "Saved \"The Long Way Down to the Sea, Recorded Live at the Old Ropeworks\""
                 .to_owned(),
             action: Some(NoticeAction::OpenFile { id: "1".to_owned() }),
             ..Notice::default()
@@ -147,16 +137,13 @@ const OWN: [Scene; 34] = [
         state.notice_shown = true;
         state.notice_until = f64::INFINITY;
     }),
-    ("setup", |state| {
-        page(state, Page::Download);
-        put(state, Event::Draft(fixtures::draft_empty()));
-        put(state, Event::Tools(tools_missing()));
+    ("setup", |state| begin(state, tools_missing())),
+    ("setup-failed", |state| begin(state, tools_failed())),
+    ("setup-link", |state| {
+        begin(state, tools_missing());
+        put(state, Event::Draft(fixtures::draft_early()));
     }),
-    ("setup-installing", |state| {
-        page(state, Page::Download);
-        put(state, Event::Draft(fixtures::draft_empty()));
-        put(state, Event::Tools(tools_installing()));
-    }),
+    ("setup-installing", |state| begin(state, tools_installing())),
     ("stopped", |state| {
         page(state, Page::Help);
         state.dead = Some(Dead {
@@ -167,23 +154,7 @@ const OWN: [Scene; 34] = [
 ];
 
 /// All scenes: those of this file, then those of the other pages.
-#[expect(
-    clippy::indexing_slicing,
-    reason = "a wrong index does not compile here"
-)]
-pub(crate) static ALL: [Scene; OWN.len() + fixtures::SCENES.len()] = {
-    let mut all = [OWN[0]; OWN.len() + fixtures::SCENES.len()];
-    let mut at = 0;
-    while at < all.len() {
-        all[at] = if at < OWN.len() {
-            OWN[at]
-        } else {
-            fixtures::SCENES[at - OWN.len()]
-        };
-        at += 1;
-    }
-    all
-};
+pub(crate) static ALL: LazyLock<Vec<Scene>> = LazyLock::new(|| [OWN, fixtures::SCENES].concat());
 
 /// Takes in an event as if the core had said it.
 pub(crate) fn put(state: &mut State, event: Event) {
@@ -204,7 +175,7 @@ pub(crate) fn page(state: &mut State, page: Page) {
         Event::Update(Update {
             stage: UpdateStage::Current,
             current: env!("CARGO_PKG_VERSION").to_owned(),
-            message: "This is the newest version.".to_owned(),
+            message: "You have the newest version.".to_owned(),
             ..Update::default()
         }),
     );
@@ -217,10 +188,24 @@ pub(crate) fn section(state: &mut State, section: Section) {
     *state.settings.section() = section;
 }
 
-fn look(state: &mut State, change: fn(&mut Appearance)) {
+/// The settings with another appearance.
+pub(crate) fn look(state: &mut State, change: fn(&mut Appearance)) {
     let mut view = settings();
     change(&mut view.settings.appearance);
     put(state, Event::Settings(view));
+}
+
+/// The settings, as they look with another appearance.
+fn styled(state: &mut State, change: fn(&mut Appearance)) {
+    page(state, Page::Settings);
+    look(state, change);
+}
+
+/// The page of someone whose tools are like this, before a link.
+fn begin(state: &mut State, tools: Tools) {
+    page(state, Page::Download);
+    put(state, Event::Draft(fixtures::draft_empty()));
+    put(state, Event::Tools(tools));
 }
 
 /// So many downloads, the first of them on its way.
@@ -301,7 +286,18 @@ fn presets(mode: Mode) -> Vec<Choice> {
     fixtures::draft_single(0, mode).options.presets
 }
 
-fn tool(name: &str, purpose: &str, version: &str) -> Tool {
+/// yt-dlp and FFmpeg. One without a version is not there.
+fn tools(versions: [&str; 2]) -> Vec<Tool> {
+    let names = [
+        ("yt-dlp", "Reads links and downloads media", 41_443_808),
+        ("FFmpeg", "Converts and joins audio and video", 47_907_608),
+    ];
+    let all = names.into_iter().zip(versions);
+    all.map(|((name, purpose, bytes), version)| tool(name, purpose, bytes, version))
+        .collect()
+}
+
+fn tool(name: &str, purpose: &str, bytes: u64, version: &str) -> Tool {
     let ready = !version.is_empty();
     Tool {
         name: name.to_owned(),
@@ -309,12 +305,12 @@ fn tool(name: &str, purpose: &str, version: &str) -> Tool {
         version: version.to_owned(),
         source: if ready { "managed" } else { "missing" }.to_owned(),
         ready,
-        message: if ready { "" } else { "Not found" }.to_owned(),
-        bytes: if name == "yt-dlp" {
-            39_875_976
+        message: if ready {
+            format!("Using Unmuze's own {name} {version}.")
         } else {
-            47_907_608
+            "Not found on this computer.".to_owned()
         },
+        bytes,
         fraction: if ready { 1.0 } else { 0.0 },
         update: String::new(),
     }
@@ -325,10 +321,7 @@ pub(crate) fn tools_ready() -> Tools {
         checked: true,
         ready: true,
         message: "Both tools are ready".to_owned(),
-        items: vec![
-            tool("yt-dlp", "Reads links and gets media", "2026.12.08"),
-            tool("FFmpeg", "Joins and converts audio and video", "8.0.1"),
-        ],
+        items: tools(["2026.12.08", "8.0.1"]),
         ..Tools::default()
     }
 }
@@ -340,7 +333,7 @@ pub(crate) fn tools_old() -> Tools {
     if let Some(tool) = tools.items.first_mut() {
         "2026.06.09".clone_into(&mut tool.version);
         "2026.12.12".clone_into(&mut tool.update);
-        "Using managed yt-dlp 2026.06.09. Version 2026.12.12 can take its place."
+        "Using Unmuze's own yt-dlp 2026.06.09. Version 2026.12.12 can take its place."
             .clone_into(&mut tool.message);
     }
     tools
@@ -349,34 +342,32 @@ pub(crate) fn tools_old() -> Tools {
 pub(crate) fn tools_missing() -> Tools {
     Tools {
         checked: true,
-        problem: Some(Problem {
-            message: "yt-dlp and FFmpeg are missing.".to_owned(),
-            suggestion: "Install both here. It takes about a minute.".to_owned(),
-        }),
-        items: vec![
-            tool("yt-dlp", "Reads links and gets media", ""),
-            tool("FFmpeg", "Joins and converts audio and video", ""),
-        ],
+        message: "yt-dlp and FFmpeg are missing".to_owned(),
+        items: tools(["", ""]),
         ..Tools::default()
     }
 }
 
+pub(crate) fn tools_failed() -> Tools {
+    Tools {
+        problem: Some(Problem {
+            message: "The downloaded tool could not be saved.".to_owned(),
+            suggestion: "Check the free space and your rights in the data folder.".to_owned(),
+        }),
+        ..tools_missing()
+    }
+}
+
 pub(crate) fn tools_installing() -> Tools {
+    let mut items = tools(["2026.12.08", ""]);
+    for (tool, fraction) in items.iter_mut().zip([1.0, 0.42]) {
+        tool.fraction = fraction;
+    }
     Tools {
         installing: true,
-        items: vec![
-            Tool {
-                fraction: 1.0,
-                ..tool("yt-dlp", "Reads links and gets media", "2026.12.08")
-            },
-            Tool {
-                fraction: 0.42,
-                ..tool("FFmpeg", "Joins and converts audio and video", "")
-            },
-        ],
+        items,
         fraction: 0.71,
-        message: "Getting FFmpeg, 20 of 48 MB".to_owned(),
-        problem: None,
+        message: "Getting FFmpeg, 20 of 45 MB".to_owned(),
         ..tools_missing()
     }
 }
@@ -388,7 +379,7 @@ fn update() -> Update {
         version: "0.7.0".to_owned(),
         notes: "Playlists open twice as fast.\nLong titles are no longer cut on Windows."
             .to_owned(),
-        message: "Version 0.7.0 is ready to install.".to_owned(),
+        message: "Version 0.7.0 is ready.".to_owned(),
         can_install: true,
         ..Update::default()
     }

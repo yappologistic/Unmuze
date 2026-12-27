@@ -49,6 +49,20 @@ pub(crate) fn command(event: &KeyEvent) -> Option<Command> {
         .find_map(|(digit, page)| is(digit).then_some(Command::Go(page)))
 }
 
+/// What a key does that is written like `Ctrl K`.
+#[cfg(test)]
+pub(crate) fn written(keys: &str) -> Option<Command> {
+    let key = keys.strip_prefix("Ctrl ")?.to_lowercase().parse().ok()?;
+    let mods = rune::Mods {
+        cmd: true,
+        ..rune::Mods::default()
+    };
+    command(&KeyEvent {
+        key: Key::Command(key),
+        mods,
+    })
+}
+
 /// The most of a text that is searched for a link. A dropped page can be megabytes.
 const LONGEST: usize = 16 * 1024;
 
@@ -58,16 +72,18 @@ pub(crate) fn link_in(text: &str) -> Option<String> {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    let web = |word: &&str| {
-        ["https://", "http://"].iter().any(|scheme| {
-            word.get(..scheme.len())
-                .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
-        })
-    };
     text.get(..end)?
         .split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"'))
-        .find(web)
+        .find(|word| is_web(word))
         .map(str::to_owned)
+}
+
+pub(crate) fn is_web(address: &str) -> bool {
+    ["https://", "http://"].iter().any(|scheme| {
+        address
+            .get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    })
 }
 
 #[cfg(test)]
