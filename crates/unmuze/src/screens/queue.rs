@@ -8,7 +8,6 @@ use unmuze_link::protocol::{Download, Msg, Queue, Status};
 use super::deeds::{Deeds, opens};
 use super::more::more;
 use super::names::{facts, name};
-use super::question;
 use super::running::{Run, is_active, is_measured, is_running};
 use super::table::{
     COLUMNS, FORMAT, MORE, WIDEST, above, add_a_link, figures, has_columns, heading, picture,
@@ -119,18 +118,14 @@ fn item_at(state: &State, place: usize) -> Option<&Download> {
 /// There is no way to start all of them again at once.
 pub(crate) fn ask_to_stop(state: &mut State) {
     let (title, body, yes) = match state.core.queue.active {
-        1 => (
-            "Stop the download?".into(),
-            "It can be tried again.",
-            "Stop",
-        ),
+        1 => ("Stop the download?", "It can be tried again.", "Stop"),
         many => (
-            format!("Stop all {many} downloads?"),
+            &*format!("Stop all {many} downloads?"),
             "What is saved stays. The others can be tried again one by one.",
             "Stop all",
         ),
     };
-    state.ask("cancel-all", question(title, body, yes, Msg::CancelAll));
+    state.ask("cancel-all", [title, body, yes], Msg::CancelAll);
 }
 
 fn key_of(id: &str) -> String {

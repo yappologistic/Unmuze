@@ -8,7 +8,6 @@ use rusty_glass::material3::state as states;
 use unmuze_link::protocol::{Appearance, Msg, Settings, SettingsPart, SettingsView};
 
 use super::more::{Action, more};
-use super::question;
 use crate::app::State;
 use crate::icons;
 use crate::theme::{self, Look, MARGIN, corner};
@@ -197,8 +196,8 @@ fn menu(state: &State, look: &Look, view: &SettingsView) -> El {
 pub(crate) fn ask_to_reset(state: &mut State) {
     let body = "Everything here goes back to how it was at first. Your files, the library and the \
                 tools stay.";
-    let question = question("Reset all settings?", body, "Reset", Msg::ResetSettings);
-    state.ask("settings/more", question);
+    let words = ["Reset all settings?", body, "Reset"];
+    state.ask("settings/more", words, Msg::ResetSettings);
 }
 
 /// From this width of the form on, a control stands at the end of its row, and else below its name.

@@ -402,6 +402,7 @@ fn nothing_stays_open_beside_a_core_that_stopped() {
     window.update(|state, _| {
         state.toggle_menu("quality/default");
         state.ask = Some(Ask {
+            from: String::new(),
             title: "Reset all settings?".to_owned(),
             body: String::new(),
             yes: "Reset".to_owned(),

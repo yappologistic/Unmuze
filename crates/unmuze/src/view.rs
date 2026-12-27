@@ -69,7 +69,7 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
             state
                 .ask
                 .as_ref()
-                .map(|ask| widgets::ask(look, ask, cx.layout(&state.ask_from))),
+                .map(|ask| widgets::ask(look, ask, cx.layout(&ask.from))),
         )
 }
 

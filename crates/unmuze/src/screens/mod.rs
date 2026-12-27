@@ -21,15 +21,12 @@ mod tests;
 
 use std::collections::BTreeSet;
 
-use unmuze_link::protocol::{
-    Download, Draft, DraftStage, Event, Grouping, Library, Msg, Queue, Record,
-};
+use unmuze_link::protocol::{Download, Draft, DraftStage, Event, Grouping, Library, Queue, Record};
 
 use self::field::Field;
 use self::library::pick::Picked;
 use self::pick::Anchor;
 use self::running::Runs;
-use crate::app::Ask;
 
 /// How many files the Download page shows again.
 const RECENT: usize = 5;
@@ -42,16 +39,6 @@ pub(crate) struct Sent {
     items: u32,
     /// Its downloads, as soon as the queue has them.
     ids: BTreeSet<String>,
-}
-
-/// What is asked before something is lost.
-fn question(title: impl Into<String>, body: impl Into<String>, yes: &str, then: Msg) -> Ask {
-    Ask {
-        title: title.into(),
-        body: body.into(),
-        yes: yes.to_owned(),
-        then,
-    }
 }
 
 /// What the Download, Queue and Library pages keep for themselves.

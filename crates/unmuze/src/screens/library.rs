@@ -10,7 +10,6 @@ use super::deeds::{Deeds, opens};
 use super::download::over;
 use super::more::{Action, more};
 use super::names::{alert, facts, name};
-use super::question;
 use super::table::{
     FORMAT, GAP, MORE, WIDEST, above, add_a_link, ending, has_columns, heading, number, picture,
     plain, rows,
@@ -185,8 +184,8 @@ fn walk(state: &mut State, event: &KeyEvent, across: usize, tx: &mut Tx) -> bool
         if let Some(record) = pick::all(&library).find(|record| record.id == now) {
             let body = format!("{} leaves the list. The file stays.", record.title);
             let then = Msg::RemoveRecord { id: now.clone() };
-            let question = question("Remove it from the library?", body, "Remove", then);
-            state.ask(key_of(&now), question);
+            let words = ["Remove it from the library?", &*body, "Remove"];
+            state.ask(&key_of(&now), words, then);
         }
         return true;
     }

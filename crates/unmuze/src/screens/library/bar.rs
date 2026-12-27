@@ -7,7 +7,6 @@ use unmuze_link::protocol::{DateRange, Filter, Grouping, Library, Mode, Msg, Pla
 
 use super::super::more::{Action, more};
 use super::super::names::alert;
-use super::super::question;
 use super::super::table::WIDEST;
 use crate::app::State;
 use crate::icons;
@@ -41,8 +40,8 @@ pub(super) fn reset(state: &mut State) {
 
 pub(crate) fn ask_to_clear(state: &mut State) {
     let body = "Only the list is emptied. Your files stay.";
-    let question = question("Clear the library?", body, "Clear", Msg::ClearLibrary);
-    state.ask("library/more", question);
+    let words = ["Clear the library?", body, "Clear"];
+    state.ask("library/more", words, Msg::ClearLibrary);
 }
 
 /// How many there are, for the head of the page.

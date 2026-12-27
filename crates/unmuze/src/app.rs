@@ -80,6 +80,8 @@ impl Page {
 /// A question that has to be answered before something is lost.
 #[derive(Clone, Debug)]
 pub(crate) struct Ask {
+    /// The key of what the question comes from, and grows out of.
+    pub(crate) from: String,
     pub(crate) title: String,
     pub(crate) body: String,
     /// The word on the button that does it.
@@ -117,8 +119,6 @@ pub(crate) struct State {
     pub(crate) menu: Option<String>,
     pub(crate) palette: Option<Palette>,
     pub(crate) ask: Option<Ask>,
-    /// The key of what the question comes from, and grows out of.
-    pub(crate) ask_from: String,
     pub(crate) dead: Option<Dead>,
     /// The last message. It stays here while it leaves, so that its words do not vanish first.
     pub(crate) notice: Notice,
@@ -161,7 +161,6 @@ impl State {
             menu: None,
             palette: None,
             ask: None,
-            ask_from: String::new(),
             dead: None,
             notice: Notice::default(),
             notice_shown: false,
@@ -391,11 +390,16 @@ impl State {
     }
 
     /// Asks before something is lost. `from` is the key of the button.
-    pub(crate) fn ask(&mut self, from: impl Into<String>, ask: Ask) {
+    pub(crate) fn ask(&mut self, from: &str, [title, body, yes]: [&str; 3], then: Msg) {
         self.menu = None;
         self.palette = None;
-        self.ask_from = from.into();
-        self.ask = Some(ask);
+        self.ask = Some(Ask {
+            from: from.to_owned(),
+            title: title.to_owned(),
+            body: body.to_owned(),
+            yes: yes.to_owned(),
+            then,
+        });
     }
 
     pub(crate) fn answer(&mut self, yes: bool) {
