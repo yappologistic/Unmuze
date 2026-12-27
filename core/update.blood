@@ -83,8 +83,7 @@ fn Engine.update_failed(mut e: Engine, message: str) {
 
 /// The file that replaces this copy, if there is one.
 fn Engine.wanted_file(e: Engine) -> Option<ReleaseFile> {
-    if e.update.release is .Some(r) { return release_file(r, e.hello.os, e.hello.arch, e.hello.install) }
-    .None
+    release_file(e.update.release?, e.hello.os, e.hello.arch, e.hello.install)
 }
 
 fn Engine.update_folder_made(mut e: Engine, ok: bool) {
