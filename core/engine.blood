@@ -94,7 +94,8 @@ pub struct Engine {
     now: Now = Now { ns: 0, ms: 0 }
     out: Vec<Effect> = []
     dirty: Dirty = Dirty {}
-    /// Steps of the tools and the update that came too soon after the last one, at `bars_ns`.
+    /// Bars of the tools and the update that moved. Ten steps a second are enough for them, so
+    /// `flush` waits a moment after the last one, at `bars_ns`.
     held: Dirty = Dirty {}
     bars_ns: u64 = 0
     hello: Hello = Hello { app_version: "", data_dir: "", download_dir: "", os: "", arch: "", install: "", utc_offset: 0 }

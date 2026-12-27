@@ -258,14 +258,14 @@ fn Engine.tool_reply(mut e: Engine, reply: HostReply) {
     match reply {
         .Progress { received, total } => {
             e.tools.install = .Some(Install { now: .Fetch { call, temp, received, total }, ..i })
-            e.show_install()
+            e.held.tools = true
         }
         .File { bytes, sha256 } if bytes > 0 && bytes <= asset.max_bytes && sha256 == asset.sha256 => {
             i.checked.push((asset, temp))
             let at = if i.stopped { i.todo.len() } else { i.at + 1 }
             e.tools.install = .Some(Install { at, now: .Folder, ..i })
             e.make_tool_folder()
-            e.show_install()
+            e.held.tools = true
             e.pump_install()
         }
         _ => {
@@ -338,11 +338,6 @@ fn Engine.end_install(mut e: Engine, move trouble: Option<Problem>) {
     e.tools.view.fraction = 0.0
     e.tools.view.problem = move trouble
     e.check_tools(false)
-}
-
-/// Ten steps a second are enough for a bar.
-fn Engine.show_install(mut e: Engine) {
-    if e.now.ns < e.bars_ns + STEP_NS { e.held.tools = true } else { e.dirty.tools = true }
 }
 
 /// What the page shows, filled in just before it is sent.
