@@ -7,6 +7,7 @@ use rusty_glass::material3::shape;
 use unmuze_link::protocol::Mode;
 
 use super::{beside, line};
+use crate::activity::share;
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;
@@ -97,11 +98,9 @@ const TRACK: f32 = 4.0;
 
 /// How far something is, from 0 to 1.
 pub(crate) fn progress(look: &Look, label: &str, fraction: f64) -> El {
-    let fraction = fraction.clamp(0.0, 1.0);
-    #[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
-    let done = filled(look).w_frac(fraction as f32);
+    let done = filled(look).w_frac(share(fraction));
     track(look, label)
-        .range_value(fraction, 0.0, 1.0)
+        .range_value(fraction.clamp(0.0, 1.0), 0.0, 1.0)
         .child(done.frame_motion(look.motion.default_effects))
 }
 
