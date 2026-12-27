@@ -524,7 +524,7 @@ fn a_message_stays_while_it_is_pointed_at_or_has_the_keyboard() {
 /// The second one comes to where the pointer or the keyboard is already.
 #[test]
 fn a_message_that_follows_another_stays_as_long_as_that_one() {
-    for keyboard in [false, true] {
+    for (keyboard, reset) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut window = window(SIZES[0], false, settings);
         window.update(|state, tx| state.say("No.", tx));
         rest(&mut window);
@@ -535,7 +535,13 @@ fn a_message_that_follows_another_stays_as_long_as_that_one() {
             window.pointer_move(x + width * 0.3, y + height * 0.5);
         }
         wait(&mut window, 1);
-        window.update(|state, tx| state.say("No again.", tx));
+        window.update(|state, tx| {
+            if reset {
+                state.reset(SettingsPart::Appearance, tx);
+            } else {
+                state.say("No again.", tx);
+            }
+        });
         wait(&mut window, 30);
         assert!(window.state.notice_shown, "keyboard {keyboard}");
         if keyboard {

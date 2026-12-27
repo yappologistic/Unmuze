@@ -308,12 +308,16 @@ impl State {
     }
 
     pub(crate) fn notify(&mut self, notice: Notice, tx: &mut Tx) {
-        self.offers_undo = false;
         let stay = if notice.action.is_some() || notice.tone == Tone::Error {
             LONG
         } else {
             SHORT
         };
+        self.show(notice, stay, tx);
+    }
+
+    fn show(&mut self, notice: Notice, stay: Duration, tx: &mut Tx) {
+        self.offers_undo = false;
         self.notice = notice;
         self.notice_shown = true;
         self.leave_after(stay, tx);
@@ -364,10 +368,9 @@ impl State {
             message: message.to_owned(),
             ..Notice::default()
         };
-        self.notify(notice, tx);
+        self.show(notice, LONG, tx);
         self.undo = Some(before);
         self.offers_undo = true;
-        self.leave_after(LONG, tx);
     }
 
     pub(crate) fn can_undo(&self) -> bool {
