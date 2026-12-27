@@ -15,7 +15,7 @@ use crate::screens;
 use crate::theme::{self, Around, LINE, Look, RIM, corner};
 use crate::title::title;
 use crate::type_scale;
-use crate::widgets::{self, Button, EDGE, Kind, floating, line, places_below, words};
+use crate::widgets::{self, Button, EDGE, Kind, floating, line, over_all, places_below, words};
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let zoom = theme::share(state.scale(), 80, 150);
@@ -78,7 +78,8 @@ pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
 fn sheet(state: &State, look: &Look, page: El) -> El {
     let [x, y, width, height] = look.page();
     let edge = look.env.increased_contrast.then(|| {
-        whole("edge")
+        over_all(rune::row())
+            .key("edge")
             .radius(corner::SHEET)
             .border(1.0, look.hairline())
             .inert()
@@ -91,18 +92,12 @@ fn sheet(state: &State, look: &Look, page: El) -> El {
         .fill(look.sheet())
         .children(backdrop(state, look))
         .child(
-            whole(&state.page.key())
+            over_all(rune::row())
+                .key(state.page.key())
                 .transition(Transition::none())
                 .child(page),
         )
         .children(edge)
-}
-
-/// A layer over the whole window.
-fn whole(key: &str) -> El {
-    rune::row()
-        .key(key.to_owned())
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
 }
 
 /// The last message, over the end of the page
@@ -267,7 +262,8 @@ fn stopped(look: &Look, dead: &Dead) -> El {
         .children(detail)
         .child(rune::row().w_full().mt(12.0).justify_end().child(again));
     let panel = floating(panel, look, Elevation::Level3);
-    whole("stopped/scrim")
+    over_all(rune::row())
+        .key("stopped/scrim")
         .pl(2.0 * look.aside())
         .center()
         .fill(scheme.scrim.alpha(states::SCRIM))
