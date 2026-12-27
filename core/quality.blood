@@ -91,8 +91,7 @@ pub fn read_offers(item: std.json.DocNode) -> Vec<Offer> {
 /// What people call it: the site's own "1080p", or the shorter side.
 priv fn size_name(f: std.json.DocNode) -> str {
     let note = known_text(f, "format_note")
-    let end: u64 = 0
-    while end < note.len() && std.text.is_ascii_digit(note.byte(end)) { end += 1 }
+    let end = std.text.skip_bytes(note, 0) { b => std.text.is_ascii_digit(b) }
     if end >= 3 && end <= 4 && end < note.len() && note.byte(end) == 'p' { return note[0..=end].clone() }
     let short = short_side(f)
     if short < 1.0 || short > 20_000.0 { "" } else { "${rounded(short)}p" }

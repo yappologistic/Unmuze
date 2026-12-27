@@ -113,7 +113,7 @@ pub struct Launcher {
 /// The folder for temporary files of one slot. A run that is killed leaves it, so it has a name
 /// that `sweep_work` knows.
 fn Launcher.temp_of(on: Launcher, slot: u64) -> str {
-    work_dir(on.temp, hex16(on.salt << 8 | slot))
+    work_dir(on.temp, std.text.fmt_hex_u64(on.salt << 8 | slot, ID_LEN))
 }
 
 const INFO_FILE: str = "found.json"

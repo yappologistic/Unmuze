@@ -85,13 +85,9 @@ pub fn write_history(records: Vec<Saved>) -> str {
 
 /// Puts a record on top. The oldest one falls off a full list.
 pub fn remember(mut records: Vec<Saved>, move record: Saved) {
-    let id = record.id.clone()
-    records.retain { r => r.id != id }
-    let rest = std.mem.replace(mut records, [])
-    records.push(record)
-    for r in move rest {
-        if records.len() < MAX_RECORDS { records.push(r) }
-    }
+    records.retain { r => r.id != record.id }
+    let _ = try records.insert(0, move record)
+    records.truncate(MAX_RECORDS)
 }
 
 /// The record of a download that is done.
