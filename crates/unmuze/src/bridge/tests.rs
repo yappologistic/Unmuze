@@ -552,7 +552,14 @@ mod live {
         let Bridge { live, .. } = &first.bridge;
         first.shared().leave();
         drop(live.as_ref().unwrap().hold.take());
-        second.bridge.restart();
-        assert_eq!(second.hear(&mut Tx::default()), ready);
+        // A program that another test is just starting has the lock as well, until it runs.
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            second.bridge.restart();
+            let heard = second.hear(&mut Tx::default());
+            if heard == ready || Instant::now() > end {
+                break assert_eq!(heard, ready);
+            }
+        }
     }
 }
