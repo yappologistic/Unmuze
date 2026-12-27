@@ -181,6 +181,18 @@ test "a folder that is gone is looked for again when there is room" {
     assert w.queue.items.all { i => i.status == .Completed }
 }
 
+test "the counts of a list end when the last one that waits is taken off" {
+    let queue = plans_for("/music", 1)
+    queue.append_move(plans_for("/usb", 1))
+    let w = world_with(queue)
+    w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
+    w.fail(w.job({ j => if j is .Download(f) { f.plan.saved.output_dir == .Some("/usb") } else { false } }), folder_problem(.Missing))
+    w.end_job(w.job({ j => j is .Download(_) }), 0)
+    assert w.queue.active == 1 && w.queue.fraction == 0.5
+    w.send(.Remove { id: w.e.rows[w.e.rows.find_index({ r => r.status == .Waiting }) ?? 0].id.clone() })
+    assert w.queue.active == 0 && w.queue.fraction == 0.0 && w.notices.len() == 1 && w.notices[0].message == "1 item saved"
+}
+
 test "what is stopped, taken off or tried again changes the file" {
     let w = world_with(plans_for("/usb", 1))
     w.end_job(w.job({ j => j is .FindTools { .. } }), 0)
