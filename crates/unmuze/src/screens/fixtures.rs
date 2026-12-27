@@ -8,7 +8,7 @@ use unmuze_link::protocol::{
 
 use crate::activity::is_active;
 use crate::app::{Page, State};
-use crate::scenes::{self, look};
+use crate::scenes::{self, Scene, look};
 
 /// A title, who made it, and how long it is.
 const WORKS: [(&str, &str, &str); 12] = [
@@ -526,8 +526,6 @@ fn saved(state: &mut State, library: Library) {
 fn compact(state: &mut State) {
     look(state, |look| "compact".clone_into(&mut look.density));
 }
-
-type Scene = (&'static str, fn(&mut State));
 
 /// What fills the scene `name`.
 pub(crate) fn get(name: &str) -> Option<fn(&mut State)> {

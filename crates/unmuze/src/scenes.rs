@@ -15,7 +15,7 @@ use crate::screens::fixtures;
 use crate::screens::settings::{self, Section};
 use crate::theme;
 
-type Scene = (&'static str, fn(&mut State));
+pub(crate) type Scene = (&'static str, fn(&mut State));
 
 /// The scenes of the window itself, and of Settings and Help.
 const OWN: &[Scene] = &[

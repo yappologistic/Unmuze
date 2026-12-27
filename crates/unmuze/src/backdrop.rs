@@ -12,6 +12,7 @@ use rusty_glass::material3::{Hct, TonalPalette};
 use crate::activity::is_running;
 use crate::app::{Page, State};
 use crate::theme::{Look, corner};
+use crate::widgets::over_all;
 
 /// The tone of the light on a light page and on a dark one, and how colourful it may be.
 const TONES: [(f64, f64); 2] = [(97.5, 5.0), (14.0, 8.0)];
@@ -128,8 +129,7 @@ pub(crate) fn backdrop(state: &State, look: &Look) -> Option<El> {
         // Close to a bell curve: a straight fade would show where it ends.
         let stops = [(0.0, 1.0), (0.25, 0.8), (0.5, 0.4), (0.75, 0.1), (1.0, 0.0)]
             .map(|(at, share)| (at, color.alpha(share)));
-        rune::el()
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        over_all(rune::el())
             .corners(round)
             .radial_gradient([at, 0.0], [wide * 0.5, REACH], stops)
     };

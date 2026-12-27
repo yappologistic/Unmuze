@@ -66,8 +66,7 @@ fn typed(state: &mut State, tx: &mut Tx) {
     if let Some(url) = state.pages.link.typed() {
         state.pages.starting = None;
         state.send(Msg::SetUrl { url });
-        let at_once = state.auto_check();
-        if at_once && pasted {
+        if pasted && state.auto_check() {
             state.send(Msg::Inspect);
         }
     }
