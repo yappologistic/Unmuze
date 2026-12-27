@@ -8,11 +8,12 @@ use unmuze_link::protocol::{Download, Msg, Queue, Status};
 use super::deeds::{Deeds, opens};
 use super::more::more;
 use super::names::{facts, name};
-use super::running::{Run, is_active, is_measured, is_running};
+use super::running::{Run, is_measured};
 use super::table::{
     COLUMNS, FORMAT, MORE, WIDEST, above, add_a_link, figures, has_columns, heading, picture,
     plain, rows,
 };
+use crate::activity::{is_active, is_running};
 use crate::app::State;
 use crate::icons;
 use crate::theme::Look;

@@ -6,6 +6,7 @@ use unmuze_link::protocol::{
     Media, Mode, Options, Platform, Playlist, Problem, Queue, Record, Status,
 };
 
+use crate::activity::is_active;
 use crate::app::{Page, State};
 use crate::scenes::{self, look};
 
@@ -360,14 +361,10 @@ fn saved_at(at: usize) -> String {
 }
 
 pub(crate) fn queue(statuses: &[Status]) -> Queue {
-    let count = |test: fn(Status) -> bool| {
-        statuses
-            .iter()
-            .map(|status| u32::from(test(*status)))
-            .sum::<u32>()
-    };
-    let active = count(super::running::is_active);
-    let finished = count(|status| !super::running::is_active(status));
+    let active = statuses.iter().map(|status| u32::from(is_active(*status)));
+    let active = active.sum();
+    let finished = statuses.iter().filter(|status| !is_active(**status));
+    let finished = finished.count();
     Queue {
         items: statuses
             .iter()

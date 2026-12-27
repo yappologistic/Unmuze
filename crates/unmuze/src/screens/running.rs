@@ -8,8 +8,7 @@ use std::collections::HashMap;
 use rune::{Live, LiveText};
 use unmuze_link::protocol::{Download, Progress, Queue, Status};
 
-pub(crate) use crate::activity::is_active;
-use crate::activity::{percent, share};
+use crate::activity::{is_active, percent, share};
 
 /// The moving parts of one row.
 #[derive(Debug)]
@@ -57,14 +56,6 @@ impl Run {
 #[derive(Debug, Default)]
 pub(crate) struct Runs {
     rows: HashMap<String, Run>,
-}
-
-/// It has a place among those that work now.
-pub(crate) fn is_running(status: Status) -> bool {
-    matches!(
-        status,
-        Status::Checking | Status::Downloading | Status::Converting
-    )
 }
 
 /// Whether the bar can say how far it is. While a link is looked up or a file is written anew the

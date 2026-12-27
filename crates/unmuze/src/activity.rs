@@ -151,6 +151,11 @@ pub(crate) fn is_active(status: Status) -> bool {
     )
 }
 
+/// It has a place among those that work now.
+pub(crate) fn is_running(status: Status) -> bool {
+    status != Status::Waiting && is_active(status)
+}
+
 #[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
 pub(crate) fn share(fraction: f64) -> f32 {
     if fraction.is_finite() {

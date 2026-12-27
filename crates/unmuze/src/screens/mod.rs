@@ -27,6 +27,7 @@ use self::field::Field;
 use self::library::pick::Picked;
 use self::pick::Anchor;
 use self::running::Runs;
+use crate::activity::is_active;
 
 /// How many files the Download page shows again.
 const RECENT: usize = 5;
@@ -105,7 +106,7 @@ impl Pages {
     }
 
     fn queue(&mut self, queue: &Queue) {
-        let active = |item: &&Download| running::is_active(item.status);
+        let active = |item: &&Download| is_active(item.status);
         if let Some(sent) = self.starting.as_mut().or(self.sent.as_mut())
             && sent.ids.is_empty()
         {

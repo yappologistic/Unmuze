@@ -8,9 +8,8 @@ use std::cell::RefCell;
 
 use rune::{Color, El, Transition};
 use rusty_glass::material3::{Hct, TonalPalette};
-use unmuze_link::protocol::{Download, Queue, Status};
 
-use crate::activity::is_active;
+use crate::activity::is_running;
 use crate::app::{Page, State};
 use crate::theme::{Look, corner};
 
@@ -95,17 +94,13 @@ fn colours(wide: u32, rgba: &[u8]) -> Option<[TonalPalette; 3]> {
 fn cover(state: &State) -> Option<&str> {
     let url = match state.page {
         Page::Download => &state.core.draft.media.as_ref()?.thumbnail,
-        Page::Queue => &running(&state.core.queue)?.thumbnail,
+        Page::Queue => {
+            let mut items = state.core.queue.items.iter();
+            &items.find(|item| is_running(item.status))?.thumbnail
+        }
         Page::Library | Page::Settings | Page::Help => return None,
     };
     (!url.is_empty()).then_some(url)
-}
-
-fn running(queue: &Queue) -> Option<&Download> {
-    queue
-        .items
-        .iter()
-        .find(|item| item.status != Status::Waiting && is_active(item.status))
 }
 
 /// What a light becomes on this page.
@@ -161,6 +156,8 @@ pub(crate) fn backdrop(state: &State, look: &Look) -> Option<El> {
 
 #[cfg(test)]
 mod tests {
+    use unmuze_link::protocol::{Download, Queue, Status};
+
     use super::*;
     use crate::theme::{ACCENTS, Around, appearance, look};
 
