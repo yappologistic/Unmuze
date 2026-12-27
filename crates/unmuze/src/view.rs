@@ -15,7 +15,7 @@ use crate::screens;
 use crate::theme::{self, Around, LINE, Look, RIM, corner};
 use crate::title::title;
 use crate::type_scale;
-use crate::widgets::{self, Button, EDGE, Kind, floating, line, over_all, places_below, words};
+use crate::widgets::{self, EDGE, Kind, floating, line, over_all, places_below, words};
 
 pub(crate) fn view(state: &State, cx: &mut Cx<State>) -> El {
     let zoom = theme::share(state.scale(), 80, 150);
@@ -237,8 +237,8 @@ fn stopped(look: &Look, dead: &Dead) -> El {
     const TITLE: &str = "Unmuze is not working";
     let scheme = &look.scheme;
     let quiet = scheme.on_surface_variant;
-    let again = Button::new(look, "stopped/again", "Start again")
-        .kind(Kind::Filled)
+    let again = Kind::Filled
+        .button(look, "stopped/again", "Start again")
         .icon(&icons::ROTATE_CCW)
         .on_press(State::restart)
         .autofocus();
